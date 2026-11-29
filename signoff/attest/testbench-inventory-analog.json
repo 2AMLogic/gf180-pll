@@ -259,6 +259,25 @@
       ]
     },
     {
+      "cold_start": "python3 sim/run_corners.py period-jitter-band-top",
+      "disclosed_in": "sim/CHARACTERIZATION.md",
+      "experiment": "period-jitter-band-top",
+      "testbenches": [
+        {
+          "content_hash": "sha256:14e7fc9343679651c26f2edb6aa3880f4f91bc280323704547867b2ac9f16758",
+          "path": "sim/period-jitter-band-top/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:8b005f5eda21f1bd09957f4d19321bc451c2bc9c82072f3b12e2e93ce9b5be60",
+          "path": "sim/period-jitter-band-top/testbench/tb.json"
+        },
+        {
+          "content_hash": "sha256:c63c93721aba07e38b1aa6beb3f21e0425004c3e026198fad3e2e267edd3615f",
+          "path": "sim/period-jitter-band-top/testbench/tb_period_jitter_band_top.sp"
+        }
+      ]
+    },
+    {
       "cold_start": "python3 sim/run_corners.py pfd-deadzone",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "pfd-deadzone",
