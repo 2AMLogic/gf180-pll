@@ -1,5 +1,17 @@
 # `vco_block` structural power-delivery ERC (T1 checklist item 11, issue #427)
 
+> **Status update (2026-10-27, issue #836): `VDD_VCO` is now one island; `erc_status` is `clean`.**
+> `vtoi_core`'s bottom n-well tap band (the one-shape Metal1 "island 2" at
+> y = 18.5-19.3 um) is now joined to the supply on metal by a Metal2 strap, so
+> `klt erc` (`klayout-tools==0.6.0`, same command as below) reports
+> `erc_findings: []`, `erc_finding_count: 0`, with `erc.unconnected_net` and
+> `erc.supply_short` absent. `erc-report.json` and `vco_block.gds` were
+> regenerated (`provenance.input.content_hash` is now
+> `sha256:4f5151dfbcd2d43694bfc845a507fbd43974559f1e1f8c4a8b6064afe95deb3c`);
+> `erc-supply-spec.json` is unchanged. Every older census, hash and the
+> "violations" verdicts quoted below describe the geometry of their own date
+> and are left as written. See [`PROOF-836-vdd-vco-metal-continuity.md`](PROOF-836-vdd-vco-metal-continuity.md).
+
 > **Status update (2026-10-09, issue #759): re-run on the drawn decap pair.**
 > The 22 pF decap is now two real `cap_nmos_03v3` devices, so `vco_block.gds`
 > changed and `erc-report.json` was regenerated on the pinned
@@ -1037,3 +1049,43 @@ exists for any block here** and `klt signoff` cannot assemble item 11's cited
 set at all yet — for this block or the other three. That is a separate gap from
 the one adjudicated above, it is not what this record claims to close, and
 `signoff/block-manifest.json` is correspondingly left citing nothing.
+
+## Re-run on klayout-tools 0.9.2 (pin bump, issue #1079)
+
+`erc-report.json` was regenerated with
+`klt erc --top vco_block --deck gf180mcu --format json vco_block.gds erc-supply-spec.json` on the
+released `klayout-tools==0.9.2` wheel with KLayout `0.30.12` (the repository's
+KLayout pin). Verdicts are unchanged from 0.8.0: `status: not_checked`,
+`erc_status: clean`, zero findings. The report gains fields 0.8.0 did not emit; the
+input and spec content hashes are unchanged.
+`erc_coverage.layers_in_stream_without_declaration` is now `["36/10"]` (Metal2_Label, a text-only layer): 0.8.0 did not emit the key, 0.9.2 does. The layer is the deliberate omission already justified in `erc-supply-spec.json` (it carries bias/control or signal net text, none of it a declared supply net), so it needs no new disclosure.
+
+## Antenna-graded re-run with the gf180mcu table (2026-11-20, issue #1082)
+
+**Correction to every "the antenna half has still never run" statement
+above, including this document's own "Antenna coverage: zero, declared"
+section:** the antenna half of `klt erc` has now run on this block, on
+the pinned `klayout-tools==0.9.2`, with the gf180mcu antenna-ratio table
+2AMLogic/klayout-tools#4003 added (`--pdk gf180mcu`). The dated record is
+[`erc-antenna-20261120/`](erc-antenna-20261120/RECORD.md) — a fresh
+envelope, a spec copy whose stackup names are the table's canonical
+`Metal1`..`Metal5` (the exact-name lookup is
+[2AMLogic/klayout-tools#6976](https://github.com/2AMLogic/klayout-tools/issues/6976);
+the committed `erc-supply-spec.json` and `erc-report.json` above are
+byte-unchanged), and the PDK's own `antenna.drc` corroboration run
+(zero violations on the same GDS).
+
+The new envelope grades **checked: 145, skipped: 0** where the committed
+report reads checked: 0, skipped: 145 (its 29 `gate_reference_level`
+inapplicables stay, as expected). 28 of 29 gate nets pass every level.
+The one `violate` — `gate0` on `GND_VCO`, ratio 711.9 against 400 — is
+the no-diode-credit false positive of the table's documented
+cumulative-area approximation
+([2AMLogic/klayout-tools#6975](https://github.com/2AMLogic/klayout-tools/issues/6975)):
+the foundry deck's own `[diode, 800]`-credited rule passes the same net,
+so no layout change is assigned. `status` is `violations` (exit 3),
+`erc_status` stays `clean` with zero findings, and the item-11 grader
+now resolves this block's ERC half (reason `None`, supply nets `VDD_VCO`,
+`GND_VCO`) instead of stopping at the envelope's `not_checked`. The
+envelope above remains the record of the 0.9.2 deck-only re-run; the
+dated directory is the record of the antenna-graded one.

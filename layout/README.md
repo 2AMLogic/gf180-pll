@@ -120,8 +120,8 @@ layout/
                                     20 transistors) + CLI entry point (issue #308)
     loop_filter/              the passive loop filter, standalone (issue #748)
       devices.py                 device table, pinned by the tests to design/netlist/loop_filter.spice
-      primitives.py              cap_nmos_03v3_b / MIM-A cap_mim_2f0_m2m3_noshield / plain ppolyf_u generators
-      block.py                   2x2 C1 array + R chain + C2, wired; CLI entry point (--check-connectivity)
+      primitives.py              cap_nmos_03v3_b / MIM cap_mim_2f0_m4m5_noshield (option B, DR-042; option A kept for the #748 evidence) / plain ppolyf_u generators
+      block.py                   2x2 C1 array + R chain + C2, wired; CLI entry point (--check-connectivity, --mim-option {A,B}; default B)
       netcheck.py                device census + plate-aware connectivity read back from the exported GDS
   evidence/
     inv-tb-proof/            committed proof artifacts (gds, netlist, logs, reports)
@@ -151,7 +151,10 @@ layout/
                              DRC/LVS reports, one shared PROOF.md (issue #307)
     divider-dff-proof/       divider_chain dff_tg_3v3 composite proof: GDS + DRC/LVS reports (issue #308)
     loop-filter-layout/      loop_filter GDS, DRC (variants D and A) + LVS attempts, connectivity (issue #748);
-                             NOT DRC-clean on variant D (1 x MIMTM.3) and not LVS-matched -- see PROOF.md
+                             NOT DRC-clean on variant D (1 x MIMTM.3) and not LVS-matched -- see PROOF.md.
+                             Drawn with DR-006's option-A C2 (historical, reproduced with --mim-option A);
+                             DR-042 (proposed) moves C2 to the option-B MIM -- its Metal4/Metal5 drawing is
+                             generated (default) but has no variant-D DRC/LVS verdict yet (pending)
     work/                    scratch re-run tree (git-ignored)
 ```
 
@@ -164,18 +167,57 @@ machine will resolve, and it is exactly what `layout/harness/env.py`
 delegates to (via `sim/harness/pdk.py`'s single-sourced resolver, so the sim
 and layout harnesses can never disagree about which PDK install is in use).
 
-It does **not** use `klt drc` (and there is no `klt lvs`) for the actual
+~~It does **not** use `klt drc` (and there is no `klt lvs`) for the actual
 sign-off-grade checks in this flow, for two documented reasons, not an
-oversight:
+oversight:~~ — **corrected (2026-11-16, issue #929):** it does **not** use
+`klt drc` for the actual sign-off-grade checks in this flow — and it does not
+use `klt lvs` for them either, though the verb exists now (reason 1's
+correction below states why the foundry deck remains the gate) — for two
+documented reasons, not an oversight:
 
-1. **No LVS verb exists in `klt` yet.** Filed and tracked publicly at
+1. ~~**No LVS verb exists in `klt` yet.** Filed and tracked publicly at
    [2AMLogic/klayout-tools#54](https://github.com/2AMLogic/klayout-tools/issues/54)
    ("no netlist/parasitic extraction or LVS capability yet"), which this
-   bring-up independently reconfirms (see "Friction log" below).
-2. **`klt drc`'s gf180mcu deck is a curated ~10-rule subset** (poly2/comp/
+   bring-up independently reconfirms (see "Friction log" below).~~ —
+   **corrected (2026-11-16, issue #929):** the verb exists now — `klt lvs`
+   shipped with the LVS capability
+   [2AMLogic/klayout-tools#54](https://github.com/2AMLogic/klayout-tools/issues/54)
+   was filed to track, and that issue closed on 2026-08-01. The gap itself was
+   real when this bring-up hit it; the historical record of confirming it
+   stays in the friction log below. ~~What keeps the foundry deck the gate is
+   reason 2's argument, which now covers LVS as well: `klt lvs` runs on the
+   curated gf180mcu extraction deck (`provenance.deck.released: false` in
+   every committed `layout/evidence/*/klt-curated-*/lvs-*.json` envelope),
+   and the foundry `run_lvs.py` deck remains the signoff-bearing check.~~ —
+   **corrected (2026-11-17, issue #929):** the foundry `run_lvs.py` deck
+   remains the signoff-bearing check, but the universal above did not
+   survive this branch's own update from `main`: #945 (`80bcf121`,
+   2026-11-16) committed
+   `layout/evidence/pfd-cp-layout/klt-curated-945/lvs-report.json` — a
+   `match` on `pfd_cp`, and the one envelope under that glob whose
+   `provenance.deck.released` is `true`. That flag is not a property of the
+   check: the envelope records the *same* deck content
+   (`sha256:c3f2cce4…`) that #930's `lock_detector` envelope had recorded
+   as `released: false`, so the flag reads as the deck's release status at
+   run time, not as a line between signoff-bearing and non-signoff-bearing
+   runs. What actually keeps the foundry deck the gate is reason 2's
+   argument, which is about deck *coverage*, not release status — and the
+   envelopes' own records agree: #945's `RECORD.md` keeps the foundry-deck
+   `Netlists match.` in `../lvs-clean/` (the run the envelope
+   cross-checks) as "untouched and remain[ing] the signoff-bearing LVS
+   result".
+2. ~~**`klt drc`'s gf180mcu deck is a curated ~10-rule subset** (poly2/comp/
    contact/metal1 width-space-enclosure checks), by design documented in
    `klayout_tools/decks/gf180mcu.py`'s own module docstring as "not a full
-   transcription of the official rule manual". `klayout-tools`' own
+   transcription of the official rule manual".~~ — **corrected (2026-11-16,
+   issue #929):** **it is a curated subset, but a far larger one than
+   "~10 rules"**: the committed `klt drc` envelopes report 50 rules checked
+   for `vco_block` and 80 for `pll_top`, of 126 modeled rules each (76 and 46
+   skipped, 191 unmodeled apiece), across 19 rule-section groups in
+   `coverage.deck_scope` — the poly2/comp/contact/metal1
+   width-space-enclosure checks among them. That it is curated rather than a
+   full transcription of the official rule manual remains by design, per
+   `klayout_tools/decks/gf180mcu.py`'s own module docstring. `klayout-tools`' own
    ROADMAP.md states competing with signoff tools is a non-goal ("the point
    is the agent-native surface, not competing with signoff tools") — so this
    is not a gap to file, just a scope this flow cannot rely on for a
@@ -192,9 +234,9 @@ iteration (seconds, not minutes) before a full deck run; it is not the gate.
 
 | Tool | Why | Notes |
 |---|---|---|
-| gf180mcu PDK | DRC/LVS decks + standard-cell GDS/CDL | `pip install ciel && ciel enable --pdk-family gf180mcu -l gf180mcu_fd_pr <hash>` (hash: `open_pdks` in `sim/pdk.json`) — same install `sim/` uses |
+| gf180mcu PDK | DRC/LVS decks + standard-cell GDS/CDL. Decks are found from the files present: `libs.tech/klayout/tech/{drc,lvs}` (pinned tree: `gf180mcu.drc` run directly via `klayout -b -r`, plus `run_lvs.py`; density rules excluded) else the legacy `libs.tech/klayout/{drc,lvs}` with `run_drc.py` | `pip install ciel && ciel enable --pdk-family gf180mcu -l gf180mcu_fd_pr <hash>` (hash: `open_pdks` in `sim/pdk.json`) — same install `sim/` uses |
 | KLayout **application** binary | runs the foundry Ruby DRC/LVS-DSL decks (`klayout -b -r deck.drc`) | **not** the `klayout` pip wheel, which has no DSL runner — see "The two KLayouts" below |
-| A Python environment with `klayout` (pip) + `docopt` importable | the PDK's own `run_drc.py`/`run_lvs.py` need them | `python3 -m venv ~/opt/gf180pv-venv && ~/opt/gf180pv-venv/bin/pip install klayout docopt` |
+| A Python environment with `klayout` (pip) + `docopt` importable | the PDK's own `run_lvs.py` (and a legacy tree's `run_drc.py`) need them | `python3 -m venv ~/opt/gf180pv-venv && ~/opt/gf180pv-venv/bin/pip install klayout docopt` |
 | `klt` (optional but recommended) | fast PDK/asset discovery, and a quick pre-check DRC pass | `pip install klayout-tools` |
 
 The harness never hardcodes any of these three paths. `layout/harness/env.py`
@@ -239,7 +281,7 @@ jobs, and conflating them is the single easiest way to get stuck:
 - The **pip wheel** (`pip install klayout`, imported as `klayout.db`) is a
   headless Python API with no DSL runner. `layout/harness/cell.py` uses it
   to assemble `inv_tb.gds`; `layout/harness/faults.py` uses it to inject
-  faults; the PDK's own `run_drc.py`/`run_lvs.py` (the "PV python" above)
+  faults; the PDK's own `run_lvs.py` (and a legacy `run_drc.py`; the "PV python" above)
   import it too.
 - The **standalone application binary** (`klayout -b -r <deck>`) is the only
   thing that can execute the foundry's Ruby DRC/LVS-DSL rule decks. There is
@@ -247,8 +289,9 @@ jobs, and conflating them is the single easiest way to get stuck:
 
 ### KLayout version pin — a newer install can produce a false LVS mismatch
 
-This repository pins `KLayout 0.28.16` — recorded as
-`KNOWN_GOOD_KLAYOUT_VERSION` in `layout/harness/env.py`. A **newer** KLayout
+This repository pins one KLayout version — recorded as
+`KNOWN_GOOD_KLAYOUT_VERSION` in `layout/harness/env.py` and echoed in the generated table in
+[`STATUS.md`](STATUS.md). A **newer** KLayout
 application binary resolved off
 `PATH` (0.30.9 has been reproduced directly) has been observed to report a
 false `LVS mismatch` on a `divider_chain` layout that is otherwise LVS-clean
@@ -352,7 +395,7 @@ signal, for different (and non-obvious) reasons — discovered directly during
 bring-up, which is why `layout/harness/drc.py` and `layout/harness/lvs.py`
 never trust it:
 
-- **`run_drc.py`** exits non-zero both when the deck fails to run *and* (in
+- **`run_drc.py`** (legacy trees only) exits non-zero both when the deck fails to run *and* (in
   this PDK snapshot) on a dirty result — so its exit code alone cannot
   distinguish "ran, found violations" from "crashed before running". The
   harness decides from the log's clean/dirty marker first, falling back to
@@ -430,7 +473,7 @@ below); pass a `--work-dir` to control where the scratch run trees
 git-ignored.
 
 Wall time: dominated by the two full-deck DRC runs, each several minutes
-against the ~50-table `main` rule deck (`--no_offgrid` by default — the
+against the ~50-table `main` rule deck (off-grid excluded by default — the
 off-grid check class is skipped as a separate, slower class of rule this
 flow-bring-up proof does not need; pass `--offgrid` to `drc`/`prove` for a
 signoff-grade run). LVS is fast (a few seconds) by comparison.
@@ -555,11 +598,17 @@ encountered during this bring-up gets filed generically on the public
 `2AMLogic/klayout-tools` tracker — tool-gap description only, never design
 details, spec values, or this repo's content.
 
-- **No `klt lvs`.** Already tracked publicly:
+- ~~**No `klt lvs`.** Already tracked publicly:
   [2AMLogic/klayout-tools#54](https://github.com/2AMLogic/klayout-tools/issues/54).
   This bring-up independently reconfirms the gap (an LVS-gating flow has
   nothing to reach for in `klt` today); a confirming comment was added to
-  that issue rather than filing a duplicate.
+  that issue rather than filing a duplicate.~~ — **corrected (2026-11-16,
+  issue #929):** `klt lvs` exists now, and the issue this entry points at —
+  [2AMLogic/klayout-tools#54](https://github.com/2AMLogic/klayout-tools/issues/54)
+  — closed on 2026-08-01. The entry stands as history: the gap was real when
+  this bring-up hit it, and the confirming comment it links stays on that
+  issue. The foundry `run_lvs.py` deck remains this flow's LVS gate, for the
+  reason "Why this isn't `klt drc` / a `klt lvs`" above states.
 - **`klt drc`'s gf180mcu deck is a curated subset, not a signoff deck.**
   Self-documented already in that deck's own module docstring, and matches
   `klayout-tools`' stated non-goal of competing with signoff tools — not

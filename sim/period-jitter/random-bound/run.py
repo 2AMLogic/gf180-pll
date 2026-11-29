@@ -27,7 +27,9 @@ Usage:
   run.py --list-points
 
 One point per invocation, one ngspice process at a time within it.  The 45-point
-grid is driven by `grid.sh`, which runs several invocations side by side.
+grid is driven by `../grid.py random-bound` (`grid.sh` wraps it), which
+runs the staged invocations in dependency order; `--backend {local,batch}`
+selects where decks run.
 """
 
 from __future__ import annotations
@@ -46,7 +48,6 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "sim"))
 
-from harness.pdk import find_pdk  # noqa: E402
 from harness import execution, legacy_provenance  # noqa: E402
 
 import rb_deck  # noqa: E402
@@ -59,33 +60,8 @@ REFERENCE_POINT = "typical_27c_3.30v"
 
 
 def load_points() -> dict:
-    """The 45 PVT points, from the deterministic campaign's OWN manifest.
-
-    Each is `sim/period-jitter/testbench/tb.json`'s grid block: its MOS
-    section, temperature, supply, and the control voltage that puts that
-    corner's ring at 150 MHz.  Reading them rather than retyping them is what
-    makes "the mandated grid" the same 45 points both halves of the Period
-    jitter row are measured at.  Passives stay at `res_typical` /
-    `moscap_typical`, as in that manifest (`corners: ["mos"]`).
-    """
-    d = json.loads(TB_JSON.read_text())
-    vs = d["sweeps"]["vs"]["points"]
-    out = {}
-    for g in d["grid"]:
-        (corner,) = g["corners"]
-        (temp,) = g["temperatures_c"]
-        (sup,) = g["supplies"]
-        (axis,) = g["axes"]["vs"]
-        vsup = SUPPLY[sup]
-        name = f"{corner}_{temp:g}c_{vsup:.2f}v"
-        out[name] = dict(
-            vctrl=float(vs[axis]["params"]["vstart"]), vsup=vsup,
-            temp_c=float(temp), band=BAND, mos_section=corner,
-            res_section="res_typical", moscap_section="moscap_typical",
-        )
-    if len(out) != 45:
-        raise SystemExit(f"{TB_JSON}: expected 45 grid points, found {len(out)}")
-    return out
+    """The 45 PVT points, from the deterministic campaign's OWN manifest."""
+    return legacy_provenance.load_period_jitter_points(TB_JSON, SUPPLY, band=BAND)
 
 
 # --- trajectory ----------------------------------------------------------------
@@ -118,13 +94,19 @@ CONF = 0.95
 MIN_DOF = 30
 
 
-def pdk_models() -> Path:
-    return find_pdk().ngspice_dir
+pdk_models = legacy_provenance.pdk_models
 
 
 #: Execution backend every deck in this runner goes through (#712). A test
 #: injects a stand-in here; the default is the harness's local ngspice backend.
 BACKEND = execution.LocalBackend()
+
+
+def select_backend(name: str, batch_apply: bool = False):
+    """Install the execution backend `--backend` names into `BACKEND` (#731)."""
+    global BACKEND
+    BACKEND = legacy_provenance.make_backend(name, batch_apply)
+    return BACKEND
 
 
 def run_deck(deck: str, work: Path, log: Path, expect: str | None = None) -> tuple[float, str]:
@@ -300,7 +282,7 @@ def stage_trajectory(point, op, outdir, logs, work, models, quick):
     nothing a reviewer reads.  What IS committed, by the `sid` stage, is the bias
     each device's injection density was calibrated at -- the one row per device
     #520 asks to be stated.  Re-running `sid` therefore needs `trajectory` re-run
-    into the same `--work` first; `grid.sh` always runs them together.
+    into the same `--work` first; `grid.py` always runs them in order against the same work directory.
     """
     src = rb_deck.isf_deck.read_vco_netlist(REPO)
     devs = rb_deck.devices(src)
@@ -1003,11 +985,22 @@ def main(argv=None):
                     help="skip a per-point stage whose results/<stage>_<point>.json "
                          "already exists (trajectory: and whose work rows exist)")
     ap.add_argument("--list-points", action="store_true")
+    ap.add_argument("--backend", choices=("local", "batch"), default="local",
+                    help="where each deck runs (sim/harness/execution.py); "
+                         "'batch' without --batch-apply only prints a plan")
+    ap.add_argument("--batch-apply", action="store_true",
+                    help="with --backend batch, actually submit the decks")
     a = ap.parse_args(argv)
     points = load_points()
     if a.list_points:
         print("\n".join(points))
         return 0
+    if a.backend == "batch" and not a.batch_apply:
+        print(f"plan only (--backend batch without --batch-apply): would run "
+              f"stages {list(a.stage or ())} at {a.point or '-'}; nothing "
+              f"submitted.", flush=True)
+        return 0
+    select_backend(a.backend, a.batch_apply)
     if a.point not in points:
         raise SystemExit(f"unknown point {a.point!r}; see --list-points")
     op = points[a.point]

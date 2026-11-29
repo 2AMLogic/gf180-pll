@@ -38,11 +38,10 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
-from _fixtures import TreeWriter
+from _fixtures import TreeTestCase, TreeWriter, install_checklib
 
 DESIGN_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = DESIGN_DIR.parent
@@ -202,6 +201,7 @@ class _Tree(TreeWriter):
         self.root = root
         (root / "design" / "lib").mkdir(parents=True)
         shutil.copy2(CHECK, root / "design" / "lib" / CHECK.name)
+        install_checklib(root)
         self.write(NETLIST, _netlist())
         self.write(PROPOSAL, _proposal())
 
@@ -213,23 +213,8 @@ class _Tree(TreeWriter):
         )
 
 
-class _TreeTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tree = _Tree(Path(self._tmp.name))
-        self.addCleanup(self._tmp.cleanup)
-
-    def assertPasses(self) -> subprocess.CompletedProcess:
-        result = self.tree.run()
-        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
-        return result
-
-    def assertFails(self, *needles: str) -> subprocess.CompletedProcess:
-        result = self.tree.run()
-        self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
-        for needle in needles:
-            self.assertIn(needle, result.stderr)
-        return result
+class _TreeTest(TreeTestCase):
+    tree_cls = _Tree
 
 
 class TestCoverageRule(_TreeTest):

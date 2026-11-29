@@ -124,6 +124,67 @@ class FootprintConsistencyTests(unittest.TestCase):
         self.assertGreaterEqual(prim.NWELL_TO_NMOS_GAP_UM, dev.DRC_NWELL_TO_NCOMP_OUT_UM)
 
 
+class MarginClearsPdkMinimumTests(unittest.TestCase):
+    """primitives.py's chosen margins clear the PDK minima they were sized
+    above, with the minimum read from devices.py's DRC_* constant rather
+    than restated as a digit in a comment -- one transcription of each rule
+    value, one assertion tying the margin to it."""
+
+    def test_sd_overhang_clears_df6_comp_extension_beyond_the_gate(self):
+        self.assertGreaterEqual(prim.SD_OVERHANG_UM, dev.DRC_COMP_EXTEND_GATE_UM)
+
+    def test_sd_overhang_carries_the_gate_contact_stack(self):
+        # CO.7 + contact + CO.4, stacked from the gate poly inward.
+        self.assertGreaterEqual(
+            prim.SD_OVERHANG_UM,
+            dev.DRC_CONTACT_TO_GATE_POLY_UM
+            + dev.DRC_CONTACT_SIZE_UM
+            + dev.DRC_CONTACT_COMP_ENCLOSE_UM,
+        )
+
+    def test_poly_endcap_clears_pl4(self):
+        self.assertGreaterEqual(prim.POLY_ENDCAP_UM, dev.DRC_POLY_ENDCAP_UM)
+
+    def test_contact_pitch_gap_clears_co2a(self):
+        # The gap between adjacent contacts is the pitch minus the contact.
+        self.assertGreaterEqual(
+            prim.CONTACT_PITCH_UM - dev.DRC_CONTACT_SIZE_UM,
+            dev.DRC_CONTACT_SPACE_UM,
+        )
+
+    def test_implant_margin_clears_np5a_pp5a_gate_enclosure(self):
+        self.assertGreaterEqual(prim.IMPLANT_MARGIN_UM, dev.DRC_IMPLANT_GATE_ENCLOSE_UM)
+
+    def test_implant_margin_clears_np5b_pp5b_comp_extension(self):
+        self.assertGreaterEqual(prim.IMPLANT_MARGIN_UM, dev.DRC_IMPLANT_COMP_EXTEND_UM)
+
+    def test_nwell_margin_clears_df4c_pcomp_enclosure(self):
+        self.assertGreaterEqual(prim.NWELL_MARGIN_UM, dev.DRC_NWELL_PCOMP_ENCLOSE_UM)
+
+    def test_metal2_wire_width_clears_m21(self):
+        self.assertGreaterEqual(prim.METAL2_WIRE_WIDTH_UM, dev.DRC_METAL2_MIN_WIDTH_UM)
+
+    def test_metal1_wire_width_clears_m11(self):
+        self.assertGreaterEqual(prim.METAL1_WIRE_WIDTH_UM, dev.DRC_METAL1_MIN_WIDTH_UM)
+
+    def test_moscap_poly_contact_gap_clears_co8(self):
+        self.assertGreaterEqual(
+            prim.MOSCAP_POLY_CONTACT_GAP_UM, dev.DRC_POLY_CONTACT_TO_COMP_UM
+        )
+
+    def test_moscap_sd_ext_clears_co7_contact_to_gate_poly(self):
+        # Comp beyond the gate holds one contact column CONTACT_ROW_MARGIN_UM in
+        # from the comp edge (primitives.py:569-570); what is left to the gate
+        # must clear CO.7.
+        self.assertGreaterEqual(
+            prim.MOSCAP_SD_EXT_UM - prim.CONTACT_ROW_MARGIN_UM - dev.DRC_CONTACT_SIZE_UM,
+            dev.DRC_CONTACT_TO_GATE_POLY_UM,
+        )
+
+    def test_moscap_implant_margin_clears_np5a_gate_enclosure(self):
+        self.assertGreaterEqual(prim.MOSCAP_IMPLANT_MARGIN_UM, dev.DRC_IMPLANT_GATE_ENCLOSE_UM)
+
+
 class TapPitchTests(unittest.TestCase):
     """Test plan edge case: guard-ring tap pitch <= 15 um *everywhere*
     inside the block, not just at the block perimeter (DF.13_MV/DF.14_MV,
@@ -204,6 +265,23 @@ class RingReferenceNetlistTests(unittest.TestCase):
         lines = [ln for ln in text.splitlines() if ln.startswith("M_S1_MN ")]
         self.assertEqual(len(lines), 1)
         self.assertIn(" Y5 ", lines[0])  # MN's own gate net (A) for stage 1
+
+
+class BlockReferenceDecapFormTests(unittest.TestCase):
+    """vco_block.reference_netlist(decap_as_subckt_call=True) (issue #855)."""
+
+    def test_subckt_call_form_differs_only_in_the_decap_card(self):
+        default = vco_block.reference_netlist().splitlines()
+        xform = vco_block.reference_netlist(decap_as_subckt_call=True).splitlines()
+        self.assertEqual(len(default), len(xform))
+        diffs = [(a, b) for a, b in zip(default, xform) if a != b]
+        self.assertEqual(len(diffs), 1)
+        a, b = diffs[0]
+        self.assertTrue(a.startswith(f"C_{dev.DECAP_NAMES[0]} "))
+        self.assertEqual(b, "X" + a[1:])
+
+    def test_default_form_keeps_the_c_card(self):
+        self.assertNotIn("\nX_", vco_block.reference_netlist())
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs klayout.db")
@@ -1102,6 +1180,17 @@ class AssembledBlockVddIslandTests(unittest.TestCase):
         for key in ("vtoi_core", "mirror", "ring", "buffer"):
             for band in vco_block.vdd_feed_bands(key, self.result.sub_pins[key], self.p):
                 yield key, ((band[0] + band[2]) / 2.0, (band[1] + band[3]) / 2.0)
+
+    def test_every_vtoi_core_tap_band_reaches_the_trunk_on_metal_issue_836(self):
+        # Both bands share one n-well, but klt erc's conductor model is
+        # metal-only: the bottom band must not rely on the well to be supply.
+        trunk = self._cluster(self.metal_l2n, self.metal_layers, *self._trunk_point())
+        bands = self.result.sub_pins["vtoi_core"]["VDD_VCO"]
+        self.assertEqual(len(bands), 2)
+        for band in bands:
+            x, y = (band[0] + band[2]) / 2.0, (band[1] + band[3]) / 2.0
+            with self.subTest(band=band):
+                self.assertEqual(self._cluster(self.metal_l2n, self.metal_layers, x, y), trunk)
 
     def test_every_fed_tap_band_lands_on_the_supply_trunks_metal_cluster(self):
         trunk = self._cluster(self.metal_l2n, self.metal_layers, *self._trunk_point())

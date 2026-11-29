@@ -34,7 +34,8 @@ Usage:
   run.py --list-points
 
 One point per invocation, one ngspice process at a time within it.  The 45-point
-grid is driven by `grid.sh`.
+grid is driven by `../grid.py in-band-bound` (`grid.sh` wraps it);
+`--backend {local,batch}` selects where decks run.
 """
 
 from __future__ import annotations
@@ -52,7 +53,6 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "sim"))
 
-from harness.pdk import find_pdk  # noqa: E402
 from harness import execution, legacy_provenance  # noqa: E402
 
 import ib_deck  # noqa: E402
@@ -195,30 +195,9 @@ ALIGN_RESIDUAL_FRACTION = 0.02
 # points, environment, ngspice
 # ---------------------------------------------------------------------------
 def load_points() -> dict:
-    """The 45 PVT points, from the deterministic campaign's OWN manifest.
-
-    `sim/period-jitter/testbench/tb.json`'s grid: MOS section, temperature,
-    supply, and the control voltage that puts that corner's ring at 150 MHz.
-    Read rather than retyped, so "the mandated grid" is the same 45 points both
-    halves of the Period jitter row -- and `../random-bound` -- are measured at.
-    """
-    d = json.loads(TB_JSON.read_text())
-    vs = d["sweeps"]["vs"]["points"]
-    out = {}
-    for g in d["grid"]:
-        (corner,) = g["corners"]
-        (temp,) = g["temperatures_c"]
-        (sup,) = g["supplies"]
-        (axis,) = g["axes"]["vs"]
-        vsup = SUPPLY[sup]
-        out[f"{corner}_{temp:g}c_{vsup:.2f}v"] = dict(
-            vctrl=float(vs[axis]["params"]["vstart"]), vsup=vsup,
-            temp_c=float(temp), mos_section=corner, res_section="res_typical",
-            moscap_section="moscap_typical", mimcap_section="mimcap_typical",
-        )
-    if len(out) != 45:
-        raise SystemExit(f"{TB_JSON}: expected 45 grid points, found {len(out)}")
-    return out
+    """The 45 PVT points, from the deterministic campaign's OWN manifest."""
+    return legacy_provenance.load_period_jitter_points(
+        TB_JSON, SUPPLY, mimcap_section="mimcap_typical")
 
 
 def load_config() -> tuple[dict, float, float, float]:
@@ -246,13 +225,19 @@ def load_config() -> tuple[dict, float, float, float]:
     return config, float(p["fref"]), float(p["nratio"]), iunit
 
 
-def pdk_models() -> Path:
-    return find_pdk().ngspice_dir
+pdk_models = legacy_provenance.pdk_models
 
 
 #: Execution backend every deck in this runner goes through (#712). A test
 #: injects a stand-in here; the default is the harness's local ngspice backend.
 BACKEND = execution.LocalBackend()
+
+
+def select_backend(name: str, batch_apply: bool = False):
+    """Install the execution backend `--backend` names into `BACKEND` (#731)."""
+    global BACKEND
+    BACKEND = legacy_provenance.make_backend(name, batch_apply)
+    return BACKEND
 
 
 def environment(models) -> dict:
@@ -1152,6 +1137,11 @@ def main(argv=None) -> int:
     ap.add_argument("--list-points", action="store_true")
     ap.add_argument("--resume", action="store_true",
                     help="skip a stage whose results/<name>.json already exists")
+    ap.add_argument("--backend", choices=("local", "batch"), default="local",
+                    help="where each deck runs (sim/harness/execution.py); "
+                         "'batch' without --batch-apply only prints a plan")
+    ap.add_argument("--batch-apply", action="store_true",
+                    help="with --backend batch, actually submit the decks")
     a = ap.parse_args(argv)
     points = load_points()
     if a.list_points:
@@ -1160,6 +1150,12 @@ def main(argv=None) -> int:
         return 0
     if not a.stage:
         ap.error("at least one --stage")
+    if a.backend == "batch" and not a.batch_apply:
+        print(f"plan only (--backend batch without --batch-apply): would run "
+              f"stages {list(a.stage or ())} at {a.point or '-'}; nothing "
+              f"submitted.", flush=True)
+        return 0
+    select_backend(a.backend, a.batch_apply)
     models = pdk_models()
     env = environment(models)
     config, fref, nratio, iunit = load_config()

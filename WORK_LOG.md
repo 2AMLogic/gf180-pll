@@ -2,6 +2,83 @@
 
 Chronological record of merged pull requests and closed issues. Maintained by the Loom Guide role.
 
+### 2026-11-11
+
+- **PR #906**: sim(output-range): harness-form manifest, deck and baseline-comparison reduction
+- **PR #908**: feat(sim): wait out vCPU and pool capacity refusals; no record on aborted supersede
+- **Issue #905** (closed): sim harness: wait with backoff on batch capacity / vCPU-budget refusals instead of aborting the grid
+- **PR #903**: sim(loop-dynamics): record full batch run reproducing the baseline (pilot GO)
+- **Issue #741** (closed): sim: migrate loop-dynamics, output-range, mc-cp-mismatch shell campaigns to harness manifests
+- **PR #901**: refactor(sim): share period-jitter grid loader between runners
+- **Issue #900** (closed): Dedupe period-jitter runner helpers (load_points, select_backend, environment) into legacy_provenance
+
+### 2026-11-07
+
+- **PR #896**: Bump Repo Skills 0.25.1 -> 0.25.10
+
+### 2026-11-06
+
+- **PR #894**: refactor: route design/netlist.sh xschem runs through klt netlist
+- **PR #893**: refactor: share period-jitter PDK-models and backend construction in harness
+- **PR #892**: ci: install klt in pdk-checks before the PVT smoke selftest
+- **PR #890**: feat(sim): migrate loop-dynamics to a harness manifest with baseline-comparison derive step
+- **PR #888**: layout: run the pinned PDK's tech/ DRC deck directly and find decks by file layout
+- **PR #887**: refactor(sim): share band-top check_config logic in pll_top_dut.sh
+- **PR #886**: feat(sim): refuse multi-unit local grids on batch-backend hosts
+- **PR #884**: test: share TreeWriter and install_checklib via lib/testtree.py
+- **PR #882**: refactor(layout): generate layout status table, drop prose count and pin-restatement rules
+- **Issue #891** (closed): ci: pdk-checks fails — klt installed after the selftest step that needs it
+- **Issue #889** (closed): Consolidate duplicated backend-selection and deck-run boilerplate across period-jitter run.py drivers
+- **Issue #883** (closed): Route design/netlist.sh xschem calls through klt netlist (unbounded raw invocations)
+- **Issue #881** (closed): Dedupe near-identical band-top check_config.sh scripts into a shared helper
+- **Issue #877** (closed): layout/harness: find the DRC/LVS decks in the pinned open_pdks f6eeac7 tree (tech/ layout)
+- **Issue #871** (closed): Dedupe identical TreeWriter / install_checklib test helpers across test directories
+- **Issue #812** (closed): Simplify layout status-claims checker: replace 2.3k-line prose linter with tree-derived check
+- **Issue #740** (closed): sim/lib/simenv.sh: refuse local multi-unit grid fan-out when the batch backend is selected
+- **PR #880**: feat(sim): staged period-jitter grid driver with backend-selectable run.py
+- **Issue #731** (closed): sim/period-jitter: migrate grid.sh fan-out to run_corners.py backends (follow-up to #712 step 1)
+
+### 2026-11-05
+
+- **PR #800**: feat(signoff): cite T1 items 1, 9 and 10 with attestations on klt 0.7.0
+- **Issue #798** (closed): T1 items 1, 9, 10: move the grader to klt 0.7.0 and cite artifact-anchored inventory envelopes
+
+### 2026-11-01
+
+- **PR #867**: docs(spec): name option-B MIM in C2 row and record DR-042 open item
+- **Issue #866** (closed): spec/pll.md:1149 still names the option-A C2 device; DR-042 Consequences omit that row
+- **PR #796**: feat(loop-filter): prepare C2 as the option-B MIM (DR-042 proposed)
+- **PR #862**: sim: record harness-selftest campaign stored through the artifact store
+- **Issue #832** (closed): sim: wire sim/lib/artifact-put.sh into the campaign harness
+- **PR #849**: feat: add opt-in --artifact-store step to the sim harness
+
+### 2026-10-31
+
+- **PR #859**: Bump Repo Skills 0.24.7 -> 0.25.1
+- **PR #857**: docs(layout): record curated-deck LVS match on vco_block with decap as subckt-call card
+- **Issue #855** (closed): Re-record curated-deck LVS on vco_block from a regenerated reference with the supply decap
+- **PR #856**: docs(layout): attribute the 57 curated-deck LVS errors on vco_block to request options and a pre-decap reference
+- **PR #852**: docs(layout): record curated-deck LVS on vco_block (mismatch, unchanged by the strap)
+- **Issue #854** (closed): Attribute the 57 curated-deck LVS mismatch errors on vco_block to reference, extraction, or layout
+- **Issue #836** (closed): T1 item 11 (power delivery): make VDD_VCO metal-continuous in vco_block so klt erc resolves one island
+
+### 2026-10-30
+
+- **PR #850**: docs(layout): curated-deck DRC evidence for VDD_VCO strap; LVS reference unreadable by klt
+
+### 2026-10-29
+
+- **PR #831**: feat(sim): store new run output in the artifact store, commit manifests only
+- **Issue #830** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
+- **PR #846**: fix(sim): render record environment block via klt env-provenance, drop PDK path
+- **Issue #844** (closed): Evidence record writer emits a host-absolute PDK path: adopt klt env_provenance render_text_lines (blocks #739)
+
+### 2026-10-27
+
+- **PR #840**: ci(signoff): pin klayout-tools 0.8.0 and regenerate ERC and tier reports
+- **Issue #839** (closed): Bump klayout-tools pin 0.6.0 → 0.8.0
+- **PR #837**: layout(vco): join vtoi_core's second VDD_VCO tap band to the supply on metal
+
 ### 2026-10-23
 
 - **PR #791**: feat(sim): pin open_pdks and refuse PDK trees at another revision

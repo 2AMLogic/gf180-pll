@@ -24,6 +24,7 @@ Nothing here re-measures anything or alters a result.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -31,6 +32,7 @@ import time
 from pathlib import Path
 
 from . import execution, report
+from .pdk import find_pdk
 
 #: The deck file name every period-jitter runner has always used.
 DECK_NAME = "deck.sp"
@@ -48,6 +50,60 @@ FATAL_LOG_PATTERNS = ("Timestep too small", "simulation(s) aborted", "singular")
 #: ngspice's batch progress meter ("Reference value : ...") is thousands of
 #: characters of wall-clock noise per transient; nothing else is dropped.
 _PROGRESS_RE = re.compile(r"(?: ?Reference value :\s*\S+)+")
+
+
+def pdk_models() -> Path:
+    """The PDK's ngspice model directory every period-jitter runner includes."""
+    return find_pdk().ngspice_dir
+
+
+def load_period_jitter_points(tb_json: Path, supply: dict, **extra) -> dict:
+    """The 45 PVT points, from the deterministic campaign's OWN manifest.
+
+    Each is `tb_json`'s grid block: its MOS section, temperature, supply, and
+    the control voltage that puts that corner's ring at 150 MHz.  Reading them
+    rather than retyping them is what makes "the mandated grid" the same 45
+    points every period-jitter campaign is measured at; ``in-band-bound`` and
+    ``random-bound`` both call this, so there is one copy of that guarantee.
+    Passives stay at `res_typical` / `moscap_typical`, as in that manifest
+    (`corners: ["mos"]`).  `extra` keys are added to every point:
+    ``in-band-bound`` passes ``mimcap_section``, ``random-bound`` passes ``band``
+    -- each runner's points keep exactly the keys they always had.
+    """
+    d = json.loads(tb_json.read_text())
+    vs = d["sweeps"]["vs"]["points"]
+    out = {}
+    for g in d["grid"]:
+        (corner,) = g["corners"]
+        (temp,) = g["temperatures_c"]
+        (sup,) = g["supplies"]
+        (axis,) = g["axes"]["vs"]
+        vsup = supply[sup]
+        out[f"{corner}_{temp:g}c_{vsup:.2f}v"] = dict(
+            vctrl=float(vs[axis]["params"]["vstart"]), vsup=vsup,
+            temp_c=float(temp), mos_section=corner, res_section="res_typical",
+            moscap_section="moscap_typical", **extra,
+        )
+    if len(out) != 45:
+        raise SystemExit(f"{tb_json}: expected 45 grid points, found {len(out)}")
+    return out
+
+
+def make_backend(name: str, batch_apply: bool = False):
+    """Build the execution backend a runner's `--backend` names (#731).
+
+    Each runner keeps its own module-level ``BACKEND`` (the seam tests inject a
+    stand-in through) and assigns the result of this to it. `batch` imports the
+    batch layer lazily so a local run never needs it; it is only ever built with
+    apply=True here, and the caller prints a plan instead of running when
+    `--batch-apply` was not given.
+    """
+    if name == "local":
+        return execution.LocalBackend()
+    from . import batch as batch_mod
+    pdk = find_pdk()
+    return batch_mod.BatchBackend(
+        pdk_variant_dir=pdk.path, pdk_variant=pdk.variant, apply=batch_apply)
 
 
 def run_deck_files(

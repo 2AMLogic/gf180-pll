@@ -52,56 +52,6 @@ no journal is created, when no OTLP exporter runs.
 | `item_draw` | object, optional | step engine only (#11896, one pool since #12185), absent elsewhere and on a tick that drew nothing: the item draws of a tick from one pool of every actionable item across the host's repos. Header (repeats on every chunk): `seed_scheme` (`loom-draw/v3`), `seed_minute`, `seed_host`, `tick_counter` (decimal strings), `draws_total`, `backlog_exponent` (α) and `busy_exponent` (β) (decimal strings that parse back to the same float), `repos[]` (one `{repo, weight, in_flight, items, pool_weight}` per repo in the starting pool, in pool order: `weight` = `w_repo`, `in_flight` = `in_flight_repo`, `items` = `n_items`, `pool_weight` = `S_r`), `closures[]` (`{repo, after_draw, steps}`: a repo the per-repo cap took out of the pool mid-tick is absent from every draw with `draw_index >= after_draw`; with `steps` (absent when empty), only that repo's rows of those steps are, e.g. a repo whose Champion merge the tick spawned loses its other `champion_merge` and `champion_hold_reevaluate` rows, #12494), `weight_overflow[]` (the repos in the pool when Σw overflowed `u64` and the tick's draws stopped), and `excluded[]`, one `{repo, reason, skip_reason, count}` per workspace and weight-0 reason (`reason` is the classifier's pass reason, e.g. `claimed`, `blocked`, `no_stage`, `draft`, or `pool_exhausted` (the step's role has no spawnable account) or `build_backoff`; `skip_reason` is its closed-set mapping, `PickSkipReason::from_exclusion`; a `refused_<reason>` row counts draws a gate or the claim refused; a `merge_in_flight` row counts the repo's merge steps held out of the pool because a Champion merge, this host's or a peer's, was in flight there, and a `deferred_merge_in_flight` row those a merge this tick spawned took out, #12494). `pools[]` (chunked in order): the pool before the first draw, repos in workspace order, each repo's items in item order, `{repo, index, number, issue, pr, step, weight, priority, age_permille, age_source}`; `index` counts across the whole pool and `weight` is the item weight `iw` = `priority × (divisor_min + min(age_minutes, cap_min))`. `draws[]` (chunked in order): `{repo, draw_index, seed, pool_size, total_weight, roll, picked_index, number, issue, pr, step, weight, draw_weight, repo_weight, repo_items, repo_pool_weight, in_flight_repo, actionable, priority, level, lane, age_permille, age_minutes, age_source}`. Draw `i` of the tick is seeded `sha256("loom-draw/v3:" + seed_minute + ":" + seed_host + ":" + tick_counter + ":" + draw_index)`, first 8 bytes big-endian (`v2` also keyed the repo). A pooled item's draw weight is `w_repo × iw × S_r^(α−1) × (1 + in_flight_repo)^(−β)`, computed in floating point over the items still in the pool, scaled so the heaviest weighs `2^40` and rounded to an integer (a positive weight never becomes 0); `draw_weight` is the drawn item's, `repo_items` and `repo_pool_weight` are its repo's `n_items` and `S_r` at that draw, and P = `draw_weight / total_weight`. Draws are without replacement. The roll is `PickRng(seed)` values with rejection of the low `2^64 mod total_weight` ones, then `% total_weight` (no modulo bias). Replay: start from `pools[]` and `repos[]`; for each draw, drop the repos (or, for a closure with `steps`, those rows of the repo) `closures[]` closed by then, weigh the pool left with the formula above, check `seed`, `total_weight`, `roll` and `draw_weight`, and select the first row whose cumulative weight exceeds the roll; that row's position is `picked_index` (`step_dispatch::item_draw::replay_record`). The tick counter is per process, so a restart within a minute reuses that minute's seeds; replay is unaffected. `age_source` is `mirror`, `events`, `created` or `none`. Additive (a `loom-draw/v2` record has no `repos[]`, exponents or `closures[]` and does not replay under v3), so `schema_version` stays `2` |
 | `very_important_demoted` | array, optional | work finder only (#11509), absent when empty: one `{repo, number, holder}` per `loom:very-important` issue the per-workspace cap ranked as important this tick (`holder` keeps the slot; every one, uncapped). Additive, so `schema_version` is unchanged; see [`priority-model.md`](priority-model.md) |
 
-## Exported summary and payload archive (#12974)
-
-The **exported** log record is a bounded summary, at most 16 KB of JSON
-(`SUMMARY_MAX_BYTES`, pinned by `a_worst_case_summary_stays_under_the_ceiling`),
-so it survives a ~16 KB ingest cap (parent #12973). The **full record** (every
-candidate and draw, exactly the former chunk union) is written first to the
-payload archive and is no longer exported. Chunking (`chunk_index` /
-`chunk_count`, below) now applies only to records read back from older
-daemons; an exported summary is always `chunk_index` 0, `chunk_count` 1.
-
-A summary is recognised by `payload_ref`. It keeps `schema_version`, `role`,
-`host`, `tick_id`, `started_at` / `ended_at`, `outcome`, `dispatch_result`,
-`repo`, `candidate_source`, `decisions_observed`, `candidates_total`, up to 20
-`acted[]` entries, `workspace_draw` (`seed`, `draws_total`, the `seed_*` fields)
-and the `item_draw` header (the seed inputs, exponents and `draws_total`). It
-**never** carries `candidates[]`, `skipped[]`, `workspace_draw.draws[]` or
-`item_draw.pools[]` / `draws[]` / `repos[]` / `excluded[]` / `closures[]` /
-`weight_overflow[]`. If `lanes[]` or `very_important_demoted[]` would push it past
-the cap they are dropped too, then `acted[]`.
-
-| Field | Type | Notes |
-|---|---|---|
-| `payload_ref` | string, summary only | the run id (= `tick_id`) the full record is archived under |
-| `skipped_counts` | object, summary only | `skipped[]` entries per closed-set skip reason, e.g. `{"in_flight": 12, "quota": 3}` |
-| `exclusion_counts` | object, summary only | the step engine's weight-0 items (`item_draw.excluded[].count`) per skip reason |
-
-**Archive.** `observability/pick_payload_archive.rs`: a `PickPayloadSink` trait
-with one implementation, `LocalDirSink`, which writes
-`~/.loom/pick-payloads/<yyyy-mm-dd>/<tick_id>.json.zst` (zstd-compressed JSON of
-the full `PickDecisionRecord`; the day is the tick's `ended_at` date;
-`LOOM_PICK_PAYLOAD_DIR` overrides the directory). Retention: payloads older than
-14 days and, past 512 MiB, the oldest files are deleted (checked at most hourly).
-An S3 sink is a separate child issue. The archive is best-effort: an unwritable
-directory is logged and counted (`pick_payload_archive::failure_count`), the
-summary still exports and the tick does not fail, so a `payload_ref` can name a
-payload that was never written.
-
-**Readers.** Anything needing candidate or draw detail (rank, the draw
-sequence, per-candidate verdicts) must fetch the payload by `payload_ref`:
-`pick_payload_archive::read_payload` returns the full `PickDecisionRecord`, and
-`step_dispatch::item_draw::replay_record` replays `item_draw` from it
-(`replay_from_the_archived_payload_gives_the_same_picks`). SigNoz alone no
-longer has the candidate list. The 2am `infra/ops/scripts/step-dispatch-watch.py`
-reads `item_draw` `draws_total` / `excluded[]` / `draws[]` from `logs_v2`; it
-keeps `draws_total` but loses `excluded[]` / `draws[]` (use `exclusion_counts`) and
-needs a follow-up in that repo.
-
-**Wire compatibility.** Additive only: `schema_version` stays `2`. The three
-new fields are omitted when unset, so a full record is byte-identical to before.
-
 ## What "ranking" means per source
 
 - **Work finder.** `candidates` are the ready-queue rows in comparator rank
@@ -167,12 +117,6 @@ size, which becomes `candidates_total`. If the file is missing or unreadable
 observed: `decisions_observed` is `false` and unexplained candidates stay
 undecided. A file that exists but is empty is an observed tick with no acts.
 
-A `queue` line keeps at most 200 rows but also records the queue's uncapped
-size, which becomes `candidates_total`. If the file is missing or unreadable
-(a tick whose launch journaled no queue and whose agent never used the `gh` front writes none) nothing was
-observed: `decisions_observed` is `false` and unexplained candidates stay
-undecided. A file that exists but is empty is an observed tick with no acts.
-
 **Role actions (closed set).** `claimed` (`loom:reviewing`, `loom:treating`,
 `loom:curating`, `loom:evaluating`, `loom:building`), `approved` (`loom:pr`, or
 `pr review --approve`), `changes_requested`, `merged`, `curated`, `promoted`
@@ -195,40 +139,49 @@ it, only a hold label names a reason; other candidates are undecided.
 |---|---|---|
 | `overlap_chain` | overlaps an in-flight chain of stacked work, or (work finder) its `## Affected Files` overlap same-repo work admitted earlier this tick or already in flight | `deferred_file_overlap` (#9781; `detail` names the shared paths); roles: the candidate carries `loom:sequenced` |
 | `pr_open_skip` | the item already has an open PR | `open_pr`, `open_pr_backoff` |
-| `operator_hold` | held for a human | `parked`, `hard_exclusion`, `declined`; roles: a merge-hold / park label on the PR |
+| `operator_hold` | held for a human | `parked`, `hard_exclusion`, `declined`; roles: a merge-hold / park label on the PR. An `extraSkipLabels` match reads here on this path — the work finder skips it as `parked` (#6685) — but `host_constraint` on the step path; see the note under the mapping below |
 | `quota` | token pool or quota would not admit it | roles: `skipped_no_token_pool`, `skipped_pool_exhausted` ticks |
 | `cap` | the concurrency cap is full | `deferred_capacity` (`deferred_ramp_cap`, `deferred_saturation` and `deferred_repo_cap` mapped here until #12406 removed them; `deferred_out_of_slice` until the dispatch slice was retired, #11682) |
 | `in_flight` | a live sweep or claim covers it | `in_flight`; roles: a claim label the agent did not write |
 | `backoff` | inside a back-off, cooldown, recheck or retry window | `deferred_build_backoff`, `recheck_interval`, `dispatch_backoff`, `noop_cooldown`, `prless_retry` |
 | `halted` | the repo's dispatch is halted (red main, gate, drain, ...) | `workspace_halted` |
-| `host_constraint` | not for this host | `host_constraint`, `peer_claim` |
+| `host_constraint` | not for this host | `host_constraint`, `lease_held`; step engine: `host_skip_label` (an `extraSkipLabels` match, #13891) reads here, where the work-finder mapping above reads the same veto as `operator_hold` |
 | `blocked` | blocked by something specific to the item | `workspace_commands_missing`, `quarantined`, `labelled_blocked`, `unknown`; roles: `loom:blocked`, `loom:ci-failure` |
 | `error` | the dispatch attempt failed | `dispatch_error` |
 | `tick_skipped` | the role tick did not run for another reason | roles: runtime rejected, model/runtime mismatch, load, queue gate |
 | `not_selected` | the role ran, its writes were observed, and it did not act on this candidate | roles only, with `decisions_observed` |
 | `already_landed` | the item's work already landed: the issue is closed, or this host recorded a `landed` sweep for it in the last 30 minutes (#11429) | `already_landed` |
 | `already_closed` | the issue is closed as not planned (#11429) | `already_closed` |
-| `no_step` | the item's state calls for no step: an epic, an unpromoted proposal, an unlabelled draft PR | step engine only (#11896): `item_draw.excluded[].skip_reason` for `epic`, `proposal`, `no_stage`, `draft` |
+| `no_step` | the item's state calls for no step: an epic, a tracker, an unpromoted proposal, an unlabelled draft PR | step engine only (#11896): `item_draw.excluded[].skip_reason` for `epic`, `tracker`, `proposal`, `no_stage`, `draft` |
 
 `QueueDisposition::Dispatched` is the one disposition with no reason: it is
 *acted*. The mapping is a total match in
 `PickSkipReason::from_disposition`, so a new disposition must be classified
 there. The step engine's weight-0 exclusions map through the parallel total match
-`PickSkipReason::from_exclusion`: `pool_exhausted` → `quota`, `build_backoff`
-→ `backoff`, `ci_pending` (a Judge step whose PR head has CI running, #12042)
-→ `backoff`, `frozen` / `operator` / `hard_exclusion` → `operator_hold`,
-`claimed` / `queued` → `in_flight`, `shared_pr` → `pr_open_skip`, `sequenced`
-→ `overlap_chain`, `blocked` → `blocked`, `capability_missing` →
-`host_constraint`, `epic` / `proposal` / `no_stage` / `draft` → `no_step`.
+`PickSkipReason::from_exclusion` (27 wire names: `Exclusion::as_str` and
+`PassReason::as_str`): `pool_exhausted` → `quota`, `build_backoff` /
+`cooling_down` → `backoff`, `ci_pending` (a Judge step whose PR head has CI
+running, #12042) / `held_at_head` / `author_gate_held` / `conflicting` /
+`stacked` / `backstop_held` / `operator_link_unverified` /
+`queue_membership_unknown` → `backoff`,
+`frozen` / `operator` / `hard_exclusion` → `operator_hold`, `claimed` / `queued`
+/ `merge_in_flight` → `in_flight`, `shared_pr` → `pr_open_skip`, `sequenced` →
+`overlap_chain`, `blocked` → `blocked`, `capability_missing` / `host_skip_label`
+→ `host_constraint`, `epic` / `tracker` / `proposal` / `no_stage` / `draft` →
+`no_step`.
+An `extraSkipLabels` match reads differently on the two paths: the step engine
+excludes it as `host_skip_label` → `host_constraint` (#13891), while the
+work-finder role tick skips the same item as disposition `parked` →
+`operator_hold` (#6685). Both resolve the same
+`autonomous.workFinder.extraSkipLabels` (env > config > default `[]`), so a
+per-reason count that aggregates skips from both paths sees the one veto under
+two names (#13961). A capability gap has the same shape: the step engine passes
+a capability park whose capabilities this host does not fully hold as
+`capability_missing` → `host_constraint` (`work_finder/step_item.rs`), while
+the role tick skips the same item as `parked` → `operator_hold` through the
+capability lane (#6893) — `Qd::Parked` is a mixed bucket on the role-tick path.
 
 ## Rank of an item in each role's latest candidate list
-
-> **Since #12974 this is not derivable from SigNoz.** The exported record is a
-> summary with no `candidates[]` (see "Exported summary and payload archive"),
-> so the `arrayFirstIndex` query below returns `0` for every item on a daemon
-> that exports summaries. Rank at an instant needs the archived payload:
-> fetch it by `payload_ref` and read the candidate's `rank`. The query is kept
-> for records written by older daemons.
 
 For a record with `candidate_source = serving_queue` this is the item's rank in
 the role's serving-queue order; for `listing`, in the order the role read it;
@@ -255,7 +208,7 @@ SELECT
   JSONExtractUInt(body, 'candidates_total')         AS candidates_total,
   JSONExtractString(body, 'candidate_source')       AS source,
   arrayFirstIndex(
-    c -> JSONExtractString(c, 'repo') = 'rjwalters/loom'
+    c -> JSONExtractString(c, 'repo') = '2AMLogic/loom'
      AND JSONExtractUInt(c, 'number') = 10212,
     JSONExtractArrayRaw(body, 'candidates'))        AS rank
 FROM signoz_logs.distributed_logs_v2
@@ -276,11 +229,7 @@ one tick are not counted as multiple ticks.
 
 ## Record volume
 
-> **Since #12974** the exported records are summaries of at most 16 KB, so the
-> several-hundred-KB figures below describe the archived payload (compressed
-> on local disk), not the log stream.
-
-> **Step dispatch (#11894, live since #11909).** Item roles have left the fixed role-runner cadences, so this table no longer holds for Curator, Judge and Doctor. Work-finder records carry `item_draw` (the step, the weight terms, `age_source`, and `weight_overflow`), and each work-finder row's `stage` names its step. See [`docs/design/work-finder-step-dispatch.md`](https://github.com/rjwalters/loom/blob/main/docs/design/work-finder-step-dispatch.md) §12.
+> **Step dispatch (#11894, live since #11909).** Item roles have left the fixed role-runner cadences, so this table no longer holds for Curator, Judge and Doctor. Work-finder records carry `item_draw` (the step, the weight terms, `age_source`, and `weight_overflow`), and each work-finder row's `stage` names its step. See [`docs/design/work-finder-step-dispatch.md`](https://github.com/2AMLogic/loom/blob/main/docs/design/work-finder-step-dispatch.md) §12.
 
 Derived from the shipped default cadences, **not measured on a live fleet**:
 
@@ -306,9 +255,12 @@ root adds roughly 1.5 k. Lists are not capped (#11567): an empty tick is under 4
 work-finder tick with ~575 candidates and ~350 draws is several hundred KB.
 At 1,440 work-finder ticks/day/host that is on the order of 0.5 GB/day/host
 in the worst case (typical ticks with a handful of candidates stay around
-1 KB). A record whose JSON exceeds `CHUNK_BYTES` (1,000,000) is split into
-chunks, so each chunk is bounded
-(`a_busy_tick_splits_into_bounded_chunks_and_reassembles_exactly` pins that);
+1 KB). A record whose JSON exceeds `CHUNK_BYTES` (16 KiB, the fleet's ~16 KB
+log ingest cap, #12973) is split into chunks, so each chunk is bounded and stays
+queryable in SigNoz (`a_worst_case_tick_keeps_every_chunk_under_the_ingest_cap`
+pins that; a busy tick is now tens of chunks). Known limit: the header repeats
+on every chunk and a lone oversized entry goes out whole, so a header alone
+larger than the cap (hundreds of `item_draw.repos[]`) would exceed it;
 the compact `[repo_idx, number, reason_code]` encoding is the fallback
 if volume proves unacceptable.
 

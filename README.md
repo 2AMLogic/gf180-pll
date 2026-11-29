@@ -22,11 +22,11 @@ simulation only; nothing has been fabricated or measured.
 |---|---|---|
 | Spec | Architecture and scope captured as numbered decision records. | [`spec/`](spec/) |
 | Schematics | VCO, PFD, charge pump, feedback divider, lock detector, and the shared 3.3 V logic cells. | [`design/`](design/) |
-| Verification | **106 evidence records** across 28 verification campaigns, each run over the PVT corner matrix. | [`sim/STATUS.md`](sim/STATUS.md) |
+| Verification | **142 evidence records** across 30 verification campaigns, each run over the PVT corner matrix. | [`sim/STATUS.md`](sim/STATUS.md) |
 | Closed-loop bring-up | Not done. Single-corner smoke test passes; the full-grid lock-time, output-range and supply-sensitivity campaigns do not yet show sustained lock across PVT. | [`sim/STATUS.md`](sim/STATUS.md) |
 | Period jitter | Deterministic component covers 45 of the mandated 45 PVT corners; the random component is bounded, not estimated. | [`sim/STATUS.md`](sim/STATUS.md) |
-| Reference spur | Closed-loop record covers 5 of the 45 PVT corners at 150 MHz; the 200 MHz band-top sweep has no measured record yet. | [`sim/STATUS.md`](sim/STATUS.md) |
-| Layout | 4 of the 4 PLL sub-blocks are drawn and DRC-clean; 4 of the 4 are LVS-matched. The assembled `pll_top` GDS (all five blocks, loop filter included) is committed with one inherited DRC violation (the loop filter's `MIMTM.3`), top-level LVS still to run, and an area over the ratified row. | [`layout/STATUS.md`](layout/STATUS.md) |
+| Reference spur | Closed-loop record covers 5 of the 45 PVT corners at 150 MHz; the 200 MHz band-top sweep is measured at all 45 corners and **11 miss the −55 dBc line** (worst −49.69 dBc). | [`sim/STATUS.md`](sim/STATUS.md); [`sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md`](sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md) |
+| Layout | Per-sub-block drawn / DRC-clean / LVS-matched state is the generated table in `layout/STATUS.md`. The assembled `pll_top` GDS (all five blocks, loop filter included) is committed with one inherited DRC violation (the loop filter's `MIMTM.3`), top-level LVS still to run, and an area over the ratified row. | [`layout/STATUS.md`](layout/STATUS.md) |
 | Silicon | Not started. `measurements/` stays empty until there is any. | [`measurements/`](measurements/) |
 
 The machine verdict of record is `signoff/tier-report.json`, described in
@@ -68,15 +68,21 @@ The prose above is the human summary. The **machine verdict of record** is
 [T1 evidence checklist](https://github.com/2AMLogic/klayout-tools/blob/main/docs/design-evidence-tiers.md)
 rendered `met` or `unmet` with a reason, graded by `klt signoff --manifest`
 from the evidence this repo actually cites, and re-checked in CI so it cannot
-go stale. Today it reads **0 of 22 rows met**, which is the honest state of a
-block with no `klt` evidence envelope committed anywhere yet.
+go stale. Today it reads **8 of 22 rows met** — items 1, 2, 9 and 10, each on
+both the `analog` and `digital` partitions, citing the evidence envelopes
+committed under `signoff/attest/`.
 
 Read `signoff/README.md` for what that verdict does and does not say — in
 particular, three quite different situations all render as `no_evidence`, and
-the four items the tool grades on "some passing envelope was cited" are
-deliberately left uncited here rather than turned green by an unrelated report.
-No hand-maintained met/unmet checklist is kept anywhere in this repository; if
-a claim about T1 status conflicts with that report, the report wins.
+the four items with no `klt` verb behind them (1, 2, 9 and 10) are graded on
+an **artifact-anchored** envelope that pins the audited artifact by path and
+content hash. This repo cites such envelopes for items 1 and 9 on each
+partition and for items 2 and 10 once; item 2's pins the committed `pll_top`
+GDS itself — its content hash, the assembly generator and that generator's
+geometry digest — so it is a claim about the artifact, not a DRC or LVS
+result (those are items 3 and 4, still `unmet`). No hand-maintained met/unmet
+checklist is kept anywhere in this repository; if a claim about T1 status
+conflicts with that report, the report wins.
 
 ## How verification works here
 
@@ -113,14 +119,14 @@ so that is what is here.
 is this block's proposal document for Open Circuit Design's Chipalooza
 Challenge #5 (GF180MCU / Wafer.Space), re-derived from this repository's own
 `sim/` evidence. It states plainly where the block does and does not meet the
-brief today — including that the design is 3.3 V-only and does not yet
-exercise the Challenge's 5.0 V analog rail; that `period-jitter`'s
-deterministic component now covers 45 of the mandated 45 PVT corners and its
-random/noise-driven component is bounded there (an upper bound, not an
-estimate), but its 200 MHz band-top counterpart (#503) is still unmeasured, so
-the proposal marks that row **unmet** rather than omitting it; and that layout
-has reached a first assembled top level — **4 of the 4 PLL sub-blocks** are
-drawn and DRC-clean, **4 of the 4 are LVS-matched**, and the assembled
+brief today. The 3.3 V-only design does not yet exercise the Challenge's
+5.0 V analog rail. The deterministic period-jitter measurement
+covers 45 of the mandated 45 PVT corners at both 150 MHz and 200 MHz.
+At 200 MHz, all 45 deterministic readings fall below the 1.0 % RMS target.
+The upper bound on random jitter applies at 150 MHz. Layout has reached a
+first assembled top level — the per-sub-block drawn, DRC-clean and LVS-matched
+state is the generated table in [`layout/STATUS.md`](layout/STATUS.md)
+— and the assembled
 `pll_top` GDS carries one inherited DRC violation, has had no top-level LVS run
 and measures 0.4078 mm² against the 0.30 mm² row, so top-level signoff and
 post-layout re-verification are both still ahead

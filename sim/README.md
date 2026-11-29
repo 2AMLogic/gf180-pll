@@ -96,13 +96,13 @@ sim/
   | `lock-time` | closed-loop lock acquisition | #12 |
   | `output-range` | closed-loop output-band coverage | #12 |
   | `period-jitter` | period jitter (deterministic + random), at 150 MHz / band 6 / N = 6 | #13 minted the six committed records (deterministic half, 45/45); the random half is **bounded, not estimated**, at all 45 points and full scope — ≤ 0.338 % RMS (DR-032, the VCO's own generators and the loop-filter resistor) plus ≤ 0.0249 % RMS (DR-033, the charge pump, PFD, divider and lock detector DR-032 does not inject), ≤ 0.3388 % RMS combined against the 0.50 % allocation; the disposition that no analysis here *estimates* it is DR-020's, narrowed by DR-023, and the ISF route's three ingredients are built and validated by DR-030 and DR-031 but not assembled. Five sub-directories here are **method directories, not campaigns**, and none has a `records/`: `noise-toolchain-probe/` (what ngspice can and cannot do, DR-023), `isf-bringup/` (the impulse-sensitivity-function extraction, DR-030), `sid-trajectory/` (the generator PSDs and the trajectory, DR-031), `random-bound/` (the 45-point VCO-side upper bound, DR-032 — committed results, several decks per point with a reduction between them, so it runs outside `sim/harness`) and `in-band-bound/` (the 45-point in-band upper bound, DR-033, the same shape) |
-  | `period-jitter-band-top` | the same deterministic period jitter at the **200 MHz top of the ratified band** — N = 8, and the VCO band code per corner because `spec/pll.md`'s band-selection rule splits this grid across bands 6 and 7 | **#503** (the campaign run); declared by #13, which is closed |
+  | `period-jitter-band-top` | the same deterministic period jitter at the **200 MHz top of the ratified band** — N = 8, and the VCO band code per corner because `spec/pll.md`'s band-selection rule splits this grid across bands 6 and 7. **Measured 2026-11-29**: the mandated 45-point grid ran on the batch backend (record `sim/period-jitter-band-top/records/20261129-120623-f196fea.md`) — 45 of 45 points inside the 1.0 % RMS line, `tj_rms` 0.0628–0.3825 % of period, worst `sf`/−40 °C/3.30 V | **#503** (the campaign run); declared by #13, which is closed |
   | `reference-input-contract` | the `REF` electrical contract itself — levels, 10–90 % edge rate and duty cycle driven to each boundary `spec/pll.md` states, graded as the per-corner shift of the PFD's reference-path set delay. **Declared, not measured**: manifest, deck and reduction are committed and self-checking, zero of 288 declared points have run | #499 → DR-019 |
   | `reference-phase-transfer` | the closed-loop REF-to-output **phase transfer** — a single known reference phase step, read out through the loop's own REF-vs-FB static phase error **differentially against a paired control run**, compared against `spec/pll.md`'s `20·log₁₀(N)` reference-source-quality exclusion. A different question from `reference-input-contract` above (waveform *shape* at a fixed phase, not phase *in time*), and the first deck in this tree to displace the reference edge in time at all. **Measured at N = 6**, 5/5 corners PASS: 15.529 … 16.366 dB against the stated 15.563 dB, plus the roll-off above the loop bandwidth at one frequency. The campaign holds three records and its supersession chain is the method's own history — see "Two decks per point, one record" below | #509 → DR-027 |
   | `supply-sensitivity` | supply pushing, quiescent/dynamic power | #14 |
   | `mc-cp-mismatch` | charge-pump mismatch distribution, Monte Carlo combined with a **21-point corner axis** — nominal plus all 20 vertices of the process × temperature × supply box, so every MOS bundle appears at both temperature and both supply extremes (#597 widened this from a 3-point diagonal subset; `fs`/`sf` are visited from that record on) | #15, #146, #482, #597 |
   | `reference-spur` | closed-loop reference spur measured directly, as the ±f_ref sidebands of the locked output spectrum, at 150 MHz / band 6 / N = 6 | #145 minted the one committed record (5 of the 45 PVT points); the binding-frequency grid is the row below |
-  | `reference-spur-band-top` | the same sidebands at the **200 MHz binding top of the ratified band**, where `spec/pll.md`'s −55 dBc line is stated — N = 8, and the VCO band code per corner because the band-selection rule splits this grid across bands 6 and 7. **Declared, not measured**: manifest, deck, per-corner operating-point derivation and reduction are committed and self-checking, zero of 45 declared points have run | **#533** (the campaign run) → DR-024 |
+  | `reference-spur-band-top` | the same sidebands at the **200 MHz binding top of the ratified band**, where `spec/pll.md`'s −55 dBc line is stated — N = 8, and the VCO band code per corner because the band-selection rule splits this grid across bands 6 and 7. **Measured 2026-11-22**: the mandated 45-point grid ran on the batch backend (record `sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md`) — 34 of 45 pass, 11 miss the −55 dBc line, worst −49.69 dBc (`sf`/−40 °C/3.30 V) | **#533** (the campaign run) → DR-024 |
   | `output-driver` | loaded buffered-output duty cycle, levels and drive-strength (edge rate) at the two extremes of the ratified band/Vctrl window | #144 |
 
   **`supply-sensitivity`'s HIGH-plateau `not-locked` verdict, disambiguated
@@ -625,7 +625,7 @@ apply is written as `N/A` **with a reason**, not omitted.
     and RNG-seeded analyses are — see "Statistical convention" above for the
     host-scoped seed-reproducibility claim this field documents)
   - **where the points actually ran**, when that is not the host that minted
-    the record. The `Host:` bullet names the *recording* host, which is the
+    the record. The `host:` line (klt's env-provenance block) names the *recording* host, which is the
     executing host only while every point runs locally. A campaign dispatched
     off-host (`sim/run_corners.py --backend batch`, see
     `sim/harness/README.md`) must additionally name the execution backend and
@@ -950,6 +950,23 @@ state the decimation in the Methodology field, and keep the deck able to
 regenerate the full rawfile. Anything above a few MB per record wants
 justification in the record.
 
+**Manifest-forward rule for new runs (issue #830).** The harness does the
+staging and the put for you with `run_corners.py ... --artifact-store`
+(`sim/harness/README.md`). New campaigns do not
+commit raw run output (per-corner logs, `raw_measures.csv`, rawfiles). They
+stage it in the git-ignored `sim/.artifact-stage/`, store it with
+`sim/lib/artifact-put.sh <bench> <run-id> <file>...`, and commit only the
+resulting `manifests/artifacts/<bench>-<run-id>.manifest.json` (every object
+named by size and sha256, every `uri` an `artifact:` key) alongside the usual
+summary record. The writer fails closed: with no broker, no `klt artifact put`
+or an unreachable broker it exits nonzero, writes no manifest, and there is no
+fallback to committing bytes. `sim/lib/check-artifact-manifests.sh` (CI)
+rejects malformed manifests, non-`artifact:` URIs, and committed bytes that
+equal a stored object. The "Always, committed" rows above describe evidence
+that already exists and still apply to it; this rule only changes where *new*
+raw bytes go. **No existing file is removed or rewritten.** See
+`manifests/artifacts/README.md`.
+
 **Nothing is pruned.** Old records stay after they are superseded; that is
 the point. If `sim/` ever becomes genuinely too large, the answer is a
 decision record under `spec/` proposing an archival scheme, not a `git rm`.
@@ -1202,7 +1219,7 @@ overridable with `SIM_NGSPICE_BIN` — rather than silently accepting whatever
 `ngspice` resolves to on `PATH`. This is not merely version pedantry: issue
 #259 found a host where that pinned `ngspice-46` was absent, PATH fell
 through to Homebrew's `ngspice-47`, and that build then hit a reproducible
-parse failure on this PDK's nested nonlinear loop-filter/VCO moscaps
+parse failure on this PDK's loop-filter/VCO moscaps
 (`sm141064.ngspice`'s `cap_*mos_03v3`/`06v0` family — see
 `sim/harness/README.md`'s "ngspice-46 required for nested nonlinear moscap
 decks", #153) — and, worse, **hung instead of exiting** on that error,
@@ -1214,7 +1231,9 @@ hours against a defective, uncited simulator build. `sim/harness`'s own
 `run_corners.py --check-env` / `runner.py` codepath is unaffected — it
 already carries its own PATH-resolved-version warning
 (`nonlinear_moscap_ngspice47_warning`) for the same underlying #153 defect,
-scoped to the DUTs that actually nest the moscap family.
+scoped, via the #926 capability probe, to DUTs whose instances carry the
+`m=` trigger -- and a probe pass licenses "it loads", never "it returns
+the same values" (#932).
 
 **The batch backend's job image now signs off the pin's version, and the
 remaining divergence is bounded rather than aligned
@@ -1231,8 +1250,14 @@ and DR-035 were written; as re-verified on 2026-10-08 its corner logs sign off
 converge 6 of 6 with `d_ref` equal to the pin's to seven digits. A matching
 version string is **not** a blanket equivalence: the 2026-10-08 diagnostic
 (`BATCH-IMAGE-DIAGNOSIS-2026-10-08.md`, #533/#503) found other decks reaching a
-different DC state on the image than on the pinned local binary, cause
-unresolved. What DR-039 leaves in force for a reader of a batch-executed record:
+different DC state on the image than on the pinned local binary. **That
+particular cause is now resolved** — it was the simulator init file
+(`set wnflag=1`), which neither backend staged, and both now do
+([DR-040](../spec/decision-records/DR-040-simulator-init-file-is-repository-staged-per-job-on-both-backends.md),
+#755). On the one deck and point where it was measured, the two backends are
+now bit-identical (`BATCH-LOCAL-EQUIVALENCE-PILOT-2026-11-14.md`). That is one
+point on one deck, not a blanket equivalence either, and the quarantine below
+is unchanged by it. What DR-039 leaves in force for a reader of a batch-executed record:
 
 - **It is a comparability limit, not an impeachment.** Those grids converge and
   pass their own guards, and the pin's known defect (#153) is an ngspice-**47**

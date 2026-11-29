@@ -1,0 +1,21 @@
+{
+  "kind": "generic",
+  "provenance": {
+    "deck": null,
+    "input": {
+      "content_hash": "sha256:c9f7a0f6c27b0896fc2190096fb7f5de69b3efa82d9cc7dd3af39bad2b670d40",
+      "path": {
+        "path": "signoff/attest/testbench-inventory-digital.json",
+        "scope": "repo"
+      }
+    },
+    "klayout_version": null,
+    "klt_version": null,
+    "pdk": null
+  },
+  "schema_version": 1,
+  "source": "signoff/attest/testbench-inventory-digital.json",
+  "status": "pass",
+  "summary": "digital partition: every claimed measurement's testbench and declared reduction module committed with a cold-start command; PDK revision and tool pins recorded",
+  "t1_item": 9
+}
