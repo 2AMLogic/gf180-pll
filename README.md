@@ -119,14 +119,13 @@ so that is what is here.
 is this block's proposal document for Open Circuit Design's Chipalooza
 Challenge #5 (GF180MCU / Wafer.Space), re-derived from this repository's own
 `sim/` evidence. It states plainly where the block does and does not meet the
-brief today — including that the design is 3.3 V-only and does not yet
-exercise the Challenge's 5.0 V analog rail; that `period-jitter`'s
-deterministic component now covers 45 of the mandated 45 PVT corners and its
-random/noise-driven component is bounded there (an upper bound, not an
-estimate), but its 200 MHz band-top counterpart (#503) is still unmeasured, so
-the proposal marks that row **unmet** rather than omitting it; and that layout
-has reached a first assembled top level — the per-sub-block drawn, DRC-clean and
-LVS-matched state is the generated table in [`layout/STATUS.md`](layout/STATUS.md)
+brief today. The 3.3 V-only design does not yet exercise the Challenge's
+5.0 V analog rail. The deterministic period-jitter measurement
+covers 45 of the mandated 45 PVT corners at both 150 MHz and 200 MHz.
+At 200 MHz, all 45 deterministic readings fall below the 1.0 % RMS target.
+The upper bound on random jitter applies at 150 MHz. Layout has reached a
+first assembled top level — the per-sub-block drawn, DRC-clean and LVS-matched
+state is the generated table in [`layout/STATUS.md`](layout/STATUS.md)
 — and the assembled
 `pll_top` GDS carries one inherited DRC violation, has had no top-level LVS run
 and measures 0.4078 mm² against the 0.30 mm² row, so top-level signoff and
