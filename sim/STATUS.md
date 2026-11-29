@@ -14,7 +14,7 @@ graded against the tree in CI by `sim/lib/check-readme-status.sh`.
 - **Done** — architecture and scope captured as numbered decision records in
   `spec/`; xschem schematics for the VCO, PFD, charge pump, feedback divider,
   lock detector, and the shared 3.3 V logic cells they are built from; a
-  reproducible PVT corner harness; **140 evidence records** across 28
+  reproducible PVT corner harness; **141 evidence records** across 29
   verification campaigns (device characterization, VCO tuning range, PFD
   dead-zone freedom, charge-pump compliance and mismatch, divider moduli,
   lock-detector window, its sizing ladder and its trim-code map, loop
@@ -87,11 +87,11 @@ graded against the tree in CI by `sim/lib/check-readme-status.sh`.
   The impulse-sensitivity-function route to an *estimate* has its ingredients built
   and validated (`sim/period-jitter/isf-bringup/`, DR-030;
   `sim/period-jitter/sid-trajectory/`, DR-031) but not assembled, and the bound
-  does not need it. The target itself is unchanged. And every one of the campaign's records is at one output
-  frequency, 150 MHz — the same measurement at the 200 MHz top of the
-  ratified band is declared as `sim/period-jitter-band-top`, tracked at #503,
-  and carries no measured record yet. The **reference spur** is in the same
-  position and matters more, because that is the frequency its ≤ −55 dBc line
+  does not need it. The target itself is unchanged. The 200 MHz top of the
+  ratified band is measured too: `sim/period-jitter-band-top` ran to
+  completion on 2026-11-29 (#503, batch backend), all 45 points,
+  **0.0628–0.3825 % RMS, inside the 1.0 % line at every point** (record
+  `sim/period-jitter-band-top/records/20261129-120623-f196fea.md`). The **reference spur** was the same kind of gap and matters more, because that is the frequency its ≤ −55 dBc line
   is stated at: the one closed-loop spur record is 5 of the 45 PVT corners at
   150 MHz, and scaling it to 200 MHz puts the two coldest corners 0.1–0.5 dB
   *over* the line. The binding-frequency sweep,
