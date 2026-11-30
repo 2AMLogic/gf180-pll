@@ -39,24 +39,46 @@ measurement disagree:
 
 | corner | projected (batch, +2.50 dB) | measured at 200 MHz | projection error |
 |---|---:|---:|---:|
-| `typical` / 27 °C / 3.30 V | −53.45 | −54.9998 (FAIL, 0.0002 dB over the line) | −1.55 dB (pessimistic) |
+| `typical` / 27 °C / 3.30 V | −53.45 | −54.9998 (FAIL, 0.0002 dB over the line; see below) | −1.55 dB (pessimistic) |
 | `sf` / −40 °C / 2.97 V | −65.69 | −64.77 (PASS) | +0.92 dB (optimistic) |
 | `ff` / −40 °C / 3.63 V | −58.42 | −53.51 (FAIL) | **+4.91 dB (optimistic)** |
 
-The projection's constant-time-interval-error premise is therefore tested and
-**falsified**: the error is of either sign and up to several times the
-1.55 dB miss the projection reported. At 200 MHz the band-selection rule
+The projection is therefore **not a reliable predictor at these corners**:
+the error is of either sign and up to several times the 1.55 dB miss the
+projection reported. This comparison does not isolate the constant
+time-interval-error premise, and this record does not claim to have falsified
+it. Two variables moved besides frequency: at the shared `ff` corner the
+150 MHz deck ran `ff_-40c_3.63v_vs2p430` and the 200 MHz campaign ran
+`ff_-40c_3.63v_b7vs1p886`, so the control point moved 2.430 → 1.886 V and a
+band selector was introduced, and spur amplitude carries a VCO-gain
+dependence this record does not quantify. At 200 MHz the band-selection rule
 selects band 6 at 34 of the 45 points and band 7 at the other 11, so the loop
 is not on the same VCO band as the 150 MHz deck at some corners; this record
 notes that coincidence and does not decompose the error (that decomposition
-is not attempted here). Consequences: the projected −53.45 dBc figure and the
+is not attempted here). The +4.91 dB error at the `ff` corner is also not
+large against that point's own within-run spread: its row reads `spur_dbc`
+−53.513 against `spur_dbc_first` −57.5895, a 4.08 dB first-vs-last window
+spread.
+
+The nominal-corner miss is at the resolution limit of the measurement. Its
+`spur_dbc` of −54.9998 dBc misses the line by 0.0002 dB, while the same row
+(`typical_27c_3.30v_b6vs2p417`) reads −63.128 dBc in the first window (an
+**8.13 dB** first-vs-last spread, a PASS by 8.13 dB), −56.4599 dBc on the fit
+and −55.6113 dBc on `spur_tie_dbc`: three of the four reduction paths pass.
+`spur_fit_r2` there is 0.0712808, which the campaign's own methodology reads
+as "the windows are not described by the linear model". That FAIL therefore
+rests on which window is scored. This does not touch the count or the worst
+case: at `sf_-40c_3.30v_b7vs1p525` all four paths fail (−49.6926 last window,
+−47.4152 first, −51.911 fit, −46.4891 `spur_tie_dbc`), which is why that miss
+is solid. Consequences: the projected −53.45 dBc figure and the
 predecessor's projected −54.88 / −54.51 dBc cold-corner figures are no longer
 the status of the row; the measured values above are. The measured misses
-remain read off an ngspice-47 record, with every caveat in the sections
+are read off an ngspice-47 record, with every caveat in the sections
 below (DR-028 quarantine; DR-040's unquantified ~8 dB version-and-PDK shift,
-which the spec records as not decomposed for this deck, #549). No −55 dBc
-*pass* is read off that record by this decision; the misses are recorded and
-the bound is held. The disposition of the 11 misses — a design change, or a
+which the spec records as not decomposed for this deck, #549). DR-040 makes
+quantifying that shift a precondition for any −55 dBc **verdict** read off an
+ngspice-47 record, and a FAIL is a verdict; the misses are therefore recorded
+as **provisional pending that quantification**, and the bound is held. The disposition of the 11 misses — a design change, or a
 separately ratified decision — is not made here (Decision 5).
 
 The remainder of this Context is the original 150 MHz analysis, kept because
@@ -166,14 +188,22 @@ Two further limits on the attribution:
   bearing on the −53.45 dBc figure. It is also a different point and a
   different version pair from the typical-corner comparison above, so it
   neither explains nor bounds that 6.06 dB gap. How this record stands given
-  it: the record reads **no −55 dBc pass** off the ngspice-47 run. It records
-  a projected *miss* scoped to that run, moves no row, relaxes no bound and
-  designates neither record as live evidence. DR-040's precondition governs
-  reading a verdict off an ngspice-47 number; recording that a run's own
-  projection falls short, with the bound held, is not the use it guards
-  against. Were the shift to be quantified in the other direction, the miss
-  recorded here would be the one in doubt, which is a further reason Decision
-  1 holds the bound and the question stays with #533.
+  it: DR-040's precondition covers a **verdict**, and a FAIL is one, so this
+  record does not treat the 34/11 result as settled. The direction of the
+  unquantified shift is the adverse one for the misses' size: the
+  ngspice-47 / `f6eeac7…` configuration reads the less favourable number, so
+  were the shift removed the true spurs would sit lower, not higher. Every
+  one of the 11 misses is between 0.0002 dB and 5.31 dB over the line, all
+  smaller than the ~8 dB shift, so the shift is large enough to turn any of
+  them into a pass; it does not defeat the *bound*, which this record holds
+  regardless, but it does mean the misses may be overstated. They are
+  recorded as a **provisional FAIL** scoped to the ngspice-47 / `f6eeac7…`
+  run: this record moves no row, relaxes no bound, designates neither 150 MHz
+  record as live evidence, and does not license reading the misses as the
+  operator's grounds to accept, amend or design around the limit until the
+  controlled pair is run. Were the shift to be quantified, the miss recorded
+  here would be the one in doubt, which is a further reason Decision 1 holds
+  the bound.
 
 ## Decision
 
@@ -183,8 +213,10 @@ Two further limits on the attribution:
 2. **The direct 200 MHz measurement is the row's status; the projections are
    historical.** The 45-point record `20261122-174251-f9f5a7c` (34 pass, 11
    miss, worst −49.69 dBc) is the binding-point result and is recorded as a
-   **FAIL against the held bound**; the +2.50 dB projection is recorded as
-   unreliable (errors of −1.55, +0.92 and +4.91 dB at the three shared
+   **provisional FAIL against the held bound**, provisional pending the
+   quantification DR-040 owes before any −55 dBc verdict is read off an
+   ngspice-47 record (Context); the +2.50 dB projection is recorded as not a
+   reliable predictor at these corners (errors of −1.55, +0.92 and +4.91 dB at the three shared
    corners). The per-run scoping that follows describes the 150 MHz records
    as they stood. Each record's verdicts are scoped to its own run. On the batch run
    (ngspice-47, `f6eeac7`) the nominal corner's 200 MHz projection is recorded
@@ -252,8 +284,8 @@ Two further limits on the attribution:
 
 ## Consequences
 
-- The row's binding-point status is the **direct measurement**: unmet at 11
-  of 45 points, worst −49.69 dBc (`sf`/−40 °C/3.30 V), on the batch backend
+- The row's binding-point status is the **direct measurement**: a
+  provisional miss at 11 of 45 points, worst −49.69 dBc (`sf`/−40 °C/3.30 V), on the batch backend
   (ngspice-47, `f6eeac7`). The earlier projected statuses (−53.45 dBc at the
   nominal corner on the batch run; −54.88 / −54.51 dBc at the predecessor's
   cold corners) are superseded and kept only as history; which 150 MHz
@@ -263,8 +295,8 @@ Two further limits on the attribution:
   record adds no spec edit and changes no row.
 - DR-040's owed quantification of the ~8 dB ngspice-46 → ngspice-47p1 and
   `c6d73a35…` → `f6eeac7d…` shift remains undone (Context). Until it is done,
-  no −55 dBc pass may be read off an ngspice-47 record on the strength of this
-  one.
+  no −55 dBc verdict, pass or fail, may be treated as settled on the strength
+  of an ngspice-47 record, this one included; the 11 misses stay provisional.
 - #533 has delivered the direct 200 MHz verification; the open item is the
   disposition of its 11 misses (design change, or a ratified spec decision),
   which needs its own record.
