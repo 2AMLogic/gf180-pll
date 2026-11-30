@@ -3,7 +3,7 @@
   "provenance": {
     "deck": null,
     "input": {
-      "content_hash": "sha256:c8ece3842b207fb006a1c2cb3b4c237bb784941c2443177e3ed6daec14bf332e",
+      "content_hash": "sha256:db3c7c51f29e4ef3b5752d9264f309b3d4819102467004caed19162c0323bee6",
       "path": {
         "path": "signoff/attest/testbench-inventory-analog.json",
         "scope": "repo"
