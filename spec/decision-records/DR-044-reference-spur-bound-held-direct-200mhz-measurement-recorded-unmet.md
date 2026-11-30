@@ -1,8 +1,11 @@
-# DR-044: The Reference spur row is held at ≤ −55 dBc; the nominal corner's 200 MHz projection (−53.45 dBc) is recorded as a projected miss on the batch run, with a simulator-associated difference between the two backends recorded at that corner only
+# DR-044: The Reference spur row is held at ≤ −55 dBc; the direct 45-point 200 MHz measurement (11 of 45 points miss, worst −49.69 dBc) supersedes the 150 MHz scaled projection, which is recorded as an unreliable predictor
 
 - **Status**: proposed — ratified only by operator approval of the PR that
   carries it (the two-key ceremony in `spec/README.md`).
-- **Date**: 2026-11-19
+- **Date**: 2026-11-19; revised 2026-11-30 after the direct 200 MHz
+  measurement (record `20261122-174251-f9f5a7c`, committed 2026-11-22) and
+  the closure of #533 (2026-11-23) superseded the projection this record
+  was first written around.
 - **Decided by**: the disposition this record drafts (hold the bound, record
   the miss, run a control probe first and then state a cause) was selected in
   an attended session on #1061 on 2026-11-18; that selection was not an
@@ -16,9 +19,49 @@
   open_pdks `c6d73a3`, dirty tree); and the same-deck, same-PDK overlap at
   `typical_27c_3.30v_vs1p795` in
   [`sim/REPIN-DELTAS-f6eeac7-closed-loop.md`](../../sim/REPIN-DELTAS-f6eeac7-closed-loop.md)
-  § "Overlap point" (local ngspice-46 control, `--no-write`, not minted).
+  § "Overlap point" (local ngspice-46 control, `--no-write`, not minted);
+  and, added at the 2026-11-30 revision,
+  `sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md` (batch,
+  ngspice-47, open_pdks `f6eeac7`, 45 of 45 points at the binding 200 MHz).
 
 ## Context
+
+### Superseding measurement (added 2026-11-30)
+
+This record was first drafted when the only 200 MHz figures were the 150 MHz
+spur scaled by +2.50 dB. The mandated 45-point campaign has since run
+directly at 200 MHz (`sim/reference-spur-band-top`, #533, closed 2026-11-23):
+**34 of 45 points clear −55 dBc and 11 miss it; the worst is −49.69 dBc** at
+`sf`/−40 °C/3.30 V. The row's limit is therefore not met on direct
+measurement, which supersedes every projected figure below. At the three
+corners the campaign shares with the 150 MHz subset, the projection and the
+measurement disagree:
+
+| corner | projected (batch, +2.50 dB) | measured at 200 MHz | projection error |
+|---|---:|---:|---:|
+| `typical` / 27 °C / 3.30 V | −53.45 | −54.9998 (FAIL, 0.0002 dB over the line) | −1.55 dB (pessimistic) |
+| `sf` / −40 °C / 2.97 V | −65.69 | −64.77 (PASS) | +0.92 dB (optimistic) |
+| `ff` / −40 °C / 3.63 V | −58.42 | −53.51 (FAIL) | **+4.91 dB (optimistic)** |
+
+The projection's constant-time-interval-error premise is therefore tested and
+**falsified**: the error is of either sign and up to several times the
+1.55 dB miss the projection reported. At 200 MHz the band-selection rule
+selects band 6 at 34 of the 45 points and band 7 at the other 11, so the loop
+is not on the same VCO band as the 150 MHz deck at some corners; this record
+notes that coincidence and does not decompose the error (that decomposition
+is not attempted here). Consequences: the projected −53.45 dBc figure and the
+predecessor's projected −54.88 / −54.51 dBc cold-corner figures are no longer
+the status of the row; the measured values above are. The measured misses
+remain read off an ngspice-47 record, with every caveat in the sections
+below (DR-028 quarantine; DR-040's unquantified ~8 dB version-and-PDK shift,
+which the spec records as not decomposed for this deck, #549). No −55 dBc
+*pass* is read off that record by this decision; the misses are recorded and
+the bound is held. The disposition of the 11 misses — a design change, or a
+separately ratified decision — is not made here (Decision 5).
+
+The remainder of this Context is the original 150 MHz analysis, kept because
+the backend-difference findings (Decision 3) concern the 150 MHz runs and
+remain accurate for them.
 
 The f6eeac7 re-qualification of `sim/reference-spur` (#828, PR #1062) moved
 the `spur_dbc_200m` verdicts. The column is the measured 150 MHz spur scaled
@@ -38,10 +81,11 @@ At the measured 150 MHz **all five corners pass on the batch run** (worst
 −57.01). The worst
 scaled point moves −54.51 → −53.45, i.e. 1.06 dB worse, and from a cold corner
 to the nominal one; the nominal corner is **1.55 dB over** the bound (the
-+2.50 dB scaling less the 0.95 dB measured margin). Direct
-measurement at 200 MHz is not this record's to make: no single static band code
-holds 200 MHz across the grid, which is why the binding-point campaign
-`reference-spur-band-top` exists, owed at #533.
++2.50 dB scaling less the 0.95 dB measured margin). At the time of drafting
+direct measurement at 200 MHz was not this record's to make: no single static
+band code holds 200 MHz across the grid, which is why the binding-point
+campaign `reference-spur-band-top` (#533) exists. It has since run; see
+"Superseding measurement" above.
 
 The two records differ in more than the PDK (predecessor: macOS/arm64,
 ngspice-46, dirty tree; re-run: Linux, ngspice-47 on the batch fleet image,
@@ -136,7 +180,13 @@ Two further limits on the attribution:
 1. **The Reference spur row stays at ≤ −55 dBc.** The limit, its margin and
    its budget for unmeasured mechanisms (layout parasitics, rail coupling, the
    statistical half) are unchanged. This record relaxes nothing.
-2. **Each record's verdicts are scoped to its own run.** On the batch run
+2. **The direct 200 MHz measurement is the row's status; the projections are
+   historical.** The 45-point record `20261122-174251-f9f5a7c` (34 pass, 11
+   miss, worst −49.69 dBc) is the binding-point result and is recorded as a
+   **FAIL against the held bound**; the +2.50 dB projection is recorded as
+   unreliable (errors of −1.55, +0.92 and +4.91 dB at the three shared
+   corners). The per-run scoping that follows describes the 150 MHz records
+   as they stood. Each record's verdicts are scoped to its own run. On the batch run
    (ngspice-47, `f6eeac7`) the nominal corner's 200 MHz projection is recorded
    as a **projected miss**: −53.45 dBc (−55.95 dBc measured at 150 MHz,
    +2.50 dB scaled), 1.55 dB over the bound, while its two cold corners pass
@@ -145,8 +195,7 @@ Two further limits on the attribution:
    discharge the other's misses: whether a batch-executed record may supersede
    a locally-executed one is DR-028 Decision 3(a)'s question, expressly left
    open in Decision 4 below and outside #1061. Direct verification at 200 MHz
-   remains with #533, where the measured value determines whether the bound is
-   met. The three verdict flips this record reports are exactly the three the
+   was done by #533 (above) and supersedes both runs' projections. The three verdict flips this record reports are exactly the three the
    delta tool reports for the record pair.
 3. **The attribution is recorded with its reach**: at
    `typical_27c_3.30v_vs1p795` and no other corner, the flip is recorded as a
@@ -194,9 +243,8 @@ Two further limits on the attribution:
   nominal corner as a miss; the predecessor's cold projections fail on its
   run.
 - **Hold this record until #533 measures 200 MHz directly** — rejected on
-  DR-041's reasoning. The miss is live now on committed evidence; deferring
-  leaves a recorded FAIL with no disposition, which is the defect being
-  repaired. This record changes no number #533 would measure.
+  DR-041's reasoning when drafted, and now moot: #533 has run and this
+  revision carries its result. This record changes no number #533 measured.
 - **Attribute the whole campaign's movement to the simulator** — rejected.
   The overlap covers one corner; DR-028's own floor analysis (several percent
   same-version, cross-host spread on neighbouring quantities) is exactly why
@@ -204,27 +252,25 @@ Two further limits on the attribution:
 
 ## Consequences
 
-- The row's binding-point status, scoped per run: **projected unmet at the
-  nominal corner on the batch run** (−53.45 dBc, 1.55 dB over) and unmet at
-  the predecessor's two cold corners on that earlier run (−54.88, −54.51).
-  Each run's status is visible here rather than absorbed into a silent pass;
-  which record's verdicts the row carries forward is the supersession
-  question DR-028 Decision 3(a) owns and this record leaves open.
-- `spec/pll.md` row 7 still cites the predecessor's figures (−57.0 dBc
-  measured worst, −54.5 dBc scaled); restating that row against the re-run is
-  deliberately not done in this PR (#1061 scoped the change to this record)
-  and belongs to ratification or #828's campaign-wide disposition.
+- The row's binding-point status is the **direct measurement**: unmet at 11
+  of 45 points, worst −49.69 dBc (`sf`/−40 °C/3.30 V), on the batch backend
+  (ngspice-47, `f6eeac7`). The earlier projected statuses (−53.45 dBc at the
+  nominal corner on the batch run; −54.88 / −54.51 dBc at the predecessor's
+  cold corners) are superseded and kept only as history; which 150 MHz
+  record's verdicts carry forward is the supersession question DR-028
+  Decision 3(a) owns and this record leaves open.
+- `spec/pll.md` row 7 on `main` already states the direct measurement; this
+  record adds no spec edit and changes no row.
 - DR-040's owed quantification of the ~8 dB ngspice-46 → ngspice-47p1 and
   `c6d73a35…` → `f6eeac7d…` shift remains undone (Context). Until it is done,
   no −55 dBc pass may be read off an ngspice-47 record on the strength of this
   one.
-- #533's campaign is where direct verification at 200 MHz lands — the
-  measured value there determines whether the bound is met — and it now has a
-  named worst corner (`typical`) and a measured 150 MHz margin of 0.95 dB to
-  scale from.
-- No public comparison establishes the 200 MHz projection (−53.45 dBc at the
-  nominal corner) as competitive. This record does not pre-authorize
-  accepting the carried-forward miss; whether to accept it is for the
+- #533 has delivered the direct 200 MHz verification; the open item is the
+  disposition of its 11 misses (design change, or a ratified spec decision),
+  which needs its own record.
+- No public comparison establishes the 200 MHz result (worst −49.69 dBc;
+  nominal corner −54.9998 dBc) as competitive. This record does not
+  pre-authorize accepting the misses; whether to accept them is for the
   operator (Decision 5).
 - The simulator-associated split this record records (batch ngspice-47 fleet
   image vs the local ngspice-46 pin) is a fact #828's remaining
