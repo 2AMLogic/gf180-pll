@@ -33,7 +33,7 @@ sys.path.insert(0, str(SIM_DIR))
 
 from _fixtures import ManifestFixture, fake_pdk  # noqa: E402
 from harness import moscap_probe  # noqa: E402
-from harness import cli, corners, execution, report, runner, testbench  # noqa: E402
+from harness import cli, corners, execution, report, runner, siminit, testbench  # noqa: E402
 from harness.pdk import PdkNotFound  # noqa: E402
 
 
@@ -2028,6 +2028,213 @@ class CliResumeTests(ManifestFixture):
         self.assertIsNotNone(result)
         self.assertEqual(result.solver, "SPARSE 1.3")
         self.assertEqual(result.as_dict()["solver"], "SPARSE 1.3")
+
+    def test_a_replayed_phase_log_is_parsed_once(self):
+        """Qualifying a log and extracting its measurements share ONE parse
+        of the text. Two parses of the same bytes on the replay path is the
+        same shape as the two aggregation paths that drifted apart (#755's
+        solver provenance, fixed by ``d390cd09``)."""
+        point = self._points((27.0,))[0]
+        log_dir = self.root / "corners" / "replay-once"
+        log_dir.mkdir(parents=True)
+        (log_dir / f"{point.corner_id}.log").write_text(self.LOG_TEXT)
+        real_parse = runner.parse_measurements_checked
+        calls = []
+
+        def counting_parse(text, raw_names=()):
+            calls.append(text)
+            return real_parse(text, raw_names)
+
+        with mock.patch.object(
+            runner, "parse_measurements_checked", side_effect=counting_parse
+        ):
+            result = runner.replay_point(
+                self.tb, point, self.root / "work-once", log_dir, host="host-old"
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        self.assertEqual(len(calls), 1, "one parse per replayed phase log")
+
+    #: The line ``siminit.init_of`` reads: the proof that the shared init file
+    #: ran. ``ngspice-<N> done`` is the banner ``execution.simulator_of`` reads.
+    INIT_LINE = f"{siminit.MARKER} wnflag=1\n"
+    INIT_ID = f"sha256:{siminit.INIT_SHA256}"
+
+    def _write_phased(self, manifest=None):
+        """Load a two-phase manifest (``push`` then ``jit``), one required
+        ``let``-measure each, both decks sharing the fixture's ``x.spice``.
+        Written directly: a phased manifest must not carry top-level
+        ``netlist``/``measure`` keys, which ``ManifestFixture.write`` adds."""
+        spec = {
+            "name": self.slug,
+            "phases": {
+                "push": {"netlist": "x.spice", "measure": {"vpush": "v(out)"}},
+                "jit": {"netlist": "x.spice", "measure": {"vjit": "v(out)"}},
+            },
+        }
+        spec.update(manifest or {})
+        (self.tb_dir / "tb.json").write_text(json.dumps(spec))
+        return testbench.load(self.tb_dir)
+
+    def _phase_log(self, simulator, init, solver, measure, value):
+        """Raw output for one phase, naming exactly the provenance given."""
+        text = ""
+        if simulator:
+            text += f"{simulator} done\n"
+        if init:
+            text += self.INIT_LINE
+        if solver:
+            text += f"Using {solver} as Direct Linear Solver\n"
+        return text + f"\nm_{measure} = {value}\n"
+
+    @staticmethod
+    def _backend_by_phase(outputs):
+        """A backend whose every deck 'runs' cleanly and reports ``host-run``,
+        returning the canned output of whichever phase's deck it was given."""
+        backend = mock.Mock()
+        backend.name = "local"
+
+        def run_deck(deck_path, rundir, timeout_s, env=None):
+            phase = deck_path.name.split("_")[0]
+            return execution.DeckRun(
+                output=outputs[phase], returncode=0, seconds=1.0, host="host-run"
+            )
+
+        backend.run_deck.side_effect = run_deck
+        return backend
+
+    def _assert_replay_matches_run(self, tb, outputs, *, init, phase_inits):
+        """Replay the per-phase logs of a run that produced ``outputs`` and
+        assert the replayed point's provenance is the live point's, by field
+        and on the record row. ``init`` is the expected point-level init
+        identity, ``phase_inits`` each phase's own, in phase order."""
+        point = self._points((27.0,))[0]
+        live = runner.run_point(
+            tb, self.pdk, point, self.root / "work-live",
+            log_dir=self.root / "corners" / "live",
+            backend=self._backend_by_phase(outputs),
+        )
+        self.assertEqual(live.status, "ok", live.message)
+
+        replay_dir = self.root / "corners" / "replay-phased"
+        replay_dir.mkdir(parents=True)
+        for phase in tb.phases:
+            run_id = phase.run_id(point.corner_id)
+            (replay_dir / f"{run_id}.log").write_text(outputs[phase.name])
+        replayed = runner.replay_point(
+            tb, point, self.root / "work-replay", replay_dir, host="host-run"
+        )
+        self.assertIsNotNone(replayed)
+        self.assertEqual(replayed.status, "ok", replayed.message)
+        self.assertTrue(replayed.replayed)
+        self.assertFalse(live.replayed)
+        self.assertEqual(
+            [p.name for p in replayed.phases], [p.name for p in live.phases]
+        )
+        expected = {
+            "host": "host-run",
+            "simulator": "ngspice-46+ngspice-47",
+            "solver": "SPARSE 1.3+KLU",
+            "init": init,
+        }
+        for result in (live, replayed):
+            for name, value in expected.items():
+                self.assertEqual(getattr(result, name), value, f"{name}: {result}")
+            # The record row carries each provenance key only when attributed.
+            attributed = {k: v for k, v in expected.items() if v}
+            record = result.as_dict()
+            self.assertEqual({k: record.get(k) for k in attributed}, attributed)
+            # Each phase's own row carries that deck's provenance, un-joined.
+            self.assertEqual(
+                [(p.simulator, p.solver) for p in result.phases],
+                [("ngspice-46", "SPARSE 1.3"), ("ngspice-47", "KLU")],
+            )
+            self.assertEqual([p.init for p in result.phases], list(phase_inits))
+
+    def test_a_multi_phase_replayed_point_aggregates_provenance_like_a_run(self):
+        """The replay path reduces a phased point's provenance by exactly the
+        live path's rules: distinct named simulators and solvers ``+``-joined
+        in phase order, one host, and the init identity kept -- once -- when
+        every deck shows it."""
+        tb = self._write_phased()
+        outputs = {
+            "push": self._phase_log("ngspice-46", True, "SPARSE 1.3", "vpush", "1.0e+00"),
+            "jit": self._phase_log("ngspice-47", True, "KLU", "vjit", "2.0e+00"),
+        }
+        self._assert_replay_matches_run(
+            tb, outputs, init=self.INIT_ID, phase_inits=(self.INIT_ID, self.INIT_ID)
+        )
+
+    def test_a_replayed_point_blanks_init_when_one_phase_lacks_the_line(self):
+        """A deck whose output does not show the init file makes the whole
+        point unattributed -- on the replay path too, not only live. The
+        sibling deck's named solver and simulator survive, as live."""
+        tb = self._write_phased()
+        outputs = {
+            "push": self._phase_log("ngspice-46", True, "SPARSE 1.3", "vpush", "1.0e+00"),
+            "jit": self._phase_log("ngspice-47", False, "KLU", "vjit", "2.0e+00"),
+        }
+        self._assert_replay_matches_run(
+            tb, outputs, init="", phase_inits=(self.INIT_ID, "")
+        )
+
+    def test_a_replayed_point_turns_a_derived_error_into_an_error_status(self):
+        """A reduction that breaks on replay is reported, not raised and not
+        retried: ``status="error"`` with the point's simulated evidence kept
+        and the ``replayed`` marker on -- the live path's treatment."""
+        (self.tb_dir / "boom.py").write_text(
+            "def derive_point(point):\n    raise RuntimeError('boom')\n"
+        )
+        tb = testbench.load(
+            self.write({"derived": {"module": "boom.py", "measures": ["tsetup"]}})
+        )
+        point = self._points((27.0,))[0]
+        log_dir = self.root / "corners" / "replay-derived"
+        log_dir.mkdir(parents=True)
+        (log_dir / f"{point.corner_id}.log").write_text(self.LOG_TEXT)
+        result = runner.replay_point(
+            tb, point, self.root / "work-derived", log_dir, host="host-old"
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.status, "error")
+        self.assertTrue(result.replayed)
+        self.assertIn("boom", result.message)
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        record = result.as_dict()
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["replayed"], True)
+        self.assertNotIn("tsetup", record["measurements"])
+
+    def test_a_phase_run_built_from_output_names_the_provenance_its_text_proves(self):
+        """``PhaseRun.from_output`` reads simulator, init and solver out of
+        the deck's own output -- the one place both paths do it."""
+        run = runner.PhaseRun.from_output(
+            self._phase_log("ngspice-46", True, "KLU", "vout", "1.0e+00"),
+            name="", status="ok", deck="d.spice", log="d.log", seconds=1.0,
+            host="box",
+        )
+        self.assertEqual(run.simulator, "ngspice-46")
+        self.assertEqual(run.init, self.INIT_ID)
+        self.assertEqual(run.solver, "KLU")
+        self.assertEqual(run.host, "box")
+        self.assertEqual(run.as_dict(), {
+            "phase": "", "status": "ok", "deck": "d.spice", "log": "d.log",
+            "seconds": 1.0, "host": "box", "simulator": "ngspice-46",
+            "init": self.INIT_ID, "solver": "KLU",
+        })
+        # A silent output leaves every provenance field unattributed, and
+        # the record omits the keys rather than reporting empty strings.
+        silent = runner.PhaseRun.from_output(
+            "m_vout = 1.0\n", name="", status="ok", deck="d.spice", log="d.log"
+        )
+        self.assertEqual(
+            (silent.simulator, silent.init, silent.solver), ("", "", "")
+        )
+        self.assertEqual(
+            silent.as_dict(),
+            {"phase": "", "status": "ok", "deck": "d.spice", "log": "d.log",
+             "seconds": 0.0},
+        )
 
 
 class _StubPoint:
