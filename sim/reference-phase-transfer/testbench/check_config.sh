@@ -17,42 +17,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../../.." && pwd)"
-TB="${HERE}/tb.json"
 
 # shellcheck source=/dev/null
 . "${ROOT}/sim/lib/pll_top_dut.sh"
 
-# The operating point tb.json declares, read back out of the manifest itself so
-# this check cannot drift from it.
-N="$(python3 -c 'import json,sys; print(int(float(json.load(open(sys.argv[1]))["params"]["nratio"])))' "${TB}")"
-BAND=6
-TRIM=0
-# The lock detector's 4-bit window trim (DR-014, #411): the CENTRE code.
-# This campaign is not about the lock window, so it runs the cell at the
-# middle of its range; sim/lock-window-trim owns the per-part code.
-WINTRIM=${CLOOP_WINDOW_TRIM_NOMINAL:-8}
-
-fail=0
-
-echo "reference-phase-transfer config check -- N=${N}, band=${BAND}, Icp trim code=${TRIM}"
-echo "divider (cloop_divider_params ${N}):"
-cloop_check_codes "${TB}" "$(cloop_divider_params "${N}")"
-echo "VCO band (cloop_band_params ${BAND}):"
-cloop_check_codes "${TB}" "$(cloop_band_params "${BAND}")"
-echo "Icp trim (cloop_trim_params ${TRIM}):"
-cloop_check_codes "${TB}" "$(cloop_trim_params "${TRIM}")"
-echo "window trim (cloop_window_trim_params ${WINTRIM}):"
-cloop_check_codes "${TB}" "$(cloop_window_trim_params "${WINTRIM}")"
-
-# The DUT instance line in the fragment must be `cloop_instance`'s output
-# verbatim, folded onto continuation lines: same ports, same ORDER, since the
-# instance line is positional and a swapped pair simulates happily.
-echo "DUT instance line (cloop_instance xdut):"
-cloop_check_instance_line "${HERE}/tb_ref_phase_transfer.sp" xdut
-
-if [ "${fail}" -eq 0 ]; then
-  echo "PASS -- tb.json's configuration bits are sim/lib/pll_top_dut.sh's own encoding"
-else
-  echo "FAIL -- fix tb.json (or the deck) to match sim/lib/pll_top_dut.sh" >&2
-fi
-exit "${fail}"
+# The check itself lives in sim/lib/pll_top_dut.sh, shared with the other
+# fixed-band campaigns.  The two trailing arguments are the operating point
+# this campaign reuses from sim/reference-spur: VCO band 6 and Icp trim code 0.
+cloop_check_static_config "${HERE}/tb.json" "${HERE}/tb_ref_phase_transfer.sp" 6 0
