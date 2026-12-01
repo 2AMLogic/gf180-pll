@@ -33,25 +33,35 @@ spur scaled by +2.50 dB. The mandated 45-point campaign has since run
 directly at 200 MHz (`sim/reference-spur-band-top`, #533, closed 2026-11-23):
 **34 of 45 points clear −55 dBc and 11 miss it; the worst is −49.69 dBc** at
 `sf`/−40 °C/3.30 V. The row's limit is therefore not met on direct
-measurement, which supersedes every projected figure below. At the three
-corners the campaign shares with the 150 MHz subset, the projection and the
-measurement disagree:
+measurement, which supersedes every projected figure below. At the five
+corners the campaign shares with the 150 MHz subset (every corner of that
+deck has a counterpart at the same process/temperature/supply point), the
+projection and the measurement disagree:
 
 | corner | projected (batch, +2.50 dB) | measured at 200 MHz | projection error |
 |---|---:|---:|---:|
 | `typical` / 27 °C / 3.30 V | −53.45 | −54.9998 (FAIL, 0.0002 dB over the line; see below) | −1.55 dB (pessimistic) |
 | `sf` / −40 °C / 2.97 V | −65.69 | −64.77 (PASS) | +0.92 dB (optimistic) |
 | `ff` / −40 °C / 3.63 V | −58.42 | −53.51 (FAIL) | **+4.91 dB (optimistic)** |
+| `fs` / 125 °C / 3.63 V | −61.43 | −58.47 (PASS) | +2.96 dB (optimistic) |
+| `ss` / 125 °C / 2.97 V | −67.91 | −64.33 (PASS) | +3.57 dB (optimistic) |
 
 The projection is therefore **not a reliable predictor at these corners**:
-the error is of either sign and up to several times the 1.55 dB miss the
-projection reported. This comparison does not isolate the constant
+the error is of either sign but not symmetric: the projection is
+optimistic at four of the five shared corners (+0.92, +2.96, +3.57 and
++4.91 dB) and pessimistic at one (−1.55 dB), so it flatters the measurement
+more often than not, by up to several times the 1.55 dB miss the projection
+reported. This comparison does not isolate the constant
 time-interval-error premise, and this record does not claim to have falsified
 it. Two variables moved besides frequency: at the shared `ff` corner the
 150 MHz deck ran `ff_-40c_3.63v_vs2p430` and the 200 MHz campaign ran
 `ff_-40c_3.63v_b7vs1p886`, so the control point moved 2.430 → 1.886 V and a
 band selector was introduced, and spur amplitude carries a VCO-gain
-dependence this record does not quantify. At 200 MHz the band-selection rule
+dependence this record does not quantify, although the ratified VCO
+characterization predicts one: `Kvco/f_out` spans 0.31 … 0.84 per volt across
+bands and corners (`spec/pll.md:2003`, a 2.7× or 8.7 dB envelope), and the
+200 MHz campaign runs bands 6 and 7 at control points of 1.525 … 2.679 V
+where the 150 MHz deck used a single static code. At 200 MHz the band-selection rule
 selects band 6 at 34 of the 45 points and band 7 at the other 11, so the loop
 is not on the same VCO band as the 150 MHz deck at some corners; this record
 notes that coincidence and does not decompose the error (that decomposition
@@ -216,8 +226,8 @@ Two further limits on the attribution:
    **provisional FAIL against the held bound**, provisional pending the
    quantification DR-040 owes before any −55 dBc verdict is read off an
    ngspice-47 record (Context); the +2.50 dB projection is recorded as not a
-   reliable predictor at these corners (errors of −1.55, +0.92 and +4.91 dB at the three shared
-   corners). The per-run scoping that follows describes the 150 MHz records
+   reliable predictor at these corners (errors of −1.55, +0.92, +2.96, +3.57 and +4.91 dB at the five shared
+   corners: optimistic at four, pessimistic at one). The per-run scoping that follows describes the 150 MHz records
    as they stood. Each record's verdicts are scoped to its own run. On the batch run
    (ngspice-47, `f6eeac7`) the nominal corner's 200 MHz projection is recorded
    as a **projected miss**: −53.45 dBc (−55.95 dBc measured at 150 MHz,
