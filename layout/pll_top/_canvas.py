@@ -18,7 +18,8 @@ e.g. ``Canvas("some_top_cell")``, unchanged for every existing call site and
 test):
 
 * ``LAYER`` -- the GDS layer table; differs per submodule (each draws a
-  different subset of the PDK's layers).
+  different subset of the PDK's layers, built from the shared table in
+  ``_layers.py``).
 * ``GRID_UM`` -- an optional manufacturing-grid snap step for ``_u()``.
   ``vco/primitives.py`` and ``loop_filter/primitives.py`` set this (each to
   its own ``devices.LAYOUT_GRID_UM``); everywhere else it stays ``None``
@@ -186,6 +187,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Iterable, Iterator, Sequence
+
+try:
+    from . import _layers
+except ImportError:  # this module is the flat top-level "_canvas" under
+    # layout/tests's sys.path convention (see layout/tests/_env.py): there
+    # is no parent package for "." to name.
+    import _layers
 
 
 def _r(v: float) -> float:
@@ -670,14 +678,9 @@ def _via_square(canvas: Canvas, layer: str, x: float, y: float, size: float, enc
 #: GDS layers for the four routing layers a submodule's own ``Canvas.LAYER``
 #: table may not carry (``pfd_cp``'s ``devgen.Canvas`` stops at Metal1). Used
 #: by :func:`_rect_extra` / ``_riser(use_extra_layers=True)`` (issue #666).
-#: Same layer/datatype numbers every submodule's own ``LAYER`` table cites
-#: from ``libs.tech/klayout/drc/rule_decks/layers_def.drc``.
-_EXTRA_LAYER = {
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-}
+#: The same gf180mcuD pairs every submodule's own ``LAYER`` table draws from
+#: -- see ``_layers.py``.
+_EXTRA_LAYER = _layers.subset("via1", "metal2", "via2", "metal3")
 
 
 def _rect_extra(canvas: Canvas, layer: str, x0: float, y0: float, x1: float, y1: float) -> None:

@@ -52,16 +52,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, TypeVar
 
-#: The routing stack this module extracts. Layer numbers are the same
-#: gf180mcuD ``layers_def.drc`` values ``devgen.LAYER`` and
-#: ``cp_array._EXTRA_LAYER`` already cite.
-METAL_LAYERS: dict[str, tuple[int, int]] = {
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-}
+try:
+    from .. import _layers
+except ImportError:  # this package's own dir (not its "pll_top" parent) is the
+    # sys.path root under layout/tests's flat-import convention (see
+    # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
+    # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
+    # own top-level package, one level short of "..").
+    import _layers
+
+#: The routing stack this module extracts, from the shared ``_layers.py``
+#: table -- the same pairs ``devgen.LAYER`` and ``cp_array._EXTRA_LAYER``
+#: draw from.
+METAL_LAYERS: dict[str, tuple[int, int]] = _layers.subset("metal1", "via1", "metal2", "via2", "metal3")
 
 #: Which two metal layers each via joins.
 VIA_CONNECTS: tuple[tuple[str, str, str], ...] = (

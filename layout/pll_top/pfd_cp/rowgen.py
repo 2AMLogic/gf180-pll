@@ -81,7 +81,7 @@ from functools import partial
 from typing import Sequence
 
 try:
-    from .. import _canvas, _drc
+    from .. import _canvas, _drc, _layers
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
@@ -89,27 +89,26 @@ except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # own top-level package, one level short of "..").
     import _canvas
     import _drc
+    import _layers
 
-# --- GDS layers, gf180mcuD (confirmed against
-# libs.tech/klayout/drc/rule_decks/layers_def.drc's get_polygons() calls --
-# the same table devgen.py/vco primitives.py/lock_detector primitives.py use). ---
-LAYER = {
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "contact": (33, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "nwell": (21, 0),
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
+# --- GDS layers, gf180mcuD: the shared ``_layers.py`` table (the same one
+# devgen.py/vco primitives.py/lock_detector primitives.py draw from). ---
+LAYER = _layers.subset(
+    "comp",
+    "poly2",
+    "contact",
+    "nplus",
+    "pplus",
+    "nwell",
+    "metal1",
+    "via1",
+    "metal2",
+    "via2",
+    "metal3",
     # The *pin/label* purpose of Metal1 -- the datatype gf180mcu's own LVS
-    # deck reads top-level net names from (``metal1_label = labels(34, 10)``
-    # in layers_definitions.lvs). See devgen.py's LAYER comment.
-    "metal1_label": (34, 10),
-}
+    # deck reads top-level net names from. See devgen.py's LAYER comment.
+    "metal1_label",
+)
 
 # --- Device margins (deck minimum + headroom). Identical values to
 # lock_detector/primitives.py, which proved them clean on this deck. ---

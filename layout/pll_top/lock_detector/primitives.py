@@ -45,7 +45,7 @@ from functools import partial
 from typing import ClassVar, Iterable, Iterator
 
 try:
-    from .. import _canvas, _drc
+    from .. import _canvas, _drc, _layers
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
@@ -53,41 +53,34 @@ except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # own top-level package, one level short of "..").
     import _canvas
     import _drc
+    import _layers
 from . import devices as dev
 
-# --- GDS layers, gf180mcuD (confirmed against
-# libs.tech/klayout/drc/rule_decks/layers_def.drc's get_polygons() calls) ---
-LAYER = {
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "contact": (33, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "nwell": (21, 0),
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-    # The *pin/label* purposes of Metal1/Metal2 -- NOT the drawing datatypes
-    # above. gf180mcu's own LVS deck reads net names only from these
-    # (``libs.tech/klayout/lvs/rule_decks/layers_definitions.lvs``:
-    # ``metal1_label = labels(34, 10)`` / ``metal2_label = labels(36, 10)``,
-    # then ``general_connections.lvs``: ``connect(metal1_con, metal1_label)``
-    # / ``connect(metal2_con, metal2_label)``) -- the same citation
-    # ``vco/primitives.py``, ``divider_chain/devgen.py`` and
-    # ``pfd_cp/devgen.py`` already carry for their own ``PIN_LAYER``.
-    #
-    # A text dropped on the drawing datatype instead (this module's own
-    # convention until issue #440, exactly as ``vco/primitives.py``'s was
-    # until #367) is invisible to that connectivity step: every net this
-    # package labelled was extracted as an anonymous node, so this block's
-    # first LVS run extracted as `.SUBCKT lock_detector VSS` -- one port,
-    # that one being the deck's own synthesized substrate net rather than
-    # anything drawn here.
-    "metal1_label": (34, 10),
-    "metal2_label": (36, 10),
-}
+# --- GDS layers, gf180mcuD: the shared ``_layers.py`` table, which carries
+# the PDK citation and the ``metalN_label`` pin-purpose note. ---
+LAYER = _layers.subset(
+    "comp",
+    "poly2",
+    "contact",
+    "nplus",
+    "pplus",
+    "nwell",
+    "metal1",
+    "via1",
+    "metal2",
+    "via2",
+    "metal3",
+    # The *pin/label* purposes of Metal1/Metal2. A text dropped on the
+    # drawing datatype instead (this module's own convention until issue
+    # #440, exactly as ``vco/primitives.py``'s was until #367) is invisible
+    # to the LVS deck's connectivity step: every net this package labelled
+    # was extracted as an anonymous node, so this block's first LVS run
+    # extracted as `.SUBCKT lock_detector VSS` -- one port, that one being
+    # the deck's own synthesized substrate net rather than anything drawn
+    # here.
+    "metal1_label",
+    "metal2_label",
+)
 
 # --- Metal2/Metal3/Via routing margins, used only by route_net()'s per-net
 # bus so that two unrelated nets can never risk a same-layer crossing/short:
