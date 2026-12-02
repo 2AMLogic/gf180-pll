@@ -95,7 +95,7 @@ CONTACT_PITCH_UM = 0.5  # CO.2a/CO.2b: 0.28 um space >= 0.25 (0.28 in a 4x4+ arr
 CONTACT_ENC_UM = 0.1  # CO.3/CO.4 need 0.07 (poly/comp enclosure of contact)
 M1_ENC_CONTACT_UM = 0.1  # metal1 grown around a contact row; keeps every pad >= 0.42 um,
 # i.e. above CO.6a's 0.34 um end-of-line threshold
-VIA_UM = 0.26  # V1.1 / V2.1: min *and* max
+VIA_UM = _drc.VIA_SIZE_UM  # V1.1 / V2.1: min *and* max
 VIA_PITCH_UM = 0.7  # 0.44 um space >= V1.2b/V2.2b's 0.36 um 4x4-array rule
 VIA_ENC_UM = 0.1  # V1.3a/V1.4a/V2.3b/V2.4a need 0.0 (0.04 avoids V*.3d); 0.1 is margin
 METAL_PAD_UM = VIA_UM + 2 * VIA_ENC_UM  # 0.46 -- one via's landing square

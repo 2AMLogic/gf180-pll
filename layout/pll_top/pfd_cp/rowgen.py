@@ -147,8 +147,8 @@ TAP_TO_ROW_GAP_UM = 1.5  # tap comp to the nearest device comp of the opposite
 MIN_UNIFORM_TERM_W_UM = CONTACT_SIZE_UM + 2 * CONTACT_ROW_MARGIN_UM
 
 # --- Routing margins ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b; headroom on the enclosing metal pad
 VIA_PAD_UM = VIA1_SIZE_UM + 2 * VIA_ENCLOSURE_UM  # 0.44 -- also every wire's width
 METAL2_WIRE_WIDTH_UM = 0.44  # > M2.1's 0.28 min; = VIA_PAD_UM (see METAL1_WIRE_WIDTH_UM)

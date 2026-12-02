@@ -221,9 +221,12 @@ METAL1_WIRE_WIDTH_UM = 0.28  # > M1.1's 0.23 min
 # identical to ``lock_detector/primitives.py``'s own proven-DRC-clean
 # routing fabric (see that module's docstring for the full per-rule
 # citation); repeated, not imported, per this package's "each full-custom
-# leaf-cell family owns its own generator" convention. ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+# leaf-cell family owns its own generator" convention. V1.1/V2.1's via sizes
+# are the one exception, exactly as CO.1 is above (issue #1140): the PDK
+# pins them as min *and* max, so they are bound from ``_drc.py`` rather than
+# repeated. ---
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b min is ~0 um; headroom for the enclosing metal pad
 METAL2_WIRE_WIDTH_UM = 0.34  # > M2.1's 0.28 min
 METAL3_WIRE_WIDTH_UM = 0.34  # > M3.1's 0.28 min

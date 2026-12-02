@@ -153,13 +153,14 @@ from typing import Iterable, Sequence
 from . import cp_array, devgen, netcheck
 
 try:
-    from .. import _canvas
+    from .. import _canvas, _drc
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
     # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
     # own top-level package, one level short of "..").
     import _canvas
+    import _drc
 
 TOP_CELL = "cp_dumpbuf"
 
@@ -171,8 +172,8 @@ _EXTRA_LAYER = _canvas._EXTRA_LAYER  # shared, issue #666
 
 # --- Metal2/Metal3/Via routing margins -- identical values (and citation)
 # to layout/pll_top/lock_detector/primitives.py's own riser constants. ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b min is ~0 um; headroom for the enclosing metal pad
 METAL2_WIRE_WIDTH_UM = 0.34  # > M2.1's 0.28 min
 METAL3_WIRE_WIDTH_UM = 0.34  # > M3.1's 0.28 min
