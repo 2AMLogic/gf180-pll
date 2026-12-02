@@ -4,16 +4,19 @@
 ``layout/pll_top/_drc.py`` owns the numeric value of each DRC rule the
 ``layout/pll_top/*`` blocks may not disagree about -- currently CO.1
 (contact size, issue #1001), CO.7 (contact-to-gate-poly space), CO.8
-(poly-contact-to-comp space) and NP.5a/PP.5a (implant overlap of the gate)
-(issue #1013). Every block-level constant for a watched rule must alias
-``_drc``, so a rule revision lands once rather than in several hand-copied
-places. These tests fail if a block re-types the number.
+(poly-contact-to-comp space), NP.5a/PP.5a (implant overlap of the gate)
+(issue #1013) and V1.1/V2.1/V3.1/V4.1 (via cut size, issue #1140). Every
+block-level constant for a watched rule must alias ``_drc``, so a rule
+revision lands once rather than in several hand-copied places. These tests
+fail if a block re-types the number.
 
-The scan keys on rule *names*, never on the values: 0.22, 0.15, 0.17 and
-0.23 all collide with unrelated literals (``TRIM_W_UNIT_SW_UM``, the
+The scan keys on rule *names*, never on the values: 0.22, 0.15, 0.17, 0.23
+and 0.26 all collide with unrelated literals (``TRIM_W_UNIT_SW_UM``, the
 ``MUPW`` width, ``POLY_RES_CONTACT_TO_SAB_UM`` for HRES.8,
-``DRC_METAL1_MIN_WIDTH_UM`` for M1.1) that are different rules and must
-stay untouched, as must the per-block margins (``VIA_ENCLOSURE_UM`` etc.).
+``DRC_METAL1_MIN_WIDTH_UM`` for M1.1, ``VIA_MIN_SPACE_UM`` for V1.2a/V2.2a
+-- via *spacing*, a different rule that happens to share the number) that
+are different rules and must stay untouched, as must the per-block margins
+(``VIA_ENCLOSURE_UM`` etc.).
 
 ``RULE_NAMES`` is also kept complete: every module-level numeric literal
 in ``_drc.py`` must be covered by some ``RULE_NAMES`` entry, so the next
@@ -37,6 +40,7 @@ RULE_NAMES: dict[str, frozenset[str]] = {
     "CO.7": frozenset({"CONTACT_TO_GATE_POLY_UM", "DRC_CONTACT_TO_GATE_POLY_UM"}),
     "CO.8": frozenset({"POLY_CONTACT_TO_COMP_UM", "DRC_POLY_CONTACT_TO_COMP_UM"}),
     "NP.5a": frozenset({"IMPLANT_GATE_ENCLOSE_UM", "DRC_IMPLANT_GATE_ENCLOSE_UM"}),
+    "V1.1": frozenset({"VIA_SIZE_UM", "VIA1_SIZE_UM", "VIA2_SIZE_UM", "VIA_UM", "DRC_VIA1_SIZE_UM"}),
 }
 DRC_PATH = LAYOUT_DIR / "pll_top" / "_drc.py"
 
@@ -54,6 +58,20 @@ ALIASES = [
     ("vco/devices.py", "DRC_CONTACT_TO_GATE_POLY_UM", "_drc.CONTACT_TO_GATE_POLY_UM", "CONTACT_TO_GATE_POLY_UM"),
     ("vco/devices.py", "DRC_POLY_CONTACT_TO_COMP_UM", "_drc.POLY_CONTACT_TO_COMP_UM", "POLY_CONTACT_TO_COMP_UM"),
     ("vco/devices.py", "DRC_IMPLANT_GATE_ENCLOSE_UM", "_drc.IMPLANT_GATE_ENCLOSE_UM", "IMPLANT_GATE_ENCLOSE_UM"),
+    ("divider_chain/devgen.py", "VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("divider_chain/devgen.py", "VIA2_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("lock_detector/primitives.py", "VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("lock_detector/primitives.py", "VIA2_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("loop_filter/primitives.py", "VIA_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/cp_array.py", "VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/cp_array.py", "VIA2_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/cp_dumpbuf.py", "VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/cp_dumpbuf.py", "VIA2_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/rowgen.py", "VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("pfd_cp/rowgen.py", "VIA2_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("top_level/route.py", "VIA_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("vco/devices.py", "DRC_VIA1_SIZE_UM", "_drc.VIA_SIZE_UM", "VIA_SIZE_UM"),
+    ("vco/primitives.py", "VIA1_SIZE_UM", "dev.DRC_VIA1_SIZE_UM", "VIA_SIZE_UM"),
 ]
 
 
@@ -119,6 +137,7 @@ class SharedRuleValueTest(unittest.TestCase):
                 ("CO.7", "CONTACT_TO_GATE_POLY_UM"),
                 ("CO.8", "POLY_CONTACT_TO_COMP_UM"),
                 ("NP.5a", "IMPLANT_GATE_ENCLOSE_UM"),
+                ("V1.1", "VIA_SIZE_UM"),
             ],
         )
         offenders = {}
@@ -195,6 +214,22 @@ class SharedRuleValueTest(unittest.TestCase):
             literal_definitions("DRC_IMPLANT_GATE_ENCLOSE_UM = _drc.IMPLANT_GATE_ENCLOSE_UM\n"),
             [],
         )
+        self.assertEqual(
+            literal_definitions("VIA1_SIZE_UM = 0.26\n"),
+            [("V1.1", "VIA1_SIZE_UM")],
+        )
+        self.assertEqual(
+            literal_definitions("VIA2_SIZE_UM: float = 0.26\n"),
+            [("V1.1", "VIA2_SIZE_UM")],
+        )
+        self.assertEqual(literal_definitions("VIA_UM = 0.26\n"), [("V1.1", "VIA_UM")])
+        self.assertEqual(
+            literal_definitions("DRC_VIA1_SIZE_UM = 0.26\n"),
+            [("V1.1", "DRC_VIA1_SIZE_UM")],
+        )
+        self.assertEqual(literal_definitions("VIA1_SIZE_UM = _drc.VIA_SIZE_UM\n"), [])
+        self.assertEqual(literal_definitions("VIA_UM = _drc.VIA_SIZE_UM\n"), [])
+        self.assertEqual(literal_definitions("VIA1_SIZE_UM = dev.DRC_VIA1_SIZE_UM\n"), [])
 
     def test_unwatched_scanner_bites_on_synthetic_literals(self) -> None:
         self.assertEqual(
@@ -231,6 +266,7 @@ class SharedRuleValueTest(unittest.TestCase):
             "DRC_METAL1_MIN_WIDTH_UM = 0.23\n"
             "DRC_CONTACT_SPACE_UM = 0.15\n"
             "DRC_CONTACT_COMP_ENCLOSE_UM = 0.17\n"
+            "VIA_MIN_SPACE_UM = 0.26\n"
         )
         self.assertEqual(literal_definitions(src), [])
 
