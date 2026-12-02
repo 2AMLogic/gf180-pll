@@ -2,7 +2,9 @@
 """Focused regression coverage for the shared drawing helpers in
 ``pll_top/_canvas.py`` that issue #776 consolidated: ``h_wire()``,
 ``snap_um()``, ``via1_stack()`` and ``tap_strip()`` -- plus
-``Canvas.place_cell()``, consolidated the same way by issue #940.
+``Canvas.place_cell()``, consolidated the same way by issue #940, and the
+horizontal-flow ``mosfet_horizontal()`` that issue #1138 consolidated out of
+``lock_detector/primitives.py`` and ``pfd_cp/rowgen.py``.
 
 Before #776 each of these existed as two-to-four per-module copies
 (``vco``/``lock_detector``/``pfd_cp``/``loop_filter``) whose DRC constants
@@ -40,11 +42,13 @@ it is a property of which real subclass you hold.
 from __future__ import annotations
 
 import unittest
+from functools import partial
 
 from _env import HAVE_KLAYOUT, LAYOUT_DIR  # noqa: F401
 
 from pll_top import _canvas  # noqa: E402
 from pll_top.lock_detector import checks as lock_checks  # noqa: E402
+from pll_top.lock_detector import devices as lock_dev  # noqa: E402
 from pll_top.lock_detector import primitives as lock_prim  # noqa: E402
 from pll_top.loop_filter import devices as lf_dev  # noqa: E402
 from pll_top.loop_filter import primitives as lf_prim  # noqa: E402
@@ -304,6 +308,336 @@ class TapStripTests(unittest.TestCase):
         lf_prim.tap_strip(canvas, 0.0, 0.0, 0.6, 0.6)
         self.assertEqual(_layer_boxes(canvas, "nplus"), [])
         self.assertEqual(_layer_boxes(canvas, "pplus"), [(-0.3, -0.3, 0.9, 0.9)])
+
+
+def _rounded(box: tuple[float, ...]) -> tuple[float, ...]:
+    """A returned box at the 6-decimal grid the recorders snap to.
+
+    The shared helpers hand back raw float arithmetic (``2.1 - 0.12`` is not
+    exactly ``1.98``), while ``rowgen.Canvas``/``RecordingCanvas`` round each
+    coordinate to 6 decimals; comparing both sides rounded keeps the
+    expectations below hand-written literals.
+    """
+    return tuple(round(v, 6) for v in box)
+
+
+def _rowgen_boxes(view) -> dict[str, list[tuple]]:
+    """Per-layer ``(x0, y0, x1, y1)`` shapes of a ``rowgen.Canvas``, sorted."""
+    out: dict[str, list[tuple]] = {}
+    for layer, x0, y0, x1, y1 in view.shapes:
+        out.setdefault(layer, []).append((x0, y0, x1, y1))
+    return {layer: sorted(boxes) for layer, boxes in out.items()}
+
+
+#: The ten device-geometry constants issue #1138 found identical in
+#: ``lock_detector/primitives.py`` and ``pfd_cp/rowgen.py``, spelled as
+#: literals so every expectation below is hand-derivable from them rather
+#: than re-derived from the modules under test.
+_MOSFET_H_KW = {
+    "sd_overhang_um": 1.0,
+    "poly_endcap_um": 0.3,
+    "gate_tab_w_um": 0.4,
+    "gate_tab_h_um": 0.4,
+    "gate_tab_overlap_um": 0.05,
+    "contact_size_um": 0.22,
+    "contact_row_margin_um": 0.1,
+    "implant_margin_um": 0.3,
+    "metal1_pad_margin_um": 0.12,
+    "contact_positions": partial(_canvas._contact_positions, size_um=0.22, pitch_um=0.5, margin_um=0.1),
+}
+
+
+def _mosfet_h(canvas, kind: str, w: float, l: float, x0: float, y_center: float, **overrides):
+    """``_canvas.mosfet_horizontal()`` under the shared constants (``tab_up`` unless overridden)."""
+    kw = dict(_MOSFET_H_KW, tab_up=True)
+    kw.update(overrides)
+    return _canvas.mosfet_horizontal(canvas, kind, w, l, x0, y_center, **kw)
+
+
+#: The one nfet every ``mosfet_horizontal()`` expectation is derived from:
+#: 1.0 x 0.5 um at ``x0 = 2.0`` on the ``y = 3.0`` row centreline, so
+#: x1/x2/x3 = 3.0/3.5/4.5 and y_lo/y_hi = 2.5/3.5.
+_MH_NFET = {"kind": "nfet", "w": 1.0, "l": 0.5, "x0": 2.0, "y_center": 3.0}
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "klayout.db not available")
+class MosfetHorizontalTests(unittest.TestCase):
+    """``_canvas.mosfet_horizontal()`` plus the two per-module adapters.
+
+    Issue #1138: ``lock_detector/primitives.py`` and ``pfd_cp/rowgen.py``
+    each carried a horizontal-current-flow ``mosfet()`` -- the same comp /
+    gate bar / gate tab / S/D contact columns / implant stack over the same
+    ten constants -- differing only in the narrow-device dog-bone, the
+    Metal1 net tagging and the ``MosfetPorts`` each returns. The shared body
+    takes the constants explicitly and those three differences as optional
+    arguments; each module's ``mosfet()`` stays as a thin adapter. Pinned
+    here per this file's rule: the shared body's exact rectangles for both
+    terminal styles and both tab directions, the ``canvas.net()`` contract,
+    and each adapter's preserved per-module contract.
+    """
+
+    def test_uniform_nfet_draws_the_device_stack_and_returns_its_pads(self):
+        canvas = lock_prim.Canvas("mosfet_h_uniform_probe")
+        left, right, gate, comp = _mosfet_h(canvas, **_MH_NFET)
+        self.assertEqual(_layer_boxes(canvas, "comp"), [(2.0, 2.5, 4.5, 3.5)])
+        # The gate bar spans the comp plus a 0.3 endcap beyond each side; the
+        # 0.4-wide tab hangs 0.05 into the bar's top edge (tab_up).
+        self.assertEqual(_layer_boxes(canvas, "poly2"), [(3.0, 2.2, 3.5, 3.8), (3.05, 3.75, 3.45, 4.15)])
+        # One contact centred in the tab; each terminal a column of two
+        # contacts (pitch 0.5, centred on the 0.8 um usable strip) inset 0.1
+        # from its outer comp edge.
+        self.assertEqual(
+            _layer_boxes(canvas, "contact"),
+            [
+                (2.1, 2.64, 2.32, 2.86),
+                (2.1, 3.14, 2.32, 3.36),
+                (3.14, 3.84, 3.36, 4.06),
+                (4.18, 2.64, 4.4, 2.86),
+                (4.18, 3.14, 4.4, 3.36),
+            ],
+        )
+        # Each Metal1 pad is its contact (row) grown 0.12 on every side.
+        self.assertEqual(
+            _layer_boxes(canvas, "metal1"),
+            [(1.98, 2.52, 2.44, 3.48), (2.93, 3.63, 3.57, 4.27), (4.06, 2.52, 4.52, 3.48)],
+        )
+        self.assertEqual(_layer_boxes(canvas, "nplus"), [(1.7, 2.2, 4.8, 3.8)])
+        self.assertEqual(_layer_boxes(canvas, "pplus"), [])
+        # Return contract: ``(left_pad, right_pad, gate_pad, comp_bbox)``,
+        # each the box just drawn, in the caller's own coordinates.
+        self.assertEqual(_rounded(left), (1.98, 2.52, 2.44, 3.48))
+        self.assertEqual(_rounded(right), (4.06, 2.52, 4.52, 3.48))
+        self.assertEqual(_rounded(gate), (2.93, 3.63, 3.57, 4.27))
+        self.assertEqual(_rounded(comp), (2.0, 2.5, 4.5, 3.5))
+        self.assertEqual(canvas.pins, {}, "the helper pins nothing; that is each adapter's contract")
+
+    def test_tab_down_grows_the_gate_tab_below_the_gate_bar_and_nothing_else_moves(self):
+        up = lock_prim.Canvas("mosfet_h_tab_up_probe")
+        down = lock_prim.Canvas("mosfet_h_tab_down_probe")
+        _mosfet_h(up, **_MH_NFET)
+        _mosfet_h(down, **_MH_NFET, tab_up=False)
+        # tab_y1 = gate_y0 + 0.05 = 2.25, tab_y0 = 2.25 - 0.4 = 1.85.
+        self.assertEqual(_layer_boxes(down, "poly2"), [(3.0, 2.2, 3.5, 3.8), (3.05, 1.85, 3.45, 2.25)])
+        self.assertEqual(
+            _layer_boxes(down, "contact"),
+            [
+                (2.1, 2.64, 2.32, 2.86),
+                (2.1, 3.14, 2.32, 3.36),
+                (3.14, 1.94, 3.36, 2.16),
+                (4.18, 2.64, 4.4, 2.86),
+                (4.18, 3.14, 4.4, 3.36),
+            ],
+        )
+        self.assertEqual(
+            _layer_boxes(down, "metal1"),
+            [(1.98, 2.52, 2.44, 3.48), (2.93, 1.73, 3.57, 2.37), (4.06, 2.52, 4.52, 3.48)],
+        )
+        for layer in ("comp", "nplus"):
+            self.assertEqual(_layer_boxes(down, layer), _layer_boxes(up, layer), layer)
+
+    def test_pfet_switches_the_implant_to_pplus(self):
+        canvas = lock_prim.Canvas("mosfet_h_pfet_probe")
+        _mosfet_h(canvas, "pfet", w=1.0, l=0.5, x0=2.0, y_center=3.0)
+        self.assertEqual(_layer_boxes(canvas, "pplus"), [(1.7, 2.2, 4.8, 3.8)])
+        self.assertEqual(_layer_boxes(canvas, "nplus"), [])
+
+    def test_dog_bone_widens_only_the_two_terminal_comps(self):
+        canvas = lock_prim.Canvas("mosfet_h_dogbone_probe")
+        left, right, gate, comp = _mosfet_h(
+            canvas,
+            "pfet",
+            w=0.22,
+            l=0.5,
+            x0=2.0,
+            y_center=3.0,
+            tab_up=False,
+            min_uniform_term_w_um=0.42,
+            narrow_term_w_um=0.5,
+            gate_term_clearance_um=0.25,
+        )
+        # The channel stays 0.22 tall (2.89..3.11) from shoulder to shoulder
+        # so LVS still extracts the schematic width; the terminals are 0.5
+        # tall (2.75..3.25); each shoulder is 0.25 of unwidened comp between
+        # the gate edge and the widening.
+        self.assertEqual(
+            _layer_boxes(canvas, "comp"),
+            [
+                (2.0, 2.75, 2.75, 3.25),
+                (2.75, 2.89, 3.0, 3.11),
+                (3.0, 2.89, 3.5, 3.11),
+                (3.5, 2.89, 3.75, 3.11),
+                (3.75, 2.75, 4.5, 3.25),
+            ],
+        )
+        # The gate bar still ends 0.3 beyond the *channel* height.
+        self.assertEqual(_layer_boxes(canvas, "poly2"), [(3.0, 2.59, 3.5, 3.41), (3.05, 2.24, 3.45, 2.64)])
+        # Terminal contacts are placed on the widened strip (one contact,
+        # centred: usable 2.85..3.15, start 2.89), not the channel.
+        self.assertEqual(
+            _layer_boxes(canvas, "contact"),
+            [(2.1, 2.89, 2.32, 3.11), (3.14, 2.33, 3.36, 2.55), (4.18, 2.89, 4.4, 3.11)],
+        )
+        self.assertEqual(
+            _layer_boxes(canvas, "metal1"),
+            [(1.98, 2.77, 2.44, 3.23), (2.93, 2.12, 3.57, 2.76), (4.06, 2.77, 4.52, 3.23)],
+        )
+        # The implant encloses the *widened* footprint, and so does the
+        # returned comp bbox.
+        self.assertEqual(_layer_boxes(canvas, "pplus"), [(1.7, 2.45, 4.8, 3.55)])
+        self.assertEqual(_rounded(comp), (2.0, 2.75, 4.5, 3.25))
+        self.assertEqual(_rounded(left), (1.98, 2.77, 2.44, 3.23))
+        self.assertEqual(_rounded(right), (4.06, 2.77, 4.52, 3.23))
+        self.assertEqual(_rounded(gate), (2.93, 2.12, 3.57, 2.76))
+
+    def test_dog_bone_is_only_taken_below_the_uniform_floor(self):
+        # w = 0.42 is *at* the floor, not below it -- uniform, like anything
+        # wider. lock_detector's own rule is the strict ``w < floor``.
+        for w, expected in ((0.42, (2.0, 2.79, 4.5, 3.21)), (0.5, (2.0, 2.75, 4.5, 3.25))):
+            canvas = lock_prim.Canvas(f"mosfet_h_floor_{w}_probe")
+            _, _, _, comp = _mosfet_h(
+                canvas,
+                "nfet",
+                w=w,
+                l=0.5,
+                x0=2.0,
+                y_center=3.0,
+                min_uniform_term_w_um=0.42,
+                narrow_term_w_um=0.5,
+                gate_term_clearance_um=0.25,
+            )
+            self.assertEqual(_layer_boxes(canvas, "comp"), [expected], f"w={w}")
+            self.assertEqual(_rounded(comp), expected, f"w={w}")
+
+    def test_a_half_specified_dog_bone_is_rejected(self):
+        canvas = lock_prim.Canvas("mosfet_h_half_probe")
+        for half in ({"min_uniform_term_w_um": 0.42}, {"narrow_term_w_um": 0.5}):
+            with self.assertRaises(ValueError, msg=str(half)):
+                _mosfet_h(canvas, **_MH_NFET, **half)
+
+    def test_net_arguments_tag_each_metal1_pad_with_its_net(self):
+        canvas = lock_checks.RecordingCanvas("mosfet_h_recording")
+        left, right, gate, _ = _mosfet_h(canvas, **_MH_NFET, net_left="S", net_right="D", net_gate="G")
+        # Draw order gate, left, right -- the former per-module order. comp /
+        # poly2 / contact / implant are not conductors the recorder keeps.
+        self.assertEqual(
+            canvas.conductors,
+            [("G", "metal1", *_rounded(gate)), ("S", "metal1", *_rounded(left)), ("D", "metal1", *_rounded(right))],
+        )
+        self.assertEqual(canvas.vias, [])
+
+    def test_without_nets_the_metal1_is_drawn_on_a_canvas_that_has_no_net(self):
+        view = rowgen.Canvas("mosfet_h_rowgen_probe")
+        self.assertFalse(hasattr(view, "net"), "the premise: rowgen.Canvas cannot tag nets")
+        left, right, gate, comp = _mosfet_h(view, **_MH_NFET)
+        boxes = _rowgen_boxes(view)
+        self.assertEqual(boxes["metal1"], [(1.98, 2.52, 2.44, 3.48), (2.93, 3.63, 3.57, 4.27), (4.06, 2.52, 4.52, 3.48)])
+        self.assertEqual(boxes["comp"], [(2.0, 2.5, 4.5, 3.5)])
+        self.assertEqual(
+            (_rounded(left), _rounded(right), _rounded(gate), _rounded(comp)),
+            (
+                (1.98, 2.52, 2.44, 3.48),
+                (4.06, 2.52, 4.52, 3.48),
+                (2.93, 3.63, 3.57, 4.27),
+                (2.0, 2.5, 4.5, 3.5),
+            ),
+        )
+        self.assertEqual(view.labels, [])
+
+    def test_mirror_view_draws_the_reflected_device_and_returns_local_pads(self):
+        canvas = rowgen.Canvas("mosfet_h_mirror_canvas")
+        view = rowgen.MirrorView(canvas, axis=10.0)
+        self.assertFalse(hasattr(view, "net"))
+        left, _, _, comp = _mosfet_h(view, **_MH_NFET)
+        self.assertEqual(_rowgen_boxes(canvas)["comp"], [(15.5, 2.5, 18.0, 3.5)])
+        self.assertEqual(_rounded(comp), (2.0, 2.5, 4.5, 3.5), "the return stays in the caller's local frame")
+        self.assertEqual(_rounded(left), (1.98, 2.52, 2.44, 3.48))
+
+    def test_both_adapters_draw_the_shared_body_over_the_same_uniform_device(self):
+        lock = lock_prim.Canvas("mosfet_h_adapter_lock")
+        pfd = rowgen.Canvas("mosfet_h_adapter_pfd")
+        shared = lock_prim.Canvas("mosfet_h_adapter_shared")
+        p = lock_prim.mosfet(
+            lock,
+            lock_dev.Fet(name="M1", kind="nfet", w_um=1.0, l_um=0.5, d="D", g="G", s="S", b="VSS"),
+            2.0,
+            3.0,
+            tab_up=True,
+        )
+        q = rowgen.mosfet(
+            pfd,
+            rowgen.Fet(name="M1", kind="nfet", w_um=1.0, l_um=0.5, g="G", left="S", right="D"),
+            2.0,
+            3.0,
+            tab_up=True,
+        )
+        _mosfet_h(shared, **_MH_NFET)
+        pfd_boxes = _rowgen_boxes(pfd)
+        for layer in ("comp", "poly2", "contact", "metal1", "nplus"):
+            self.assertEqual(_layer_boxes(lock, layer), pfd_boxes[layer], f"lock_detector vs pfd_cp on {layer}")
+            self.assertEqual(_layer_boxes(shared, layer), pfd_boxes[layer], f"shared body vs pfd_cp on {layer}")
+        self.assertEqual(_rounded(p.left_pad), _rounded(q.left_pad))
+        self.assertEqual(_rounded(p.right_pad), _rounded(q.right_pad))
+        self.assertEqual(_rounded(p.gate_pad), _rounded(q.gate_pad))
+        self.assertEqual(_rounded(p.comp_bbox), _rounded(q.comp_bbox))
+
+    def test_lock_detector_adapter_keeps_its_dog_bone_and_net_tagging(self):
+        # ``MUPW``: the design's one narrow device (W=0.22u, L=20u).
+        mupw = lock_dev.Fet(name="MUPW", kind="pfet", w_um=0.22, l_um=20.0, d="OUT", g="EN", s="VDD", b="VDD")
+        real = lock_prim.Canvas("mosfet_h_adapter_lock_narrow")
+        p = lock_prim.mosfet(real, mupw, 2.0, 3.0, tab_up=False)
+        self.assertEqual(
+            _layer_boxes(real, "comp"),
+            [
+                (2.0, 2.75, 2.75, 3.25),
+                (2.75, 2.89, 3.0, 3.11),
+                (3.0, 2.89, 23.0, 3.11),
+                (23.0, 2.89, 23.25, 3.11),
+                (23.25, 2.75, 24.0, 3.25),
+            ],
+        )
+        self.assertEqual(_rounded(p.comp_bbox), (2.0, 2.75, 24.0, 3.25))
+        # The adapter's 13-field record is unchanged: the channel width is
+        # the schematic's, not the widened terminal's.
+        self.assertEqual((p.name, p.kind, p.x0, p.x3, p.y_center, p.w), ("MUPW", "pfet", 2.0, 24.0, 3.0, 0.22))
+        self.assertEqual((p.net_left, p.net_right, p.net_gate), ("VDD", "OUT", "EN"))
+
+        recording = lock_checks.RecordingCanvas("mosfet_h_adapter_lock_recording")
+        r = lock_prim.mosfet(recording, mupw, 2.0, 3.0, tab_up=False)
+        self.assertEqual(
+            [(net, layer) for net, layer, *_ in recording.conductors],
+            [("EN", "metal1"), ("VDD", "metal1"), ("OUT", "metal1")],
+        )
+        self.assertEqual(
+            [tuple(c[2:]) for c in recording.conductors],
+            [_rounded(r.gate_pad), _rounded(r.left_pad), _rounded(r.right_pad)],
+        )
+        self.assertEqual(_rounded(r.comp_bbox), (2.0, 2.75, 24.0, 3.25))
+
+    def test_pfd_adapter_still_refuses_a_narrow_device_and_draws_uniform_otherwise(self):
+        for w in (0.22, 0.42):
+            with self.assertRaises(ValueError, msg=f"w={w}") as caught:
+                rowgen.mosfet(
+                    rowgen.Canvas("mosfet_h_adapter_pfd_narrow"),
+                    rowgen.Fet(name="M", kind="nfet", w_um=w, l_um=0.5, g="G", left="S", right="D"),
+                    2.0,
+                    3.0,
+                    tab_up=True,
+                )
+            self.assertIn("no dog-bone terminal path", str(caught.exception))
+
+        # 0.5 um is the narrowest PFD device: accepted, one uniform comp
+        # rectangle at its own width -- never widened.
+        view = rowgen.Canvas("mosfet_h_adapter_pfd_w05")
+        q = rowgen.mosfet(
+            view,
+            rowgen.Fet(name="M", kind="nfet", w_um=0.5, l_um=0.5, g="G", left="S", right="D"),
+            2.0,
+            3.0,
+            tab_up=True,
+        )
+        self.assertEqual(_rowgen_boxes(view)["comp"], [(2.0, 2.75, 4.5, 3.25)])
+        self.assertEqual(_rounded(q.comp_bbox), (2.0, 2.75, 4.5, 3.25))
+        self.assertEqual((q.name, q.kind), ("M", "nfet"))
 
 
 class _SnappedPfdCpCanvas(pfd_devgen.Canvas):

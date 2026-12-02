@@ -161,6 +161,24 @@ started: the last four small drawing/rounding helpers still re-authored per
   provide that context manager -- ``lock_detector``'s does, for its
   ``RecordingCanvas`` connectivity checks; the bare ``Canvas`` does not,
   and its callers pass ``None``).
+
+``mosfet_horizontal()`` (issue #1138) joins the same convention as the
+horizontal-current-flow counterpart of :func:`mosfet` above:
+``lock_detector/primitives.py`` and ``pfd_cp/rowgen.py`` each carried a
+90-150-line ``mosfet()`` -- the same comp / vertical gate bar / gate tab /
+S/D contact columns / implant stack over the same ten device-geometry
+constants -- and it was the last duplicated transistor-drawing routine
+between them. The shared body draws all of it and returns ``(left_pad,
+right_pad, gate_pad, comp_bbox)``; the two per-module copies become thin
+adapters that keep their own ``mosfet()`` signature and ``MosfetPorts``
+record on top of that result. The copies differed in exactly three
+respects, each an optional argument here: lock detector's narrow-device
+dog-bone terminals (its ``MUPW``, ``W=0.22u``; PFD/CP has no device below
+its uniform-terminal floor and its adapter still refuses one); the Metal1
+net tagging lock detector's ``RecordingCanvas`` needs (``net_left`` /
+``net_right`` / ``net_gate``, the :func:`tap_strip` ``net`` convention --
+``rowgen.Canvas``/``MirrorView`` have no ``net()`` and pass nothing); and
+each module's own return record.
 """
 
 from __future__ import annotations
@@ -945,6 +963,216 @@ def mosfet(
         gate_tab_x1=tab_x1,
         gate_tab_x_center=(tab_x0 + tab_x1) / 2.0,
     )
+
+
+def mosfet_horizontal(
+    canvas: Any,
+    kind: str,
+    w_um: float,
+    l_um: float,
+    x0: float,
+    y_center: float,
+    *,
+    tab_up: bool,
+    sd_overhang_um: float,
+    poly_endcap_um: float,
+    gate_tab_w_um: float,
+    gate_tab_h_um: float,
+    gate_tab_overlap_um: float,
+    contact_size_um: float,
+    contact_row_margin_um: float,
+    implant_margin_um: float,
+    metal1_pad_margin_um: float,
+    contact_positions: Callable[[float, float], list[float]],
+    min_uniform_term_w_um: float | None = None,
+    narrow_term_w_um: float | None = None,
+    gate_term_clearance_um: float = 0.0,
+    net_left: str | None = None,
+    net_right: str | None = None,
+    net_gate: str | None = None,
+) -> tuple[
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+]:
+    """Draw one horizontal-current-flow ``nfet_03v3``/``pfet_03v3`` instance.
+
+    The horizontal counterpart of :func:`mosfet` (issue #1138): current runs
+    left to right, the gate is a *vertical* poly bar, ``w_um`` is the comp's
+    vertical extent and ``l_um`` its horizontal extent between the two S/D
+    terminals. ``x0`` is the comp's left edge and ``y_center`` the row
+    centreline every device in a row shares. ``tab_up`` grows the gate's
+    contact tab above the gate bar (``True``) or below it (``False``).
+    Source is the left terminal and drain the right -- an arbitrary but
+    fixed convention; the device is symmetric.
+
+    ``kind`` is ``"nfet"`` or ``"pfet"`` (selects ``nplus``/``pplus`` for
+    the implant). The keyword-only ``*_um`` arguments are the caller's own
+    DRC-derived geometry constants, passed explicitly so each submodule
+    keeps its own copy with its own rule citations (see
+    ``lock_detector/primitives.py``'s ``mosfet()`` docstring for the
+    per-rule account). ``contact_positions`` places each terminal's contact
+    column: it takes the terminal's ``[lo, hi]`` y span and returns contact
+    lower-left y positions -- each caller's own ``_contact_positions``
+    binding, which is why no contact pitch is an argument here.
+
+    Returns ``(left_pad, right_pad, gate_pad, comp_bbox)``, every box in
+    the caller's own coordinates: the three Metal1 pads just drawn and the
+    comp's bounding box. Which pads get pinned, and what record wraps them,
+    is each caller's contract (the two per-module ``mosfet()`` adapters
+    return different ``MosfetPorts`` types), so nothing is pinned here.
+
+    Three things are optional because the two former per-module copies
+    differed in exactly those:
+
+    * **Narrow-device dog-bone terminals** -- give both
+      ``min_uniform_term_w_um`` and ``narrow_term_w_um`` to enable. Below
+      ``min_uniform_term_w_um`` a contact cannot sit inside a comp strip of
+      height ``w_um`` with ``contact_row_margin_um`` of enclosure on both
+      sides (CO.4), so each S/D terminal's comp is widened to
+      ``narrow_term_w_um`` while the gate-crossing segment -- the only part
+      of comp the poly gate overlaps, i.e. the width LVS extracts -- stays
+      at ``w_um``. A ``gate_term_clearance_um`` shoulder of unwidened comp
+      separates the gate edge from the widening, so the wider comp never
+      sits flush against the gate's own field-poly slivers. Without both
+      arguments the comp is one rectangle at ``w_um`` (and a device too
+      narrow for its contact is the caller's to refuse).
+    * **Metal1 net tagging** -- ``net_left``/``net_right``/``net_gate``,
+      following :func:`tap_strip`'s ``net`` convention: when a net is given
+      its Metal1 pad is drawn inside ``canvas.net(net)`` (how
+      ``lock_detector``'s ``RecordingCanvas`` connectivity checks learn the
+      pad's net -- a no-op on the real canvas), otherwise it is drawn
+      plainly, which is all a canvas with no ``net()`` (``pfd_cp``'s
+      ``rowgen.Canvas``/``MirrorView``) needs.
+    * The return record, built by each adapter.
+    """
+    if (min_uniform_term_w_um is None) != (narrow_term_w_um is None):
+        raise ValueError(
+            "mosfet_horizontal(): dog-bone terminals need both min_uniform_term_w_um and narrow_term_w_um"
+        )
+
+    implant_layer = "pplus" if kind == "pfet" else "nplus"
+
+    x1 = x0 + sd_overhang_um  # left terminal right edge / gate left edge
+    x2 = x1 + l_um  # gate right edge / right terminal left edge
+    x3 = x2 + sd_overhang_um  # right terminal right edge
+
+    y_lo = y_center - w_um / 2.0
+    y_hi = y_center + w_um / 2.0
+
+    w_term = narrow_term_w_um if (narrow_term_w_um is not None and w_um < min_uniform_term_w_um) else w_um
+    y_lo_term = y_center - w_term / 2.0
+    y_hi_term = y_center + w_term / 2.0
+
+    # --- comp: a continuous active shape from x0 to x3. The channel is not
+    # a gap in comp -- comp runs underneath the gate too; poly2 is drawn *on
+    # top of* (overlapping) the middle of this same comp, not abutting a
+    # break in it (tgate = poly2.and(comp) must have real area, not a
+    # zero-width touch, or no channel is ever actually formed). At uniform
+    # height this is one rectangle; for a dog-bone device it is five
+    # abutting rectangles -- widened left/right terminal pads at ``w_term``,
+    # each separated from the gate-crossing segment (still ``w_um``-tall, so
+    # the electrical channel width is unchanged) by an unwidened shoulder
+    # ``gate_term_clearance_um`` long, which keeps the terminal's contact
+    # enclosure (CO.4) without the widened comp sitting flush against the
+    # gate's own field-poly slivers (PL.5a_LV/PL.5b_LV). ---
+    if w_term > w_um:
+        shoulder_lo = x1 - gate_term_clearance_um
+        shoulder_hi = x2 + gate_term_clearance_um
+        canvas.rect("comp", x0, y_lo_term, shoulder_lo, y_hi_term)
+        canvas.rect("comp", shoulder_lo, y_lo, x1, y_hi)
+        canvas.rect("comp", x1, y_lo, x2, y_hi)
+        canvas.rect("comp", x2, y_lo, shoulder_hi, y_hi)
+        canvas.rect("comp", shoulder_hi, y_lo_term, x3, y_hi_term)
+    else:
+        canvas.rect("comp", x0, y_lo, x3, y_hi)
+
+    # --- poly2 gate bar (vertical), ending ``poly_endcap_um`` beyond the
+    # channel on both sides. ---
+    gate_y0 = y_lo - poly_endcap_um
+    gate_y1 = y_hi + poly_endcap_um
+    canvas.rect("poly2", x1, gate_y0, x2, gate_y1)
+
+    # --- gate contact tab: a field-poly square offset in Y beyond the gate
+    # bar's near edge, overlapping it by ``gate_tab_overlap_um`` so the two
+    # share real area, and wide/tall enough to enclose a contact regardless
+    # of the gate's own L. Its centered contact and grown Metal1 pad. ---
+    gate_x_center = (x1 + x2) / 2.0
+    if tab_up:
+        tab_y0 = gate_y1 - gate_tab_overlap_um
+        tab_y1 = tab_y0 + gate_tab_h_um
+    else:
+        tab_y1 = gate_y0 + gate_tab_overlap_um
+        tab_y0 = tab_y1 - gate_tab_h_um
+    tab_x0 = gate_x_center - gate_tab_w_um / 2.0
+    tab_x1 = gate_x_center + gate_tab_w_um / 2.0
+    canvas.rect("poly2", tab_x0, tab_y0, tab_x1, tab_y1)
+
+    gate_contact_x0 = tab_x0 + (gate_tab_w_um - contact_size_um) / 2.0
+    gate_contact_y0 = tab_y0 + (gate_tab_h_um - contact_size_um) / 2.0
+    canvas.rect(
+        "contact",
+        gate_contact_x0,
+        gate_contact_y0,
+        gate_contact_x0 + contact_size_um,
+        gate_contact_y0 + contact_size_um,
+    )
+    gate_pad = (
+        tab_x0 - metal1_pad_margin_um,
+        tab_y0 - metal1_pad_margin_um,
+        tab_x1 + metal1_pad_margin_um,
+        tab_y1 + metal1_pad_margin_um,
+    )
+
+    def _metal1(net: str | None, pad: tuple[float, float, float, float]) -> None:
+        if net is None:
+            canvas.rect("metal1", *pad)
+        else:
+            with canvas.net(net):
+                canvas.rect("metal1", *pad)
+
+    _metal1(net_gate, gate_pad)
+
+    # --- S/D contacts: each terminal's column hugs the outer (away-from-gate)
+    # edge, so CO.7's contact-to-gate space is satisfied by
+    # ``sd_overhang_um`` - ``contact_row_margin_um`` - ``contact_size_um``.
+    # The column spans the *terminal's* height (``w_term``), not the
+    # channel's. ---
+    def _terminal_pad(net: str | None, x_outer_edge: float, *, outer_is_min: bool) -> tuple[float, float, float, float]:
+        ys = contact_positions(y_lo_term, y_hi_term)
+        if outer_is_min:
+            cx0 = x_outer_edge + contact_row_margin_um
+            cx1 = cx0 + contact_size_um
+        else:
+            cx1 = x_outer_edge - contact_row_margin_um
+            cx0 = cx1 - contact_size_um
+        for cy in ys:
+            canvas.rect("contact", cx0, cy, cx1, cy + contact_size_um)
+        pad = (
+            cx0 - metal1_pad_margin_um,
+            min(ys) - metal1_pad_margin_um,
+            cx1 + metal1_pad_margin_um,
+            max(ys) + contact_size_um + metal1_pad_margin_um,
+        )
+        _metal1(net, pad)
+        return pad
+
+    left_pad = _terminal_pad(net_left, x0, outer_is_min=True)
+    right_pad = _terminal_pad(net_right, x3, outer_is_min=False)
+
+    # --- implant covers the whole comp footprint (the wider of the channel
+    # and the terminal pads) with margin (satisfies NP.5a/PP.5a's gate
+    # enclosure and NP.5b/PP.5b's comp extension at once) ---
+    canvas.rect(
+        implant_layer,
+        x0 - implant_margin_um,
+        y_lo_term - implant_margin_um,
+        x3 + implant_margin_um,
+        y_hi_term + implant_margin_um,
+    )
+
+    return left_pad, right_pad, gate_pad, (x0, y_lo_term, x3, y_hi_term)
 
 
 @dataclass(frozen=True)
