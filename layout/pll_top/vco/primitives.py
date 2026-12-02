@@ -50,25 +50,27 @@ if TYPE_CHECKING:
     import klayout.db as db
 
 try:
-    from .. import _canvas
+    from .. import _canvas, _layers
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
     # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
     # own top-level package, one level short of "..").
     import _canvas
+    import _layers
 from . import devices as dev
 
-# --- GDS layers, gf180mcuD (confirmed against
-# libs.tech/klayout/drc/rule_decks/layers_def.drc's get_polygons() calls) ---
-LAYER = {
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "contact": (33, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "nwell": (21, 0),
-    "metal1": (34, 0),
+# --- GDS layers, gf180mcuD: the shared ``_layers.py`` table, which carries
+# the PDK citation, what each marker layer is, and the ``metalN_label``
+# pin-purpose note. ---
+LAYER = _layers.subset(
+    "comp",
+    "poly2",
+    "contact",
+    "nplus",
+    "pplus",
+    "nwell",
+    "metal1",
     # Second routing layer, used only by mirror.py: an interdigitated
     # common-centroid array has three nets (source bus, drain bus, two gate
     # buses) that all have to cross the array, which is provably not planar
@@ -77,53 +79,32 @@ LAYER = {
     # (metal overlap of via >= 0), M2.1/M2.2a (0.28 um width/space), M2.3
     # (0.1444 um^2 area) -- read from the same deck as everything else in
     # this module (via1.drc, metal2.drc).
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    # The *pin/label* purpose of Metal1/Metal2 -- NOT the drawing datatype
-    # above. gf180mcu's own official LVS deck reads top-level/inter-block net
-    # names from here (``libs.tech/klayout/lvs/rule_decks/layers_definitions
-    # .lvs``: ``metal1_label = labels(34, 10)`` / ``metal2_label =
-    # labels(36, 10)``, then ``general_connections.lvs``:
-    # ``connect(metal1_con, metal1_label)`` / ``connect(metal2_con,
-    # metal2_label)``) -- same citation ``divider_chain/devgen.py`` and
-    # ``pfd_cp/devgen.py`` already use for their own ``PIN_LAYER``. A text
-    # dropped on the drawing datatype instead (this module's own convention
-    # until issue #367) is invisible to that connectivity step: every net
-    # this package ever labelled was extracted as an anonymous node under a
-    # real LVS run, undetected until #367's first-ever VCO LVS attempt
-    # because ``block.connectivity_report()``'s own metal extraction reads
-    # labels from the *drawing* layer directly (it is not gf180mcu's LVS
-    # deck), so the DRC-clean/connectivity-clean claims already on ``main``
-    # were never affected by this.
-    "metal1_label": (34, 10),
-    "metal2_label": (36, 10),
-    # Poly-resistor-only layers, used by poly_resistor() below. Confirmed
-    # against layers_def.drc's own get_polygons() calls, same as every other
-    # entry in this table -- sab = get_polygons(49, 0), res_mk =
-    # get_polygons(110, 5).
-    "sab": (49, 0),  # salicide block -- HRES.8/HRES.9/HRES.10
-    "res_mk": (110, 5),  # resistor body marker -- HRES.12a/HRES.12b
-    # The high-sheet ("high-Rs") poly-resistor marker. Same layer number the
-    # DRC deck's own layers_def.drc calls ``resistor`` (get_polygons(62, 0))
-    # and the LVS deck's layers_definitions.lvs calls the same -- it is what
-    # separates the ppolyf_u_1k/_2k/_3k family from the plain 350 ohm/sq
-    # ppolyf_u one, in both decks and in the PDK's own pcells (see
-    # poly_resistor()'s docstring and DR-009). Unrelated to the drawing
-    # datatype 62 that appears elsewhere in GDS vocabularies.
-    "resistor": (62, 0),
-    # DIEAREA -- no rule in this PDK's DRC deck references it (confirmed the
-    # same way layout/floorplan/skeleton.py's own docstring documents: grep
-    # against every rule_decks/*.drc file). Used only for the carried-forward
-    # 22 pF decap placeholder -- see ring.py.
-    "boundary": (0, 0),
+    "via1",
+    "metal2",
+    # The *pin/label* purpose of Metal1/Metal2. This module's own convention
+    # until issue #367 was to drop every text on the drawing datatype, which
+    # is invisible to the LVS deck's connectivity step: every net this
+    # package ever labelled was extracted as an anonymous node under a real
+    # LVS run, undetected until #367's first-ever VCO LVS attempt because
+    # ``block.connectivity_report()``'s own metal extraction reads labels
+    # from the *drawing* layer directly (it is not gf180mcu's LVS deck), so
+    # the DRC-clean/connectivity-clean claims already on ``main`` were never
+    # affected by this.
+    "metal1_label",
+    "metal2_label",
+    # Poly-resistor-only layers, used by poly_resistor() below -- and the
+    # high-Rs marker it deliberately leaves undrawn (DR-009).
+    "sab",
+    "res_mk",
+    "resistor",
+    # Used only for the carried-forward 22 pF decap placeholder -- see
+    # ring.py.
+    "boundary",
     # cap_nmos_03v3 (the non-_b MOS capacitor) layers, used only by
-    # mos_cap_nmos(): the marker that makes a gate region a capacitor rather
-    # than a transistor, and the low-voltage p-well the deck's P2 plate is
-    # derived from (moscap_extraction.lvs: P1 => nmos_gate_3p3, P2 =>
-    # lvpwell_con). Layer numbers from layers_definitions.lvs / layers_def.py.
-    "mos_cap_mk": (166, 5),
-    "lvpwell": (204, 0),
-}
+    # mos_cap_nmos().
+    "mos_cap_mk",
+    "lvpwell",
+)
 
 # --- Derived generator margins (deck minimum + explicit headroom) ---
 SD_OVERHANG_UM = 0.5  # DF.6_LV min; also carries CO.7+contact+CO.4 stacked

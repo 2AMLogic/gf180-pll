@@ -40,51 +40,54 @@ from functools import partial
 from typing import ClassVar
 
 try:
-    from .. import _canvas, _drc
+    from .. import _canvas, _drc, _layers
 except ImportError:  # layout/tests puts "pll_top" itself on sys.path (see vco/primitives.py)
     import _canvas
     import _drc
+    import _layers
 from . import devices as dev
 
-#: GDS layers, gf180mcuD (``libs.tech/klayout/lvs/rule_decks/layers_definitions.lvs``).
-LAYER: dict[str, tuple[int, int]] = {
-    "comp": (22, 0),
-    "nwell": (21, 0),
-    "poly2": (30, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "contact": (33, 0),
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-    "via3": (40, 0),
-    "metal4": (46, 0),
-    "via4": (41, 0),
-    "metal5": (81, 0),
-    "metal1_label": (34, 10),
-    "metal2_label": (36, 10),
-    "metal3_label": (42, 10),
-    "metal4_label": (46, 10),
-    "metal5_label": (81, 10),
-    "sab": (49, 0),
-    "res_mk": (110, 5),
-    "mos_cap_mk": (166, 5),
-    "fusetop": (75, 0),
-    "cap_mk": (117, 5),
-    "mim_l_mk": (117, 10),
-}
+#: GDS layers, gf180mcuD: the shared ``_layers.py`` table (which carries the
+#: PDK citation, what each marker layer is, and the ``metalN_label``
+#: pin-purpose note).
+LAYER: dict[str, tuple[int, int]] = _layers.subset(
+    "comp",
+    "nwell",
+    "poly2",
+    "nplus",
+    "pplus",
+    "contact",
+    "metal1",
+    "via1",
+    "metal2",
+    "via2",
+    "metal3",
+    "via3",
+    "metal4",
+    "via4",
+    "metal5",
+    "metal1_label",
+    "metal2_label",
+    "metal3_label",
+    "metal4_label",
+    "metal5_label",
+    "sab",
+    "res_mk",
+    "mos_cap_mk",
+    "fusetop",
+    "cap_mk",
+    "mim_l_mk",
+)
 
 #: Layers this block must never carry, with the reason (checked by the tests).
-FORBIDDEN_LAYERS: dict[str, tuple[int, int]] = {
+FORBIDDEN_LAYERS: dict[str, tuple[int, int]] = _layers.subset(
     # the high-Rs marker: would turn every ppolyf_u into ppolyf_u_1k/2k/3k
-    "resistor": (62, 0),
+    "resistor",
     # the 5/6 V gate-oxide marker: would turn cap_nmos_03v3_b into cap_nmos_06v0_b
-    "dualgate": (55, 0),
+    "dualgate",
     # a boundary box standing in for a device (issue #748's own exclusion)
-    "boundary": (0, 0),
-}
+    "boundary",
+)
 
 # --- shared contact / via constants -----------------------------------------
 CONTACT_UM = _drc.CONTACT_SIZE_UM  # CO.1: min *and* max
