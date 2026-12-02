@@ -33,6 +33,9 @@ _derive = load_module(Path(__file__).resolve().parents[1] / "testbench-supply" /
 #: reference one, so they land on the jitter grid's own points where they overlap.
 NOMINAL_VDD = 3.30
 
+#: Process bundles in run_supply.sh's all-band sweep.
+SPOT_BUNDLES = ("typical", "all-slow", "all-fast")
+
 #: Manifest params a CSV may not spell out, used when the column is absent.
 DEFAULT_PARAMS = {"vctrl": "1.8", "astep": "0.1", "arip": "0.05", "tedge": "1n"}
 
@@ -77,9 +80,9 @@ def run_view_from_csvs(push_csv, jit_csv, *, derive=None, joins=None):
         value = next((r[column] for r in push + jit if r.get(column)), None)
         if value is not None:
             params[name] = value
-    supplies = sorted({r["vdd_v"] for r in push}, key=float)
+    supplies = sorted({float(r["vdd_v"]) for r in push})
     for k, v in enumerate(supplies, start=1):
-        params["vs%d" % k] = v
+        params["vs%d" % k] = str(v)
 
     merged = {}
 
@@ -104,7 +107,7 @@ def run_view_from_csvs(push_csv, jit_csv, *, derive=None, joins=None):
             row["bundle"], float(row["temp_c"]), NOMINAL_VDD, int(row["band"]),
             derive.MAIN_RDIV,
         )
-        k = supplies.index(row["vdd_v"]) + 1
+        k = supplies.index(float(row["vdd_v"])) + 1
         measurements["f%d" % k] = float(row["fosc_hz"])
         # The deck's ammeter reads the supply current negative; the CSV
         # committed its magnitude, so put the sign back before handing it to a
@@ -317,6 +320,11 @@ def main():
     push_csv, jit_csv = sys.argv[1:3]
     run = run_view_from_csvs(push_csv, jit_csv)
     tables = {t.name: t for t in _derive.derive_tables(run)}
+    # The legacy band comparison uses the three bundles swept at every band.
+    # B5 also carries full-grid measurements for the ripple and verdict sections.
+    band_points = [_derive._Point(p) for p in run.points if p.corner in SPOT_BUNDLES]
+    band_table = _derive._band_dependence(band_points)
+    tables[band_table.name] = band_table
     sys.stdout.write(render(tables))
 
 

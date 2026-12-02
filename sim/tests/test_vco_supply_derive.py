@@ -47,6 +47,7 @@ Runs in the harness unit-test suite: no PDK, no ngspice, no network.
 
 from __future__ import annotations
 
+import csv
 import math
 import subprocess
 import sys
@@ -363,25 +364,51 @@ class AnalyzeSupplyCliParity(unittest.TestCase):
     the wrapping undone.
     """
 
-    def _render(self, record):
-        corners = SIM_DIR / "vco-tuning-range" / "corners" / record
+    def _render(self, push=PUSH_CSV, jit=JIT_CSV):
         proc = subprocess.run(
-            [sys.executable, SCRIPTS / "analyze_supply.py",
-             corners / "supply_pushing.csv", corners / "supply_jitter.csv"],
+            [sys.executable, SCRIPTS / "analyze_supply.py", push, jit],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout
+
+    def _change_one_row(self, source, match, column, value):
+        rows = _numeric.read_csv_rows(source)
+        row = next(r for r in rows if all(r[k] == v for k, v in match.items()))
+        row[column] = value
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / source.name
+        with path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(rows)
+        return path
 
     def test_table_lines_are_each_committed_records_own(self):
         for record in PRE_MIGRATION_RECORDS:
             with self.subTest(record=record):
                 committed = (RECORDS / ("%s.md" % record)).read_text()
                 self.assertEqual(len(_table_lines(committed)), 31)
-                self.assertEqual(_table_lines(self._render(record)), _table_lines(committed))
+                corners = CORNERS.with_name(record)
+                out = self._render(corners / PUSH_CSV.name, corners / JIT_CSV.name)
+                self.assertEqual(_table_lines(out), _table_lines(committed))
+
+    def test_equivalent_voltage_spellings_preserve_pushing(self):
+        push = self._change_one_row(PUSH_CSV, {"vdd_v": "3.30"}, "vdd_v", "3.3")
+        self.assertEqual(self._render(push=push), self._render())
+
+    def test_band_sweep_excludes_full_grid_only_bundles(self):
+        jit = self._change_one_row(
+            JIT_CSV, {"bundle": "ff", "temp_c": "27", "vdd_v": "3.30",
+                      "band": "5", "ripple_div": "16"}, "rip_tie_pp_s", "5e-9",
+        )
+        out = self._render(jit=jit)
+        self.assertIn("  | B5 | 70.89 .. 110 | 2.38 ns | 2.12 |", _table_lines(out))
+        self.assertIn("5 ns peak-to-peak (ff/27C/3.30V)", " ".join(out.split()))
 
     def test_six_sections_carry_the_records_figures(self):
-        out = self._render(SUPERSEDED_RECORD)
+        out = self._render()
         headings = [line.split()[1] for line in out.splitlines() if line.strip().startswith("### ")]
         self.assertEqual(headings, ["1.", "2.", "3.", "4.", "5.", "6."])
         prose = " ".join(out.split())
@@ -410,19 +437,15 @@ class AnalyzeSupplyCliParity(unittest.TestCase):
             jit = Path(tmp) / "supply_jitter.csv"
             jit.write_text("bundle,temp_c,vdd_v,band,vctrl_v,ripple_div,arip_v,astep_v,frip_hz,"
                            + ",".join(JIT_MEASURES) + "\n")
-            proc = subprocess.run(
-                [sys.executable, SCRIPTS / "analyze_supply.py", push, jit],
-                capture_output=True, text=True, check=False,
-            )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(_table_lines(proc.stdout), [])
-        self.assertEqual(proc.stdout.count("### "), 6)
+            out = self._render(push, jit)
+        self.assertEqual(_table_lines(out), [])
+        self.assertEqual(out.count("### "), 6)
         for placeholder in (
             "No pushing curve completed.", "No step measurement completed.",
             "No ripple measurement completed.", "Fewer than two band codes completed.",
             "Fewer than two ripple frequencies completed.", "No data.",
         ):
-            self.assertIn(placeholder, " ".join(proc.stdout.split()))
+            self.assertIn(placeholder, " ".join(out.split()))
 
 
 class JitterExtractCliParity(unittest.TestCase):
