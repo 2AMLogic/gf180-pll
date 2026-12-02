@@ -407,6 +407,27 @@ class AnalyzeSupplyCliParity(unittest.TestCase):
         self.assertIn("  | B5 | 70.89 .. 110 | 2.38 ns | 2.12 |", _table_lines(out))
         self.assertIn("5 ns peak-to-peak (ff/27C/3.30V)", " ".join(out.split()))
 
+    def test_partial_ripple_sweep_without_common_bundle_keeps_other_sections(self):
+        rows = _numeric.read_csv_rows(JIT_CSV)
+        keep = [
+            r for r in rows
+            if r["ripple_div"] == "16"
+            or (r["ripple_div"] == "4" and r["bundle"] == "typical")
+            or (r["ripple_div"] == "32" and r["bundle"] == "all-fast")
+        ]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / JIT_CSV.name
+        with path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(keep)
+        out = self._render(jit=path)
+        headings = [line.split()[1] for line in out.splitlines() if line.strip().startswith("### ")]
+        self.assertEqual(headings, ["1.", "2.", "3.", "4.", "5.", "6."])
+        self.assertIn("no common process bundle", " ".join(out.split()))
+        self.assertIn("**-50.7 %/V**", " ".join(out.split()))
+
     def test_six_sections_carry_the_records_figures(self):
         out = self._render()
         headings = [line.split()[1] for line in out.splitlines() if line.strip().startswith("### ")]

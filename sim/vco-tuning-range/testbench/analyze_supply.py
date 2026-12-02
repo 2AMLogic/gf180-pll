@@ -316,10 +316,39 @@ def render(tables):
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def _derive_tables(run):
+    """`derive_tables(run)`, tolerating a ripple sweep with no common bundle.
+
+    Section 5 averages only the process bundles that ran at every ripple
+    divisor. A partial sweep can leave no such bundle, which the attested
+    module does not handle; say so under that heading and keep every other
+    section's full-grid result.
+    """
+    reduce_frequency = _derive._ripple_frequency
+
+    def guarded(points, *args, **kwargs):
+        try:
+            return reduce_frequency(points, *args, **kwargs)
+        except ZeroDivisionError:
+            return _derive.DerivedTable(
+                name="ripple_frequency_check",
+                columns=("ripple_frequency", "note"),
+                rows=(("—", "the completed ripple frequencies have no common "
+                       "process bundle for a like-for-like comparison"),),
+                description="quasi-static model check -- no data",
+            )
+
+    _derive._ripple_frequency = guarded
+    try:
+        return _derive.derive_tables(run)
+    finally:
+        _derive._ripple_frequency = reduce_frequency
+
+
 def main():
     push_csv, jit_csv = sys.argv[1:3]
     run = run_view_from_csvs(push_csv, jit_csv)
-    tables = {t.name: t for t in _derive.derive_tables(run)}
+    tables = {t.name: t for t in _derive_tables(run)}
     # The legacy band comparison uses the three bundles swept at every band.
     # B5 also carries full-grid measurements for the ripple and verdict sections.
     band_points = [_derive._Point(p) for p in run.points if p.corner in SPOT_BUNDLES]
