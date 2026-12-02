@@ -14,7 +14,7 @@ in `corners/20260731-175947-0a12e6c/vco_tuning.csv` -- through the new
 identical. Any difference in a post-migration run is therefore an electrical
 difference, not an arithmetic one.
 
-It does that twice, over two entry points, because they fail differently:
+The parity tests exercise three entry points.
 
 - `VcoTuningReductionParity` calls `reduce_grid()` on the flat rows read
   straight out of the CSV. That pins the *arithmetic*.
@@ -26,6 +26,8 @@ It does that twice, over two entry points, because they fail differently:
   them. A reduction that computes every number correctly and then puts them in
   the wrong column, cites the wrong corner or drops a note is a corrupted
   record, and only the second path sees it.
+- `VcoTuningAnalyzerParity` runs the legacy CLI and compares its CSV files
+  and stderr verdict against the superseded sweep.
 
 Runs in the harness unit-test suite (`sim/selftest.sh` stage 1): no PDK, no
 ngspice, no network.
@@ -35,7 +37,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -111,6 +115,27 @@ def _run_view_from_csv(derive, path: Path) -> RunView:
         points.append(view)
     return RunView(experiment="vco-tuning-range",
                    measure_names=(), points=tuple(points))
+
+
+class VcoTuningAnalyzerParity(unittest.TestCase):
+    def test_csv_tables_and_verdict_match_superseded_sweep(self):
+        with tempfile.TemporaryDirectory() as outdir:
+            result = subprocess.run(
+                [sys.executable, TESTBENCH / "analyze.py", SWEEP_CSV, outdir],
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                result.stderr,
+                b"VERDICT floor=True ceiling=True overlap=True kvco_selected=True "
+                b"kvco_anyband=False monotonic=True overall=True\n",
+            )
+            for name in ("kvco_by_point.csv", "kvco_by_band.csv"):
+                with self.subTest(file=name):
+                    self.assertEqual(
+                        (Path(outdir) / name).read_bytes(),
+                        (SWEEP_CSV.parent / name).read_bytes(),
+                    )
 
 
 class VcoTuningReductionParity(unittest.TestCase):
