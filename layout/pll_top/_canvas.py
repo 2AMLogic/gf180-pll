@@ -425,9 +425,7 @@ class Canvas:
 
 @dataclass
 class MosfetPorts:
-    """Port/geometry record :func:`mosfet` returns for one drawn device
-    (issue #444; previously duplicated in ``pfd_cp/devgen.py`` and
-    ``divider_chain/devgen.py``)."""
+    """Metal1 landing pads and routing coordinates for one vertical MOSFET."""
 
     name: str
     kind: str
@@ -439,6 +437,8 @@ class MosfetPorts:
     top_pad: tuple[float, float, float, float]
     gate_pad: tuple[float, float, float, float]
     gate_y_center: float
+    gate_tab_x1: float = 0.0
+    gate_tab_x_center: float = 0.0
 
 
 @dataclass
@@ -827,32 +827,46 @@ def mosfet(
     contact_row_margin_um: float,
     metal1_pad_margin_um: float,
     implant_margin_um: float,
+    w_um: float | None = None,
+    min_sd_width_um: float | None = None,
+    dog_bone_setback_um: float = 0.0,
+    snap: Callable[[float], float] | None = None,
 ) -> MosfetPorts:
     """Draw one vertical-current-flow ``nfet_03v3``/``pfet_03v3`` instance.
 
-    Identical geometry/margins to ``vco/primitives.py``'s ``mosfet()`` --
-    see that function's docstring for the full per-shape DRC citation. ``x0``
-    is the device's comp left edge; ``y_bottom`` is the bottom terminal
-    comp's bottom edge.
+    ``x0`` and ``y_bottom`` locate the lower left of the source/drain
+    footprint. ``w_um`` overrides the channel width for a single finger.
+    If the channel is narrower than ``min_sd_width_um``, widen the two
+    terminals around it and keep the width transitions ``dog_bone_setback_um``
+    away from the gate. ``snap`` rounds the gate contact origin and the
+    x positions of the terminal contacts before drawing the contact boxes.
 
-    ``device`` is any object with ``name``, ``kind`` (``"nfet"``/``"pfet"``),
-    ``w_um`` and ``l_um`` attributes (each submodule's own ``Device``). The
-    keyword-only ``*_um`` arguments are the caller's own DRC-derived
-    geometry constants (each submodule keeps its own copy, with its own
-    rule citations, and binds them via ``functools.partial``).
+    ``device`` supplies ``name``, ``kind`` (``"nfet"``/``"pfet"``), ``w_um``
+    and ``l_um``. Each caller supplies its own DRC-derived margins.
     """
-    w, l = device.w_um, device.l_um
+    w = device.w_um if w_um is None else w_um
+    sd_w = w if min_sd_width_um is None else max(w, min_sd_width_um)
     implant_layer = "pplus" if device.kind == "pfet" else "nplus"
 
-    x1 = x0 + w
+    x1 = x0 + sd_w
     y1 = y_bottom + sd_overhang_um
-    y2 = y1 + l
+    y2 = y1 + device.l_um
     y3 = y2 + sd_overhang_um
 
-    canvas.rect("comp", x0, y_bottom, x1, y3)
+    if sd_w > w:
+        x_center = x0 + sd_w / 2.0
+        ch_x0, ch_x1 = x_center - w / 2.0, x_center + w / 2.0
+        narrow_y0 = y1 - dog_bone_setback_um
+        narrow_y1 = y2 + dog_bone_setback_um
+        canvas.rect("comp", x0, y_bottom, x1, narrow_y0)
+        canvas.rect("comp", ch_x0, narrow_y0, ch_x1, narrow_y1)
+        canvas.rect("comp", x0, narrow_y1, x1, y3)
+    else:
+        ch_x0, ch_x1 = x0, x1
+        canvas.rect("comp", x0, y_bottom, x1, y3)
 
-    gate_x0 = x0 - poly_endcap_um
-    gate_x1 = x1 + poly_endcap_um
+    gate_x0 = ch_x0 - poly_endcap_um
+    gate_x1 = ch_x1 + poly_endcap_um
     canvas.rect("poly2", gate_x0, y1, gate_x1, y2)
 
     gate_y_center = (y1 + y2) / 2.0
@@ -864,6 +878,9 @@ def mosfet(
 
     gate_contact_x0 = tab_x0 + (gate_tab_w_um - contact_size_um) / 2.0
     gate_contact_y0 = tab_y0 + (gate_tab_h_um - contact_size_um) / 2.0
+    if snap is not None:
+        gate_contact_x0 = snap(gate_contact_x0)
+        gate_contact_y0 = snap(gate_contact_y0)
     canvas.rect(
         "contact",
         gate_contact_x0,
@@ -881,7 +898,12 @@ def mosfet(
 
     def _terminal_pad(y_outer_edge: float, *, outer_is_max: bool) -> tuple[float, float, float, float]:
         xs = _contact_positions(
-            x0, x1, size_um=contact_size_um, pitch_um=contact_pitch_um, margin_um=contact_row_margin_um
+            x0,
+            x1,
+            size_um=contact_size_um,
+            pitch_um=contact_pitch_um,
+            margin_um=contact_row_margin_um,
+            snap=snap,
         )
         if outer_is_max:
             cy1 = y_outer_edge - contact_row_margin_um
@@ -920,6 +942,8 @@ def mosfet(
         top_pad=top_pad,
         gate_pad=gate_pad,
         gate_y_center=gate_y_center,
+        gate_tab_x1=tab_x1,
+        gate_tab_x_center=(tab_x0 + tab_x1) / 2.0,
     )
 
 

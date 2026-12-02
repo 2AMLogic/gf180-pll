@@ -309,22 +309,7 @@ _contact_positions = partial(
 )
 
 
-@dataclass
-class MosfetPorts:
-    """Metal1 landing pads + key coordinates for a drawn ``mosfet()`` instance."""
-
-    name: str
-    kind: str
-    x0: float  # comp left edge (= column left edge, all four stage fets share this)
-    x1: float  # comp right edge (= x0 + w)
-    y0: float  # bottom terminal comp bottom edge
-    y3: float  # top terminal comp top edge
-    bottom_pad: tuple[float, float, float, float]
-    top_pad: tuple[float, float, float, float]
-    gate_pad: tuple[float, float, float, float]
-    gate_y_center: float
-    gate_tab_x1: float  # right edge of the gate contact tab (== gate bar's left endcap start)
-    gate_tab_x_center: float = 0.0  # x of the gate contact tab's own centreline
+MosfetPorts = _canvas.MosfetPorts
 
 
 def mosfet(
@@ -337,158 +322,34 @@ def mosfet(
     sd_overhang: float | None = None,
     min_sd_width_um: float | None = None,
 ) -> MosfetPorts:
-    """Draw one vertical-current-flow ``nfet_03v3``/``pfet_03v3`` instance.
+    """Draw one vertical MOSFET and return its Metal1 landing pads.
 
-    ``x0`` is the transistor's own **overall footprint's** left edge
-    (column-left-aligned, so every stage fet's gate contact tab lands at the
-    same x regardless of ``w`` -- see the module docstring). ``y_bottom`` is
-    the bottom terminal comp's bottom edge. Returns the Metal1 pad geometry
-    the caller wires up.
-
-    ``w_um`` overrides ``fet.w_um`` -- used to draw **one finger** of a
-    multi-finger device (``fet.finger_w_um``); the caller is responsible for
-    drawing ``fet.fingers`` of them and tying their pads together.
-
-    ``sd_overhang`` overrides the module's default source/drain comp overhang.
-    Widening it does not change the device (W and L are untouched) but moves
-    the S/D contact rows further from the gate, which opens a Metal1 routing
-    corridor beside the gate contact tab -- ``mirror.py`` needs exactly that
-    to get two gate buses across a common-centroid array without shorting
-    them to the array's own source/drain buses.
-
-    ``min_sd_width_um`` draws a **dog-bone**: the channel (gate) region stays
-    exactly ``w`` wide (so W is unchanged), but the two S/D comp islands
-    widen -- symmetrically about the same centerline -- to
-    ``max(w, min_sd_width_um)``. A device narrower than
-    ``MIN_SD_CONTACT_WIDTH_UM`` cannot otherwise drop a legal S/D contact at
-    all: ``vtoi_core.py``'s ``MSU1`` (``w=0.22 um``, a deliberately narrow
-    always-on weak pull-up) is the first device this repo has drawn that
-    needs it -- with no widening, ``_contact_positions()``'s own "span
-    narrower than one contact" fallback centers a full-size contact in a
-    comp island too narrow to enclose it, a real ``CO.4`` (comp overlap of
-    contact, 0.07 um min) violation this generator hit, not a hypothetical
-    one. When ``min_sd_width_um`` is ``None`` or ``<= w``, this reduces to
-    exactly the single-rectangle comp this function has always drawn (the
-    dog-bone's S/D width equals its channel width, i.e. no dog-bone at all)
-    -- fully backward compatible with every existing caller.
+    Place the footprint's lower left at ``(x0, y_bottom)``. Pass ``w_um`` to
+    draw one finger of a multi-finger device. The mirror increases
+    ``sd_overhang`` to leave routing space between gate and S/D contacts.
+    The V-to-I core sets ``min_sd_width_um`` to give narrow devices enough
+    comp to enclose a contact (CO.4). The dog-bone setback keeps the widened
+    terminals clear of the gate endcaps (PL.5a_LV/PL.5b_LV).
     """
-    w = fet.w_um if w_um is None else w_um
-    l = fet.l_um
-    sd = SD_OVERHANG_UM if sd_overhang is None else sd_overhang
-    sd_w = w if min_sd_width_um is None else max(w, min_sd_width_um)
-    comp_layer = "comp"
-    implant_layer = "pplus" if fet.kind == "pfet" else "nplus"
-
-    # Channel (gate) region is centered within the (possibly wider) overall
-    # footprint, so W stays exactly ``w`` regardless of ``sd_w``.
-    x_center = x0 + sd_w / 2.0
-    ch_x0 = x_center - w / 2.0
-    ch_x1 = x_center + w / 2.0
-    sd_x0 = x0
-    sd_x1 = x0 + sd_w
-    x1 = sd_x1  # overall footprint right edge
-
-    y1 = y_bottom + sd  # bottom terminal comp top edge / gate bottom edge
-    y2 = y1 + l  # gate top edge / top terminal comp bottom edge
-    y3 = y2 + sd  # top terminal comp top edge
-
-    # --- comp: ONE continuous active island from the bottom terminal to the
-    # top terminal -- the channel region (y1..y2, under the gate) has to be
-    # real comp too, or the gate poly there is not "tgate" (poly-over-comp)
-    # at all, just isolated field poly next to the S/D islands (which is
-    # exactly the PL.5a/PL.5b violation this generator hit on its first DRC
-    # pass -- see the module docstring's DRC-iteration note). When
-    # ``sd_w > w`` this is drawn as three stacked rectangles (the dog-bone:
-    # wide S/D, narrow channel, wide S/D) instead of one -- a concave step
-    # in comp width has no DRC rule against it in this deck (every DF rule is
-    # a width/spacing/enclosure check, not a corner-shape constraint). ---
-    if sd_w > w:
-        narrow_y0 = y1 - DOG_BONE_SETBACK_UM
-        narrow_y1 = y2 + DOG_BONE_SETBACK_UM
-        canvas.rect(comp_layer, sd_x0, y_bottom, sd_x1, narrow_y0)
-        canvas.rect(comp_layer, ch_x0, narrow_y0, ch_x1, narrow_y1)
-        canvas.rect(comp_layer, sd_x0, narrow_y1, sd_x1, y3)
-    else:
-        canvas.rect(comp_layer, sd_x0, y_bottom, sd_x1, y3)
-
-    # --- poly2 gate bar + contact tab -- always sized off the *channel*
-    # width, never the (possibly wider) S/D dog-bone. ---
-    gate_x0 = ch_x0 - POLY_ENDCAP_UM
-    gate_x1 = ch_x1 + POLY_ENDCAP_UM
-    canvas.rect("poly2", gate_x0, y1, gate_x1, y2)
-
-    gate_y_center = (y1 + y2) / 2.0
-    tab_x1 = gate_x0 + GATE_TAB_OVERLAP_UM
-    tab_x0 = tab_x1 - GATE_TAB_W_UM
-    tab_y0 = gate_y_center - GATE_TAB_H_UM / 2.0
-    tab_y1 = gate_y_center + GATE_TAB_H_UM / 2.0
-    canvas.rect("poly2", tab_x0, tab_y0, tab_x1, tab_y1)
-
-    # Snapped for the same CO.1 min/max reason as _contact_positions().
-    gate_contact_x0 = dev.snap_um(tab_x0 + (GATE_TAB_W_UM - CONTACT_SIZE_UM) / 2.0)
-    gate_contact_y0 = dev.snap_um(tab_y0 + (GATE_TAB_H_UM - CONTACT_SIZE_UM) / 2.0)
-    canvas.rect(
-        "contact",
-        gate_contact_x0,
-        gate_contact_y0,
-        gate_contact_x0 + CONTACT_SIZE_UM,
-        gate_contact_y0 + CONTACT_SIZE_UM,
-    )
-    gate_pad = (
-        tab_x0 - METAL1_PAD_MARGIN_UM,
-        tab_y0 - METAL1_PAD_MARGIN_UM,
-        tab_x1 + METAL1_PAD_MARGIN_UM,
-        tab_y1 + METAL1_PAD_MARGIN_UM,
-    )
-    canvas.rect("metal1", *gate_pad)
-
-    # --- S/D contacts: bottom terminal row hugs the outer (away-from-gate)
-    # edge, so the CO.7 contact-to-gate-poly space is satisfied by
-    # SD_OVERHANG_UM (0.5) - CONTACT_ROW_MARGIN_UM (0.1) - CONTACT_SIZE_UM (0.22). ---
-    def _terminal_pad(y_outer_edge: float, *, outer_is_max: bool) -> tuple[float, float, float, float]:
-        xs = _contact_positions(sd_x0, sd_x1)
-        if outer_is_max:
-            cy1 = y_outer_edge - CONTACT_ROW_MARGIN_UM
-            cy0 = cy1 - CONTACT_SIZE_UM
-        else:
-            cy0 = y_outer_edge + CONTACT_ROW_MARGIN_UM
-            cy1 = cy0 + CONTACT_SIZE_UM
-        for cx in xs:
-            canvas.rect("contact", cx, cy0, cx + CONTACT_SIZE_UM, cy1)
-        pad_x0 = min(xs) - METAL1_PAD_MARGIN_UM
-        pad_x1 = max(xs) + CONTACT_SIZE_UM + METAL1_PAD_MARGIN_UM
-        pad_y0 = cy0 - METAL1_PAD_MARGIN_UM
-        pad_y1 = cy1 + METAL1_PAD_MARGIN_UM
-        canvas.rect("metal1", pad_x0, pad_y0, pad_x1, pad_y1)
-        return (pad_x0, pad_y0, pad_x1, pad_y1)
-
-    bottom_pad = _terminal_pad(y_bottom, outer_is_max=False)
-    top_pad = _terminal_pad(y3, outer_is_max=True)
-
-    # --- implant covers the whole comp footprint with margin (satisfies
-    # NP.5a/PP.5a's gate enclosure and NP.5b/PP.5b's comp extension at once,
-    # see devices.py's DRC_IMPLANT_* constants) ---
-    canvas.rect(
-        implant_layer,
-        sd_x0 - IMPLANT_MARGIN_UM,
-        y_bottom - IMPLANT_MARGIN_UM,
-        sd_x1 + IMPLANT_MARGIN_UM,
-        y3 + IMPLANT_MARGIN_UM,
-    )
-
-    return MosfetPorts(
-        name=fet.name,
-        kind=fet.kind,
-        x0=x0,
-        x1=x1,
-        y0=y_bottom,
-        y3=y3,
-        bottom_pad=bottom_pad,
-        top_pad=top_pad,
-        gate_pad=gate_pad,
-        gate_y_center=gate_y_center,
-        gate_tab_x1=tab_x1,
-        gate_tab_x_center=(tab_x0 + tab_x1) / 2.0,
+    return _canvas.mosfet(
+        canvas,
+        fet,
+        x0,
+        y_bottom,
+        w_um=w_um,
+        min_sd_width_um=min_sd_width_um,
+        dog_bone_setback_um=DOG_BONE_SETBACK_UM,
+        snap=dev.snap_um,
+        sd_overhang_um=SD_OVERHANG_UM if sd_overhang is None else sd_overhang,
+        poly_endcap_um=POLY_ENDCAP_UM,
+        gate_tab_w_um=GATE_TAB_W_UM,
+        gate_tab_h_um=GATE_TAB_H_UM,
+        gate_tab_overlap_um=GATE_TAB_OVERLAP_UM,
+        contact_size_um=CONTACT_SIZE_UM,
+        contact_pitch_um=CONTACT_PITCH_UM,
+        contact_row_margin_um=CONTACT_ROW_MARGIN_UM,
+        metal1_pad_margin_um=METAL1_PAD_MARGIN_UM,
+        implant_margin_um=IMPLANT_MARGIN_UM,
     )
 
 

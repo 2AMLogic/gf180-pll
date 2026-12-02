@@ -78,6 +78,49 @@ def _single_box(canvas, layer: str) -> tuple[float, float, float, float]:
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "klayout.db not available")
+class MosfetTests(unittest.TestCase):
+    fet = vco_dev.Fet("M1", "nfet", 2.0, 0.28, "G", "D", "S")
+
+    def test_finger_wider_than_minimum_draws_one_comp_rectangle(self):
+        canvas = pfd_devgen.Canvas("mosfet_finger")
+        ports = pfd_devgen.mosfet(canvas, self.fet, 1.0, 2.0, w_um=1.0, min_sd_width_um=0.42)
+        self.assertEqual(_single_box(canvas, "comp"), (1.0, 2.0, 2.0, 3.28))
+        self.assertEqual(ports.x1, 2.0)
+        self.assertAlmostEqual(ports.gate_tab_x1, 0.4)
+        self.assertAlmostEqual(ports.gate_tab_x_center, 0.2)
+
+    def test_dog_bone_centers_the_channel_and_gate_between_wide_terminals(self):
+        canvas = vco_prim.Canvas("mosfet_dog_bone")
+        ports = vco_prim.mosfet(canvas, self.fet, 1.0, 2.0, w_um=0.22, sd_overhang=1.0, min_sd_width_um=1.2)
+        self.assertEqual(
+            _layer_boxes(canvas, "comp"),
+            [(1.0, 2.0, 2.2, 2.5), (1.0, 3.78, 2.2, 4.28), (1.49, 2.5, 1.71, 3.78)],
+        )
+        self.assertEqual(_layer_boxes(canvas, "poly2"), [(0.49, 2.94, 0.89, 3.34), (0.84, 3.0, 2.36, 3.28)])
+        self.assertEqual(_single_box(canvas, "nplus"), (0.7, 1.7, 2.5, 4.58))
+        self.assertIsInstance(ports, _canvas.MosfetPorts)
+        self.assertAlmostEqual(ports.x1, 2.2)
+        self.assertAlmostEqual(ports.gate_tab_x1, 0.89)
+        self.assertAlmostEqual(ports.gate_tab_x_center, 0.69)
+
+    def test_snap_rounds_gate_contact_origin_and_terminal_row_x_positions(self):
+        # The PFD canvas resolves 1 nm, so its own rounding cannot mask a
+        # missing 5 nm manufacturing-grid snap in the shared primitive.
+        canvas = pfd_devgen.Canvas("mosfet_snap")
+        pfd_devgen.mosfet(canvas, self.fet, 1.002, 2.002, w_um=1.0, snap=vco_dev.snap_um)
+        self.assertEqual(
+            _layer_boxes(canvas, "contact"),
+            [
+                (0.09, 2.53, 0.31, 2.75),
+                (1.14, 2.102, 1.36, 2.322),
+                (1.14, 2.962, 1.36, 3.182),
+                (1.64, 2.102, 1.86, 2.322),
+                (1.64, 2.962, 1.86, 3.182),
+            ],
+        )
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "klayout.db not available")
 class HWireTests(unittest.TestCase):
     """``_canvas.h_wire()`` and the two width bindings built on it."""
 
