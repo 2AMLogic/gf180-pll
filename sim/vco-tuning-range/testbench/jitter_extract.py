@@ -2,25 +2,15 @@
 """gf180-pll :: vco-tuning-range :: period/TIE extraction from tb_vco_supply_jitter.
 
 Reads the `jit.dat` written by the testbench's `.control` block (columns: time,
-v(clkq) quiet, v(clks) stepped supply, v(clkr) rippled supply), locates every
-rising half-supply crossing by linear interpolation between transient
-timepoints, and reduces the three crossing sequences to the jitter metrics the
-record reports.
-
-Why crossings and not `.meas`: jitter is a property of the period *sequence*,
-and `.meas` reports scalars. Extracting crossings here also lets the quiet
-channel act as an explicit numerical-noise floor for the other two.
-
-Metrics, per channel:
-  f_mean        (N-1) / (t_last - t_first)
-  tj_pp/tj_rms  peak-to-peak and RMS deviation of the individual periods
-  c2c_rms       RMS cycle-to-cycle period difference
-  tie_pp/rms    deviation of the crossing times from their least-squares line
-                (time interval error) -- the quantity a jitter budget consumes
-
-For the stepped channel the sequence is additionally split at `tstepon` into a
-pre-step and post-step frequency, giving the *transient* supply-pushing
-coefficient, which is not assumed equal to the dc one.
+v(clkq) quiet, v(clks) stepped supply, v(clkr) rippled supply) and reduces the
+three channels to the jitter metrics the record reports. The arithmetic --
+interpolated half-supply crossings, the period / TIE statistics, the pre/post
+step split and the quasi-static ripple predictions -- is
+`testbench-supply/derive_supply.py :: extract_jitter`, the module the
+`sim/harness` campaign runs; this script is the manual-invocation front end
+`run_supply.sh` calls, kept so the superseded record's runner still reproduces
+its own CSVs. See `derive_supply.py`'s docstring for what each metric is and
+why crossings rather than `.meas`.
 
 Usage:
   jitter_extract.py <jit.dat> <vsup> <tsettle> <tstepon> <astep> <arip> <frip>
@@ -29,23 +19,36 @@ Prints one CSV row (no header) on stdout; writes the full period/TIE sequences
 to <periods-csv-out> so a record can commit the sequence as evidence.
 """
 
-import importlib.util
 import sys
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "_vco_tuning_range_numeric", Path(__file__).resolve().parent / "_numeric.py"
-)
-_numeric = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_numeric)
-crossings = _numeric.crossings
-stats = _numeric.stats
-linefit_residual = _numeric.linefit_residual
-channel_metrics = _numeric.channel_metrics
-read_columns = _numeric.read_columns
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from harness.derived import load_module  # noqa: E402
 
-#: Minimum crossings a channel needs before its statistics mean anything.
-MIN_CROSSINGS = 8
+_HERE = Path(__file__).resolve().parent
+# `_numeric.read_columns` rather than `derive_supply.read_columns`: the latter
+# prefixes the bad-column-count error with the path, and this exit's wording
+# predates it.
+_numeric = load_module(_HERE / "_numeric.py")
+read_columns = _numeric.read_columns
+_derive = load_module(_HERE.parent / "testbench-supply" / "derive_supply.py")
+extract_jitter = _derive.extract_jitter
+
+#: The stdout row, in order: the 21 metric columns `supply_jitter.csv` carries
+#: after its point-locator columns.
+COLUMNS = (
+    "quiet_f_hz", "quiet_tj_pp_s", "quiet_tj_rms_s", "quiet_c2c_rms_s",
+    "quiet_tie_pp_s", "quiet_tie_rms_s",
+    "step_f_pre_hz", "step_f_post_hz", "step_df_hz", "step_kvdd_hz_per_v",
+    "step_tie_per_us_s",
+    "rip_f_hz", "rip_tj_pp_s", "rip_tj_rms_s", "rip_c2c_rms_s",
+    "rip_tie_pp_s", "rip_tie_rms_s",
+    "rip_tie_pp_pred_s", "rip_tj_pp_pred_s", "quiet_cycles", "rip_cycles",
+)
+
+#: Predictions `extract_jitter` omits when the run has no ripple (`arip` or
+#: `frip` zero); the row has always carried 0 for them.
+_ZERO_WITHOUT_RIPPLE = ("rip_tie_pp_pred_s", "rip_tj_pp_pred_s")
 
 
 def main():
@@ -61,38 +64,19 @@ def main():
         raise SystemExit("jitter_extract: %s" % exc)
     if not t:
         raise SystemExit("jitter_extract: no numeric rows in %s" % dat)
-    th = vsup / 2.0
-    ch = [crossings(t, y, th, tsettle) for y in ys]
-    mq, ms, mr = (channel_metrics(c, MIN_CROSSINGS) for c in ch)
-    if mq is None or ms is None or mr is None:
+    metrics = extract_jitter(
+        t, ys[0], ys[1], ys[2], vsup, tsettle, tstepon, astep, arip, frip,
+        with_sequences=True,
+    )
+    # A channel with too few crossings leaves extract_jitter without a result
+    # (or without the stepped channel); a step outside the window leaves the
+    # step columns out. Both are data to the harness and fatal here.
+    if metrics is None or metrics["_seq"][1] is None:
         raise SystemExit("jitter_extract: too few crossings (deck window too short)")
-
-    # --- stepped channel: pre/post-step frequency.
-    # One period of guard either side keeps the crossing that straddles the
-    # step edge out of both estimates.
-    guard = ms["period"]
-    pre = [x for x in ms["ts"] if x < tstepon - guard]
-    post = [x for x in ms["ts"] if x > tstepon + guard]
-    if len(pre) < 4 or len(post) < 4:
+    if "step_f_pre_hz" not in metrics:
         raise SystemExit("jitter_extract: step lands outside the measured window")
-    f_pre = (len(pre) - 1) / (pre[-1] - pre[0])
-    f_post = (len(post) - 1) / (post[-1] - post[0])
-    df = f_post - f_pre
-    kvdd_tran = df / astep if astep else 0.0
-    # Timing error a 1 us open-loop interval accumulates at the post-step
-    # frequency offset -- the number a loop-bandwidth budget has to beat.
-    tie_1us = 1e-6 * df / f_pre
 
-    # --- rippled channel: measured vs. quasi-static prediction.
-    # Excess phase from f(t) = f0 + K*A*sin(2*pi*f_r*t) integrates to a
-    # peak-to-peak time error of K*A/(pi*f_r*f0); period modulation is
-    # 2*T0*K*A/f0 peak-to-peak.
-    if arip and frip:
-        tie_pp_pred = abs(kvdd_tran) * arip / (3.14159265358979 * frip * mq["f"])
-        tj_pp_pred = 2.0 * (1.0 / mq["f"]) * abs(kvdd_tran) * arip / mq["f"]
-    else:
-        tie_pp_pred = tj_pp_pred = 0.0
-
+    mq, ms, mr = metrics["_seq"]
     with open(pout, "w") as fh:
         fh.write("# per-cycle period and TIE sequences, one row per measured cycle\n")
         fh.write("# vsup=%g tsettle=%g tstepon=%g astep=%g arip=%g frip=%g\n"
@@ -109,18 +93,9 @@ def main():
                    mr["ts"][i], mr["per"][i], mr["tie"][i])
             )
 
-    sys.stdout.write(
-        ",".join(
-            "%.6g" % v
-            for v in (
-                mq["f"], mq["tj_pp"], mq["tj_rms"], mq["c2c_rms"], mq["tie_pp"], mq["tie_rms"],
-                f_pre, f_post, df, kvdd_tran, tie_1us,
-                mr["f"], mr["tj_pp"], mr["tj_rms"], mr["c2c_rms"], mr["tie_pp"], mr["tie_rms"],
-                tie_pp_pred, tj_pp_pred, mq["n"], mr["n"],
-            )
-        )
-        + "\n"
-    )
+    for name in _ZERO_WITHOUT_RIPPLE:
+        metrics.setdefault(name, 0.0)
+    sys.stdout.write(",".join("%.6g" % metrics[c] for c in COLUMNS) + "\n")
 
 
 if __name__ == "__main__":
