@@ -333,8 +333,10 @@ def _derive_tables(run):
             return _derive.DerivedTable(
                 name="ripple_frequency_check",
                 columns=("ripple_frequency", "note"),
-                rows=(("—", "the completed ripple frequencies have no common "
-                       "process bundle for a like-for-like comparison"),),
+                rows=(("—", (
+                    "the completed ripple frequencies have no common "
+                    "process bundle for a like-for-like comparison"
+                )),),
                 description="quasi-static model check -- no data",
             )
 
