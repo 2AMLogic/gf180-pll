@@ -1308,35 +1308,18 @@ def build(outdir: Path | None = None) -> CpArrayLayout:
     return layout
 
 
-def main() -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    default_outdir = Path(__file__).resolve().parents[2] / "evidence" / "cp-array-proof" / "work"
-    parser.add_argument("--outdir", default=str(default_outdir))
-    parser.add_argument(
-        "--no-netcheck",
-        action="store_true",
-        help="skip the Metal1-3 connectivity check (see netcheck.py)",
-    )
-    args = parser.parse_args()
-    outdir = Path(args.outdir)
-    layout = build(outdir)
-    x0, y0, x1, y1 = layout.footprint
-    print(f"wrote {outdir}/{TOP_CELL}.gds")
-    print(f"footprint: {x1 - x0:.3f} x {y1 - y0:.3f} um  ({(x1 - x0) * (y1 - y0):.2f} um^2)")
+def _report_extra(layout: CpArrayLayout) -> None:
     print(f"N array leg centres: {layout.n_leg_centers}")
     print(f"P array leg centres: {layout.p_leg_centers}")
     print(f"N side bbox: {layout.n_side_bbox}")
     print(f"P side bbox: {layout.p_side_bbox}")
     print(f"pins: {sorted(layout.pins)}")
-    if args.no_netcheck:
-        return 0
-    report = netcheck.check_gds(
-        outdir / f"{TOP_CELL}.gds", TOP_CELL, netcheck.pad_probe_points(layout.probe_pads())
+
+
+def main() -> int:
+    return netcheck.run_cli(
+        build, TOP_CELL, "cp-array-proof", description=__doc__, report_extra=_report_extra
     )
-    print(report.summary())
-    return 0 if report.ok else 1
 
 
 if __name__ == "__main__":

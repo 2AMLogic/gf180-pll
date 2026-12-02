@@ -309,12 +309,13 @@ class ConnectivityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cell = cp_dumpbuf.build()
         cls._tmp = tempfile.TemporaryDirectory()
-        gds = Path(cls._tmp.name) / f"{cp_dumpbuf.TOP_CELL}.gds"
-        cls.cell.write_gds(gds)
+        outdir = Path(cls._tmp.name) / "layout"
+        cls.cell = cp_dumpbuf.build(outdir)
         cls.report = netcheck.check_gds(
-            gds, cp_dumpbuf.TOP_CELL, netcheck.pad_probe_points(cls.cell.probe_pads())
+            outdir / f"{cp_dumpbuf.TOP_CELL}.gds",
+            cp_dumpbuf.TOP_CELL,
+            netcheck.pad_probe_points(cls.cell.probe_pads()),
         )
 
     @classmethod

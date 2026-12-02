@@ -786,7 +786,7 @@ def build(outdir: Path | None = None) -> DumpBufCell:
     footprint_y0 = ROW_Y_N - devgen.NWELL_MARGIN_UM
     footprint_y1 = tracks._next_y  # noqa: SLF001 -- top of the last routed track
 
-    return DumpBufCell(
+    cell = DumpBufCell(
         canvas=canvas,
         footprint=(footprint_x0, footprint_y0, footprint_x1, footprint_y1),
         pins=pins,
@@ -795,38 +795,30 @@ def build(outdir: Path | None = None) -> DumpBufCell:
         mp12_x_centers=mp12_x_centers,
         net_pads=net_pads,
     )
+    if outdir is not None:
+        outdir = Path(outdir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        cell.write_gds(outdir / f"{TOP_CELL}.gds")
+    return cell
 
 
-def main() -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    default_outdir = Path(__file__).resolve().parents[2] / "evidence" / "cp-dumpbuf-layout" / "work"
-    parser.add_argument("--outdir", default=str(default_outdir))
-    parser.add_argument(
-        "--no-netcheck",
-        action="store_true",
-        help="skip the Metal1-3 connectivity check (see netcheck.py)",
-    )
-    args = parser.parse_args()
-    outdir = Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    cell = build()
-    gds_path = outdir / f"{TOP_CELL}.gds"
-    cell.write_gds(gds_path)
-    x0, y0, x1, y1 = cell.footprint
-    print(f"wrote {gds_path}")
-    print(f"footprint: {x1 - x0:.3f} x {y1 - y0:.3f} um ({(x1 - x0) * (y1 - y0):.2f} um^2)")
+def _report_extra(cell: DumpBufCell) -> None:
     print(f"isolated well box: {cell.isolated_well_box}")
     for other in cell.other_well_boxes:
         gap = well_separation_um(cell.isolated_well_box, other)
         print(f"  clearance from other well {other}: {gap:.3f} um")
     print(f"MP1/MP2 finger x-centers: {cell.mp12_x_centers}")
-    if args.no_netcheck:
-        return 0
-    report = netcheck.check_gds(gds_path, TOP_CELL, netcheck.pad_probe_points(cell.probe_pads()))
-    print(report.summary())
-    return 0 if report.ok else 1
+
+
+def main() -> int:
+    return netcheck.run_cli(
+        build,
+        TOP_CELL,
+        "cp-dumpbuf-layout",
+        description=__doc__,
+        report_extra=_report_extra,
+        literal_outdir=False,
+    )
 
 
 if __name__ == "__main__":
