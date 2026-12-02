@@ -45,13 +45,14 @@ from functools import partial
 from typing import ClassVar, Iterable, Iterator
 
 try:
-    from .. import _canvas
+    from .. import _canvas, _drc
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
     # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
     # own top-level package, one level short of "..").
     import _canvas
+    import _drc
 from . import devices as dev
 
 # --- GDS layers, gf180mcuD (confirmed against
@@ -128,8 +129,8 @@ LAYER = {
 # violation all the same. Every constant below that RiserLanes consumes is
 # now named after the rule it satisfies, and the same-net exemption is gone
 # except for an exact lane merge (see RiserLanes._lane_clear()). ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 #: Metal overhang around every Via1/Via2 ``_riser()`` draws, **in X** -- the
 #: axis riser lanes are packed along, so this is what sets the lane pitch.
 #: The deck's own enclosure minima are tiny (V1.3a "metal1 overlap of via1
