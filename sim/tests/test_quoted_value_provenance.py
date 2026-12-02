@@ -725,6 +725,91 @@ class TestDriftBetweenTheTwoTables(_TreeTest):
         self.assertFails("names a section 5 row that does not exist")
 
 
+class TestGradingRowPrologue(_TreeTest):
+    """The row checks all three grading tables make before their own rule.
+
+    The value-provenance table, rule 7's and rule 8's read a row the same
+    way before grading anything: it has the table's column count, it names a
+    section 5 row that exists, and -- rule 3 -- the figure it quotes appears
+    verbatim in that row. The code is one function and only the wording
+    differs, so each table's wording is pinned here beside the other two:
+    sharing the code must not blur them. Every diagnostic a row produces is
+    prefixed with its `section 5.1 <kind> <row> / <figure>` context, so that
+    prefix is pinned with it.
+    """
+
+    #: Two cells: short of every table's column count.
+    SHORT_ROW = "| Output band | `12 MHz` |\n"
+
+    def write_short_row(self, header):
+        self.tree.write(proposal().replace(header, header + self.SHORT_ROW, 1))
+
+    def test_a_short_value_provenance_row_fails(self):
+        self.write_short_row(PROVENANCE_HEADER)
+        self.assertFails("section 5.1 provenance row has 2 columns, expected 6")
+
+    def test_a_short_derived_figure_row_fails(self):
+        self.write_short_row(DERIVED_HEADER)
+        self.assertFails("section 5.1 derived-figure row has 2 columns, "
+                         "expected 7")
+
+    def test_a_short_relative_figure_row_fails(self):
+        self.write_short_row(RELATIVE_HEADER)
+        self.assertFails("section 5.1 relative-figure row has 2 columns, "
+                         "expected 6")
+
+    def test_a_value_naming_no_section_5_row_fails(self):
+        self.tree.write(proposal(provenance=DEFAULT_PROVENANCE + [
+            ("Ghost row", "`12 MHz`", RECORD, "vco_tuning.csv",
+             "min(fosc_hz)", "1e-6"),
+        ]))
+        self.assertFails("section 5.1 entry Ghost row / `12 MHz`: names a "
+                         "section 5 row that does not exist")
+
+    def test_a_derived_figure_naming_no_section_5_row_fails(self):
+        self.tree.write(proposal(derived=DEFAULT_DERIVED + [
+            ("Ghost row", "`2.00x`", RECORD, "budget.csv",
+             "max(span_v) / budget2-vctrl-consumption-v", "0.5 V", "1"),
+        ]))
+        self.assertFails("section 5.1 derived figure Ghost row / `2.00x`: "
+                         "names a section 5 row that does not exist")
+
+    def test_a_relative_figure_naming_no_section_5_row_fails(self):
+        self.tree.write(proposal(relative=DEFAULT_RELATIVE + [
+            ("Ghost row", "`40 %`", RECORD, "vco_tuning.csv",
+             DEFAULT_RELATIVE[0][4], "100"),
+        ]))
+        self.assertFails("section 5.1 relative figure Ghost row / `40 %`: "
+                         "names a section 5 row that does not exist")
+
+    def test_a_value_not_in_its_section_5_row_fails(self):
+        entries = list(DEFAULT_PROVENANCE)
+        entries[0] = ("Output band", "`12.0000 MHz`", RECORD, "vco_tuning.csv",
+                      "max(min(fosc_hz) by bundle+temp_c+vdd_v)", "1e-6")
+        self.tree.write(proposal(provenance=entries))
+        self.assertFails("section 5.1 entry Output band / `12.0000 MHz`: the "
+                         "quoted value does not appear in that section 5 row")
+
+    def test_a_derived_figure_not_in_its_section_5_row_fails(self):
+        rows = list(SPEC_ROWS)
+        rows[1] = ("Phase margin",
+                   PM_MEASURED.replace("travel 2.00x of the budget, ", ""),
+                   "**MET**", "Same record")
+        self.tree.write(proposal(spec_rows=tuple(rows)))
+        self.assertFails("section 5.1 derived figure Phase margin / `2.00x`: "
+                         "the derived figure does not appear in that section "
+                         "5 row")
+
+    def test_a_relative_figure_not_in_its_section_5_row_fails(self):
+        rows = list(SPEC_ROWS)
+        rows[0] = ("Output band", "Floor 12 MHz; ceiling 20 MHz", "**MET**",
+                   f"`sim/{CAMPAIGN}/records/{RECORD}.md`")
+        self.tree.write(proposal(spec_rows=tuple(rows)))
+        self.assertFails("section 5.1 relative figure Output band / `40 %`: "
+                         "the relative figure does not appear in that section "
+                         "5 row")
+
+
 class TestCitationRule(_TreeTest):
     def test_reducing_a_record_the_row_does_not_cite_fails(self):
         entries = list(DEFAULT_PROVENANCE)
