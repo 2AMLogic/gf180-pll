@@ -63,39 +63,20 @@ SHA_DYN="$(simenv_sha256 "${SNAPDIR}/${RID}-dyn.spice")"
 # ---------------------------------------------------------------------------
 # Archive every raw log as committed evidence.
 #
-# Each tag below reconstructs a work-directory name run.sh minted, so every
-# suffix run.sh appends has to be appended here too or the archive looks for a
-# directory that does not exist.  `$(window_trim_tag_suffix)` is settings.sh's
-# function, sourced above rather than restated, and it appends LAST at all
-# three of run.sh's tag sites -- so it appends last here as well (#425).
+# The summary category names the published log. The row's own frequency,
+# transient length and timestep select the worker's source directory.
+# Older rows omit trailing timing fields and use the unsuffixed defaults.
 # ---------------------------------------------------------------------------
+for series in 100 050 100x 100m; do
+  for f in "${WORK}/s${series}_"*.csv; do
+    IFS=, read -r bundle temp vdd fout tstop tmax < <(cut -d, -f1-4,27,28 "${f}")
+    tag="$(steady_work_tag "${bundle}" "${temp}" "${vdd}" "${fout}" \
+      "${tstop:-${KTSTOP_BASE}}" "${tmax:-${KTMAX_BASE}}")"
+    simenv_archive_log "${WORK}" "${tag}" "${CORNERSDIR}" \
+      "f${series}_$(simenv_corner_id "${bundle}" "${temp}" "${vdd}")"
+  done
+done
 WSUF="$(window_trim_tag_suffix)"
-for f in "${WORK}"/s100_*.csv; do
-  IFS=, read -r bundle temp vdd _ <<<"$(cat "${f}")"
-  tag="f100_${bundle}_T${temp}_V${vdd}${WSUF}"; tag="${tag//./p}"; tag="${tag//-/m}"
-  simenv_archive_log "${WORK}" "${tag}" "${CORNERSDIR}" \
-    "f100_$(simenv_corner_id "${bundle}" "${temp}" "${vdd}")"
-done
-for f in "${WORK}"/s050_*.csv; do
-  IFS=, read -r bundle temp vdd _ <<<"$(cat "${f}")"
-  tag="f050_${bundle}_T${temp}_V${vdd}${WSUF}"; tag="${tag//./p}"; tag="${tag//-/m}"
-  simenv_archive_log "${WORK}" "${tag}" "${CORNERSDIR}" \
-    "f050_$(simenv_corner_id "${bundle}" "${temp}" "${vdd}")"
-done
-for f in "${WORK}"/s100x_*.csv; do
-  IFS=, read -r bundle temp vdd _ <<<"$(cat "${f}")"
-  ts="$(cut -d, -f27 <"${f}")"
-  tag="f100_${bundle}_T${temp}_V${vdd}_X${ts}${WSUF}"; tag="${tag//./p}"; tag="${tag//-/m}"
-  simenv_archive_log "${WORK}" "${tag}" "${CORNERSDIR}" \
-    "f100x_$(simenv_corner_id "${bundle}" "${temp}" "${vdd}")"
-done
-for f in "${WORK}"/s100m_*.csv; do
-  IFS=, read -r bundle temp vdd _ <<<"$(cat "${f}")"
-  ts="$(cut -d, -f27 <"${f}")"; tm="$(cut -d, -f28 <"${f}")"
-  tag="f100_${bundle}_T${temp}_V${vdd}_X${ts}_M${tm}${WSUF}"; tag="${tag//./p}"; tag="${tag//-/m}"
-  simenv_archive_log "${WORK}" "${tag}" "${CORNERSDIR}" \
-    "f100m_$(simenv_corner_id "${bundle}" "${temp}" "${vdd}")"
-done
 for f in "${WORK}"/sdyn_*.csv; do
   IFS=, read -r bundle temp _ <<<"$(cat "${f}")"
   tag="dyn_${bundle}_T${temp}${WSUF}"; tag="${tag//./p}"; tag="${tag//-/m}"
