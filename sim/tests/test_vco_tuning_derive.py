@@ -616,6 +616,77 @@ class VcoTuningSubsetGridDoesNotCrash(unittest.TestCase):
         self.assertTrue(tables["acceptance_checks"].rows)
 
 
+class VcoTuningCheck4aSelectsTheLowestBracketingBand(unittest.TestCase):
+    """Regression for #1139: check 4a takes the *lowest* band that reaches the
+    target, never the band with the smallest interpolated Kvco.
+
+    Two synthetic monotonic curves at one corner. B0 climbs to 130 MHz with a
+    steep last segment; B1 covers 20-200 MHz at a flat 100 MHz/V. Every target
+    B0 reaches from 35 MHz up is also reached by B1 at 100 MHz/V, so a reducer
+    that collects every eligible band and keeps the minimum Kvco reports
+    100 MHz/V and passes -- while the band the configuration rule actually
+    selects (B0, the lowest code that reaches 100 MHz) presents 285.8 MHz/V
+    there, nearly twice DR-001's ceiling. The archived grid the parity classes
+    replay never separates the two rules (both pick the same band at all
+    63 x 9 corner/target pairs); this fixture does.
+    """
+
+    CORNER = ("typical", 27.0, 3.30)
+    #: band -> f at each of `derive.VCTRLS`, in MHz; every point at 1 uA.
+    CURVES = {0: (5, 10, 15, 20, 25, 30, 130), 1: (20, 50, 80, 110, 140, 170, 200)}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = _load_derive()
+        cls.rows = [
+            {"corner": cls.CORNER, "band": b, "vctrl": v, "f": f * 1e6, "i": 1e-6}
+            for b, fs in sorted(cls.CURVES.items())
+            for v, f in zip(cls.d.VCTRLS, fs)
+        ]
+        cls.r = cls.d.reduce_grid(cls.rows)
+
+    def test_fixture_is_one_where_the_two_rules_diverge(self):
+        """B1 reaches 100 MHz too, and its whole curve stays under the ceiling."""
+        d, r = self.d, self.r
+        b1 = r["per_band"][(self.CORNER, 1)]
+        self.assertLessEqual(b1["flo"], 100e6)
+        self.assertGreaterEqual(b1["fhi"], 100e6)
+        self.assertLessEqual(b1["kmax"], d.KVCO_MAX)
+        self.assertEqual(r["unreachable"], [])
+
+    def test_check4a_selects_b0_at_100_mhz_and_fails(self):
+        d, r = self.d, self.r
+        self.assertEqual(r["cfg_c"], self.CORNER)
+        self.assertEqual(r["cfg_ft"], 100e6)
+        self.assertEqual(r["cfg_b"], 0)
+        self.assertEqual("%.2f" % r["cfg_v"], "2.61")
+        self.assertEqual(d.mhz(r["k_cfg_max"]), "285.8")
+        self.assertFalse(r["kvco_pass"])
+
+    def test_overall_fails_on_check4a_alone(self):
+        r = self.r
+        self.assertTrue(r["floor_pass"])
+        self.assertTrue(r["ceil_pass"])
+        self.assertTrue(r["overlap_pass"])
+        self.assertEqual(r["non_monotonic"], [])
+        self.assertFalse(r["overall"])
+
+    def test_acceptance_table_reports_the_fail(self):
+        run = _run_view_from_rows(self.d, self.rows)
+        tables = {t.name: t for t in self.d.derive_tables(run)}
+        self.assertEqual(
+            [row for row in tables["acceptance_checks"].rows if row[0] == "4a"],
+            [("4a",
+              "Kvco under the fixed-filter ceiling at the band a correct "
+              "configuration selects",
+              "typical/27C/3.30V, target 100 MHz -> B0 @ 2.61 V", "285.8 MHz/V",
+              "<= 150 MHz/V", "**FAIL**")],
+        )
+        notes = tables["acceptance_checks"].notes
+        self.assertEqual(notes[0], "**Overall: FAIL.**")
+        self.assertIn("Failing check(s): Kvco ceiling at the selected band (4a).", notes)
+
+
 class VcoTuningTightband1CopyParity(unittest.TestCase):
     """`testbench-tightband1/` must reuse `testbench/`'s derive code verbatim.
 
