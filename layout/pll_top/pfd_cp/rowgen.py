@@ -43,10 +43,12 @@ width/enclosure transition.
 
 The horizontal-flow ``mosfet()`` geometry below (and its per-rule margins)
 is the one ``layout/pll_top/lock_detector/primitives.py`` already proved
-DRC-clean on this PDK for a comparable digital block, restated here rather
-than imported: each full-custom block in this repo owns its own generator
-(``devgen.py``'s docstring states the same policy for the constants it
-shares with ``vco/primitives.py``), and this module drops that module's
+DRC-clean on this PDK for a comparable digital block. It was restated here
+at first (each full-custom block in this repo owns its own generator --
+``devgen.py``'s docstring states the same policy for the constants it
+shares with ``vco/primitives.py``); since issue #1138 both modules draw it
+through one shared body, ``_canvas.mosfet_horizontal()``, each passing its
+own copy of those constants. This module still drops that module's
 narrow-device "dog-bone" terminal path -- no PFD device is narrower than
 ``MIN_UNIFORM_TERM_W_UM`` -- while adding the rail/strap/track routing
 model that module does not have.
@@ -327,87 +329,47 @@ def mosfet(view, fet: Fet, x0: float, y_center: float, *, tab_up: bool) -> Mosfe
     grows the gate's contact tab above the row (NMOS row, reaching up into
     the routing band) or below it (PMOS row, reaching down into the same
     band).
+
+    The drawing itself is ``_canvas.mosfet_horizontal()`` (issue #1138)
+    with this module's DRC constants; this adapter only adds this module's
+    own contract on top of the shared result: no dog-bone terminal path (a
+    device at or below ``MIN_UNIFORM_TERM_W_UM`` raises, as before), no
+    Metal1 net tagging (this module's ``Canvas``/``MirrorView`` have no
+    ``net()`` -- ``pfd_cells.py`` derives the tagged boxes for the
+    connectivity checks from the returned pads), and the 6-field
+    ``MosfetPorts``.
     """
     if fet.w_um <= MIN_UNIFORM_TERM_W_UM:
         raise ValueError(
             f"{fet.name}: w={fet.w_um} um is at or below the uniform-terminal floor "
             f"({MIN_UNIFORM_TERM_W_UM} um); this module has no dog-bone terminal path"
         )
-    w, l = fet.w_um, fet.l_um
-    implant_layer = "pplus" if fet.kind == "pfet" else "nplus"
-
-    x1 = x0 + SD_OVERHANG_UM
-    x2 = x1 + l
-    x3 = x2 + SD_OVERHANG_UM
-    y_lo = y_center - w / 2.0
-    y_hi = y_center + w / 2.0
-
-    # comp runs *under* the gate -- poly2 overlaps it, it is not a gap.
-    view.rect("comp", x0, y_lo, x3, y_hi)
-
-    gate_y0 = y_lo - POLY_ENDCAP_UM
-    gate_y1 = y_hi + POLY_ENDCAP_UM
-    view.rect("poly2", x1, gate_y0, x2, gate_y1)
-
-    gx = (x1 + x2) / 2.0
-    if tab_up:
-        tab_y0 = gate_y1 - GATE_TAB_OVERLAP_UM
-        tab_y1 = tab_y0 + GATE_TAB_H_UM
-    else:
-        tab_y1 = gate_y0 + GATE_TAB_OVERLAP_UM
-        tab_y0 = tab_y1 - GATE_TAB_H_UM
-    tab_x0 = gx - GATE_TAB_W_UM / 2.0
-    tab_x1 = gx + GATE_TAB_W_UM / 2.0
-    view.rect("poly2", tab_x0, tab_y0, tab_x1, tab_y1)
-
-    cx = tab_x0 + (GATE_TAB_W_UM - CONTACT_SIZE_UM) / 2.0
-    cy = tab_y0 + (GATE_TAB_H_UM - CONTACT_SIZE_UM) / 2.0
-    view.rect("contact", cx, cy, cx + CONTACT_SIZE_UM, cy + CONTACT_SIZE_UM)
-    gate_pad = (
-        tab_x0 - METAL1_PAD_MARGIN_UM,
-        tab_y0 - METAL1_PAD_MARGIN_UM,
-        tab_x1 + METAL1_PAD_MARGIN_UM,
-        tab_y1 + METAL1_PAD_MARGIN_UM,
+    left_pad, right_pad, gate_pad, comp_bbox = _canvas.mosfet_horizontal(
+        view,
+        fet.kind,
+        fet.w_um,
+        fet.l_um,
+        x0,
+        y_center,
+        tab_up=tab_up,
+        sd_overhang_um=SD_OVERHANG_UM,
+        poly_endcap_um=POLY_ENDCAP_UM,
+        gate_tab_w_um=GATE_TAB_W_UM,
+        gate_tab_h_um=GATE_TAB_H_UM,
+        gate_tab_overlap_um=GATE_TAB_OVERLAP_UM,
+        contact_size_um=CONTACT_SIZE_UM,
+        contact_row_margin_um=CONTACT_ROW_MARGIN_UM,
+        implant_margin_um=IMPLANT_MARGIN_UM,
+        metal1_pad_margin_um=METAL1_PAD_MARGIN_UM,
+        contact_positions=_contact_positions,
     )
-    view.rect("metal1", *gate_pad)
-
-    def _terminal(x_outer: float, *, outer_is_min: bool) -> tuple[float, float, float, float]:
-        ys = _contact_positions(y_lo, y_hi)
-        if outer_is_min:
-            cx0 = x_outer + CONTACT_ROW_MARGIN_UM
-            cx1 = cx0 + CONTACT_SIZE_UM
-        else:
-            cx1 = x_outer - CONTACT_ROW_MARGIN_UM
-            cx0 = cx1 - CONTACT_SIZE_UM
-        for y in ys:
-            view.rect("contact", cx0, y, cx1, y + CONTACT_SIZE_UM)
-        pad = (
-            cx0 - METAL1_PAD_MARGIN_UM,
-            min(ys) - METAL1_PAD_MARGIN_UM,
-            cx1 + METAL1_PAD_MARGIN_UM,
-            max(ys) + CONTACT_SIZE_UM + METAL1_PAD_MARGIN_UM,
-        )
-        view.rect("metal1", *pad)
-        return pad
-
-    left_pad = _terminal(x0, outer_is_min=True)
-    right_pad = _terminal(x3, outer_is_min=False)
-
-    view.rect(
-        implant_layer,
-        x0 - IMPLANT_MARGIN_UM,
-        y_lo - IMPLANT_MARGIN_UM,
-        x3 + IMPLANT_MARGIN_UM,
-        y_hi + IMPLANT_MARGIN_UM,
-    )
-
     return MosfetPorts(
         name=fet.name,
         kind=fet.kind,
         left_pad=left_pad,
         right_pad=right_pad,
         gate_pad=gate_pad,
-        comp_bbox=(x0, y_lo, x3, y_hi),
+        comp_bbox=comp_bbox,
     )
 
 
