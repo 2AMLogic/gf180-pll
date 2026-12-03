@@ -81,6 +81,10 @@
 # DRC+LVS deck logs (issue #980) -- they are the committed record that the
 # prove() re-run really used the f6eeac7 runset with COMBINE on.
 !layout/evidence/inv-tb-combine-f6eeac7/**/*.log
+# Same story again for the option-B loop filter's stock variant-D DRC/LVS
+# evidence (issue #753, DR-042 Decision 4) -- the deck logs are the verdicts,
+# and layout/lib/check-layout-status-claims.sh grades them by name.
+!layout/evidence/loop-filter-optionB-variantD/**/*.log
 __pycache__/
 .DS_Store
 

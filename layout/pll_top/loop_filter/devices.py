@@ -87,6 +87,21 @@ MIM_MODELS: dict[str, str] = {
 MIM_OPTION_OF_MODEL: dict[str, str] = {model: option for option, model in MIM_MODELS.items()}
 RATIFIED_MIM_OPTION = "B"
 
+#: MIM option -> the device class the LVS runset's extractor gives the drawn
+#: MIM, which is what the flat LVS reference has to name for the comparison to
+#: see the same class on both sides. The pinned ``f6eeac7`` runset names the MIM
+#: by density alone -- ``cap_mim_2f0fF`` for every ``cap_mim_2f0_*`` cell,
+#: whatever the metal option (``rule_decks/mimcap_extraction.lvs``:
+#: ``extract_devices(capacitor('cap_mim_2f0fF', 2.0e-15, MIMCap), ...)``), and
+#: so do the PDK's own LVS references (``testing/unit/mimcap_devices/netlist/
+#: cap_mim_2f0fF_B_5LM_2p0.cdl``: cell ``cap_mim_2f0_m4m5_noshield``, every
+#: card ``cap_mim_2f0fF``). The ``c6d73a35``-era runset the #748 evidence was
+#: taken on named it by option, which is why A keeps the schematic name there.
+MIM_LVS_MODELS: dict[str, str] = {
+    "A": "cap_mim_2f0_m2m3_noshield",
+    "B": "cap_mim_2f0fF",
+}
+
 
 @dataclass(frozen=True)
 class MimCap:
