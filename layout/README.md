@@ -550,9 +550,11 @@ asserts two things beyond the comparison itself:
   single 0.1 µm box) must be reported as drift, because a check only ever
   shown reporting clean is not evidence it can report dirty (the same
   discipline `harness/faults.py` applies to the DRC/LVS decks);
-- **registry coverage** — every `*.gds` under `layout/evidence/` is either
-  registered with a generator or listed in `EXCLUDED` with a stated reason, so
-  an unchecked artifact cannot appear by omission.
+- **registry coverage** — every committed `*.gds` under `layout/evidence/`
+  (Git-tracked, read from the index, so a GDS left in the ignored
+  `evidence/work/` scratch is not evidence) is either registered with a
+  generator or listed in `EXCLUDED` with a stated reason, so an unchecked
+  artifact cannot appear by omission.
 
 No PDK, no KLayout application binary, no deck — only the `klayout` pip wheel,
 so it runs in CI's headless `checks` job. It says nothing about whether a

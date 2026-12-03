@@ -84,9 +84,9 @@ class Block:
 #: Deliberately explicit rather than discovered: a discovered list silently
 #: shrinks when a generator is renamed, which is precisely the failure this
 #: module exists to catch. ``layout/tests/test_gds_reproducibility.py``
-#: asserts that this list covers every ``*.gds`` in the evidence tree except
-#: the deliberate exclusions below, so adding a block without registering it
-#: fails the suite.
+#: asserts that this list covers every Git-committed ``*.gds`` in the evidence
+#: tree except the deliberate exclusions below, so adding a block without
+#: registering it fails the suite.
 BLOCKS: tuple[Block, ...] = (
     Block("evidence/vco-layout/vco_ring.gds", "pll_top.vco.ring"),
     Block("evidence/vco-layout/vco_block.gds", "pll_top.vco.block"),
@@ -220,9 +220,28 @@ def layer_differences(committed: Path, rebuilt: Path, drawing_only: bool = True)
     return out
 
 
-def committed_gds_files() -> list[str]:
-    """Every ``*.gds`` under ``layout/evidence/``, relative to ``layout/``."""
-    return sorted(str(p.relative_to(LAYOUT_DIR)) for p in EVIDENCE_DIR.rglob("*.gds"))
+def committed_gds_files(layout_dir: Path = LAYOUT_DIR) -> list[str]:
+    """Every Git-committed ``*.gds`` under ``layout/evidence/``, relative to ``layout/``.
+
+    Reads the index (``git ls-files``) rather than walking the disk, because
+    what this registry is accountable for is what the repository carries, not
+    what happens to be lying in a working tree. ``layout/evidence/work/`` is
+    the DRC/LVS harness's Git-ignored scratch directory, and a GDS left there
+    by a PV run is not evidence: nothing re-derives it and no reviewer can see
+    it, yet an ``rglob`` counted it and failed the coverage check for a file
+    that was never committed (issue #1161).
+    """
+    proc = subprocess.run(
+        ["git", "ls-files", "-z", "--", "evidence"],
+        cwd=layout_dir,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"git ls-files exited {proc.returncode} in {layout_dir} -- the registry check needs a Git checkout:\n"
+            + proc.stderr.decode(errors="replace")
+        )
+    return sorted(p for p in proc.stdout.decode().split("\0") if p.endswith(".gds"))
 
 
 def main() -> int:
