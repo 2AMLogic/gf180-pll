@@ -11,6 +11,7 @@ Run:  python3 -m unittest discover -s sim/tests -v
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import stat
@@ -78,7 +79,19 @@ class StageTests(unittest.TestCase):
     def test_stage_writes_the_exact_bytes(self):
         path = siminit.stage(self.root)
         self.assertEqual(path, self.root / ".spiceinit")
-        self.assertEqual(path.read_text(), siminit.INIT_TEXT)
+        self.assertEqual(path.read_bytes(), siminit.INIT_BYTES)
+
+    def test_a_copy_differing_only_in_line_endings_is_replaced_and_then_left_alone(self):
+        crlf = siminit.INIT_TEXT.replace("\n", "\r\n").encode()
+        (self.root / ".spiceinit").write_bytes(crlf)
+        path = siminit.stage(self.root)
+        self.assertEqual(path.read_bytes(), siminit.INIT_BYTES)
+        self.assertEqual(
+            hashlib.sha256(path.read_bytes()).hexdigest(), siminit.INIT_SHA256
+        )
+        before = path.stat().st_ino
+        siminit.stage(self.root)
+        self.assertEqual(path.stat().st_ino, before)
 
     def test_a_stale_conflicting_file_is_replaced_and_no_temp_file_remains(self):
         (self.root / ".spiceinit").write_text("set wnflag=0\n")
