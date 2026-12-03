@@ -8,7 +8,7 @@
   was first written around. Revised 2026-12-03 to distinguish the scored
   result from its cross-checks and compare it with the systematic charge budget.
 - **Decided by**: the disposition this record drafts (hold the bound, record
-  the miss, run a control probe first and then state a cause) was selected in
+  the miss and compare the local control with the batch result) was selected in
   an attended session on #1061 on 2026-11-18; that selection was not an
   operator ruling. This record was drafted by a Builder agent, issue #1061.
   Ratification stays with the operator's approval of the PR that carries it.
@@ -17,8 +17,8 @@
   open_pdks `f6eeac7`, minted by merged PR #1062, `Supersedes:
   20260816-132150-5f405e7`);
   `sim/reference-spur/records/20260816-132150-5f405e7.md` (local, ngspice-46,
-  open_pdks `c6d73a3`, dirty tree); and the same-deck, same-PDK overlap at
-  `typical_27c_3.30v_vs1p795` in
+  open_pdks `c6d73a3`, dirty tree); and the same-deck, same-PDK overlap
+  reported at `typical_27c_3.30v_vs1p795` in
   [`sim/REPIN-DELTAS-f6eeac7-closed-loop.md`](../../sim/REPIN-DELTAS-f6eeac7-closed-loop.md)
   § "Overlap point" (local ngspice-46 control, `--no-write`, not minted);
   and, added at the 2026-11-30 revision,
@@ -31,7 +31,8 @@
 
 This record was first drafted when the only 200 MHz figures were the 150 MHz
 spur scaled by +2.50 dB. The mandated 45-point campaign has since run
-directly at 200 MHz. On the batch ngspice-47 / open_pdks `f6eeac7` run, the
+directly at 200 MHz with device mismatch off, a 25 MHz reference, N = 8
+and charge-pump trim 00. On batch ngspice-47 / open_pdks `f6eeac7`, the
 pre-registered score is the larger of the two reference-offset sidebands in
 the last spectral window. A value greater than −55 dBc misses the bound.
 The table applies that threshold to each reduction in the
@@ -59,11 +60,18 @@ maximum 17.48). Median `spur_fit_r2` is 0.094, with 36 of 45 below 0.3,
 so the linear zero-drift fit gives limited evidence for a settled value.
 
 At nominal (`typical_27c_3.30v_b6vs2p417`), −54.9998 dBc misses by
-0.0002 dB on the scored window. The first window reads −63.128 dBc
-(8.13 dB spread), the fit −56.4599 dBc and the TIE −55.6113 dBc.
-All three cross-checks pass and `spur_fit_r2` is 0.0713. The campaign has
-no independent null measurement of its instrument floor. The observed
-spread measures sensitivity to the reduction method.
+0.0002 dB on the scored window. The first window reads −63.128 dBc. The
+[reducer](../../sim/reference-spur/testbench/derive.py) calls `analyse_window`
+on both intervals, so their 8.13 dB difference measures sensitivity to the
+choice of time window. Its physical cause remains unresolved. The zero-drift
+fit (−56.4599 dBc, `spur_fit_r2` = 0.0713) and edge TIE (−55.6113 dBc)
+are separate estimators. The first window and both estimators pass.
+
+On a synthetic unmodulated 150 MHz carrier, the shared reducer returns
+−84.39 dBc. Its known-answer tests also recover injected sidebands from
+−65 to −45 dBc to within 1 dB at the tested levels. The 200 MHz closed-loop
+campaign has no independent null measurement of its floor.
+[Reducer tests](../../sim/tests/test_reference_spur_derive.py)
 
 ### Comparison with the 150 MHz projection
 
@@ -95,8 +103,10 @@ measured TIE changes at their actual operating points. They cannot isolate
 frequency as its cause. The 150 MHz deck uses band 6 throughout, while at
 200 MHz the selection rule calls for band 6 at 34 points and band 7 at 11.
 At `ff`, the control point moves from 2.430 V on band 6 to 1.886 V on band
-7. The ratified VCO characterization gives `Kvco/f_out` of 0.31 to 0.84 per
-volt across bands and corners (`spec/pll.md:2003`, an 8.7 dB envelope).
+7. At the 45 selected 200 MHz operating points, local `Kvco` ranges from
+74.7 to 117.0 MHz/V. That gives `Kvco/f_out` of 0.37 to 0.59 per volt
+(3.9 dB across this grid). The full-band characterization spans 0.31 to
+0.84 per volt across bands and corners (`spec/pll.md:2003`).
 The projection does not reliably predict the scored spur at these corners.
 The separate contributions of tuning, gain, residual drift and frequency
 remain unresolved.
@@ -120,13 +130,11 @@ At the measured 150 MHz **all five corners pass on the batch run** (worst
 and from a cold corner to the nominal one. The projected nominal miss is
 1.55 dB, the +2.50 dB scaling less the 0.95 dB measured margin.
 
-The two records differ in more than the PDK (predecessor: macOS/arm64,
-ngspice-46, dirty tree; re-run: Linux, ngspice-47 on the batch fleet image,
-clean tree), so the disposition selected on #1061 on 2026-11-18 ordered a
-control probe before anything was recorded. That probe re-ran the `typical` corner on the
-**local ngspice-46 pin under the same `f6eeac7` PDK and the same deck**:
-−62.01 dBc measured, −59.51 dBc scaled, **PASS**. Alongside the two records it
-decomposes the nominal corner's movement:
+The predecessor ran locally on macOS/arm64 with ngspice-46 from a dirty
+tree. The re-pin ran on Linux with batch ngspice-47 from a clean tree.
+For the nominal corner, the
+[published overlap table](../../sim/REPIN-DELTAS-f6eeac7-closed-loop.md#overlap-point-ngspice-46-under-f6eeac7-one-corner)
+also gives a local ngspice-46 control run on the re-pinned deck and PDK.
 
 | `typical_27c_3.30v_vs1p795` | measured at 150 MHz | scaled to 200 MHz |
 |---|---:|---:|
@@ -134,16 +142,21 @@ decomposes the nominal corner's movement:
 | local control, ngspice-46, `f6eeac7` | −62.01 | −59.51 (pass) |
 | batch record, ngspice-47, `f6eeac7` | −55.95 | −53.45 (fail) |
 
-On an identical deck and PDK the two configurations differ by **6.06 dB**
-(−62.01 local vs −55.95 batch), while the PDK at fixed ngspice-46 moved the
-number 3.65 dB in the opposite direction (−58.36 → −62.01). That comparison
-switches more than the simulator: it goes from the **local backend** (the
-ngspice-46 pin, `--backend local`) to the **batch backend** (the
-fleet image's ngspice-47). The nominal corner's PASS → FAIL flip is therefore
-recorded as a **simulator-associated difference at that corner** — associated
-with that local-to-batch switch, not attributed to the simulator alone — and
-not a PDK effect and not a design change. Nothing here licenses attribution at
-the other four corners: the overlap covers one corner and no other.
+From predecessor to local control, the scored spur fell **3.65 dB**
+(−58.36 → −62.01 dBc) with the simulator version held at ngspice-46.
+Along with the PDK change (`c6d73a3` → `f6eeac7`), C2 moved from M2/M3
+to M4/M5 and the lock detector gained four trim inputs. The shift spans
+those changes together. [Predecessor netlist](../../sim/reference-spur/netlist-snapshots/20260816-132150-5f405e7.spice)
+and [re-pinned netlist](../../sim/reference-spur/netlist-snapshots/20261118-212630-1649033.spice)
+
+From local control to batch, the overlap table reports **6.06 dB** on
+the same deck and `f6eeac7` PDK (−62.01 → −55.95 dBc). This
+simulator-associated difference moves the nominal projection from pass to
+fail. The local ngspice-46 run (`--backend local --no-write`) produced
+no frozen record for independent verification of its deck, PDK, init
+file or solver. The comparison with the batch ngspice-47 fleet image
+covers this one corner. The contributions of solver, simulator build and
+execution backend remain unresolved.
 
 That 6.06 dB is not uniform across the columns the record reports. From the
 same overlap table and the batch record's `spur_by_corner`:
@@ -155,14 +168,11 @@ same overlap table and the batch record's `spur_by_corner`:
 | `spur_tie_dbc` | −58.12 | −53.94 | 4.18 dB |
 | `tie_pk_ps` | 2.634 | 4.264 | — |
 
-The gap is concentrated in the last-window measurement. On the batch run at
-this corner that window is poorly settled: `fit_r2` is 0.122 (the record's own
-methodology reads a low `fit_r2` as "the windows are not described by the
-linear model"), and the first window reads −52.14 dBc against −55.95 dBc in
-the last, a **3.81 dB within-run spread** — larger than the historical 1.55 dB projected
-miss. A reader should therefore take the 6.06 dB as a difference
-in the scored last-window metric, with an unquantified part of it riding on
-settling, and not as a difference in a settled value.
+At the batch nominal point the first window reads −52.14 dBc and the last
+−55.95 dBc. That 3.81 dB within-run spread exceeds the historical 1.55 dB
+projected miss. The zero-drift fit has `fit_r2` = 0.122, so the linear
+model fits these windows poorly. These observations establish window
+sensitivity and leave the contribution of settling to the 6.06 dB gap open.
 
 Three limits on the attribution apply.
 
@@ -173,16 +183,10 @@ Three limits on the attribution apply.
   [DR-040](DR-040-simulator-init-file-is-repository-staged-per-job-on-both-backends.md)
   measured 204 of 414 initial-solution node values differing between SPARSE
   1.3 and KLU on this deck.
-- **DR-040 Decision 6 cuts toward the simulator build, narrowly.** It records
-  that the local and batch backends agree exactly (ff, −40 °C, 3.63 V) when
-  both run the same `ngspice-47p1` build. That is the closest in-repo evidence
-  separating a simulator-build effect from a local-to-batch backend effect,
-  and it points at the build rather than the backend as what moves numbers.
-  It is one point on a different corner and a different build pair from the
-  control here (ngspice-46), and DR-040 states it is not a general
-  equivalence result — so it supports, and does not establish, reading the
-  typical-corner difference as a simulator-build effect, which is why this
-  record stays at "associated with the two configurations tested".
+- **DR-040 Decision 6 compared backends at a different corner.** The
+  local and batch backends agreed exactly at `ff`/−40 °C/3.63 V when both
+  ran the same `ngspice-47p1` build. That result leaves the cause of the
+  nominal-corner difference between the two builds unresolved.
 - **DR-040 requires a controlled comparison before treating any −55 dBc
   verdict from ngspice-47 as settled.** At the 200 MHz pilot point (`ff`,
   −40 °C, 3.63 V), the older ngspice-46 / `c6d73a35…` pair read −61.7103 dBc
@@ -201,16 +205,23 @@ Three limits on the attribution apply.
 ### What the mismatch-off run implies for the charge budget
 
 [DR-024 Decision 4](DR-024-reference-spur-binding-point-owner-and-mismatch-relation.md)
-identifies the comparable term in the
-[DR-018 charge model](DR-018-cp-term1-mismatch-budget-derived-from-the-spur-line.md). At 200 MHz the
-worst systematic pump asymmetry alone (3.68 fC per event) predicts
-−66.6 dBc at `fs`/125 °C/3.63 V. At that same corner the mismatch-off run
-scores −58.47 dBc, 8.1 dB above the prediction. The grid worst at
-`sf`/−40 °C/3.30 V is 16.9 dB above even that worst systematic
-prediction and 5.31 dB over the limit. The model leaves 11.6 dB between
-its systematic prediction and the limit. This run exhausts that allowance
-before device mismatch, layout parasitics or rail coupling enter the
-measurement. The excess has no identified physical cause in this record.
+uses the systematic term of the
+[DR-018 charge model](DR-018-cp-term1-mismatch-budget-derived-from-the-spur-line.md)
+as a benchmark for a mismatch-off run. At `fs`/125 °C/3.63 V, the
+[pump measurements](../../sim/cp-compliance/corners/20260802-061841-c24ee3a/cp_switch.csv)
+give 3.6784 fC per event at 0.9 V and trim 10. The model combines that
+charge with a minimum C2 of 1.814 pF and a ripple-to-TIE conversion of
+0.669 ps per 1.825 mV. This gives −66.6 dBc at 200 MHz, 11.6 dB below
+the limit under those assumptions.
+
+At the same process, temperature and supply, the closed-loop campaign
+uses typical passives and trim 00, releases at 2.415 V on band 6 and
+scores −58.47 dBc. That score is 8.1 dB above the model benchmark. The
+grid worst at `sf`/−40 °C/3.30 V is 16.9 dB above the same benchmark.
+A prediction at either operating point would require its own pump charge
+and ripple-to-phase gain. The two gaps alone cannot identify a missing
+physical contribution. Against the ratified −55 dBc limit, the worst
+scored measurement is 5.31 dB over.
 
 For scale, DR-018's linear charge-to-sideband convention puts 14.00536 fC
 at −55 dBc. On that scale −49.6926 dBc corresponds to 25.8 fC
@@ -221,20 +232,26 @@ repriced the statistical residual to 5.56626 fC. Its published full-stack
 model leaves 0.67 dB of margin with 3.68 fC of systematic charge. Substituting
 the 25.8 fC equivalent gives about −47.02 dBc. These estimates assume linear
 addition of the charge amplitudes, as in the derivation.
-The closed-loop run measures neither the source of the excess nor its phase
-relative to mismatch. The combined statistical spur remains unmeasured.
+The closed-loop run leaves the relative phases of the spur contributions
+unknown. The combined statistical spur remains unmeasured.
 
 ## Decision
 
-1. **Hold the Reference spur limit at ≤ −55 dBc.** The mismatch-off run
-   already exceeds the systematic charge model by 8.1 dB at its own worst
-   charge corner and 16.9 dB at the worst scored spur corner. It demonstrates
-   no available margin for the unmeasured mechanisms.
-2. **Record a provisional FAIL at the binding 200 MHz.** The pre-registered
-   last-window DFT in `20261122-174251-f9f5a7c` gives 34 passes and 11
-   misses, worst −49.69 dBc. The first window, zero-drift fit and edge TIE
-   give 10, 6 and 18 misses respectively. Three corners miss by all four
-   methods. DR-040's controlled toolchain comparison is still owed.
+1. **Hold the Reference spur limit at ≤ −55 dBc.** The worst scored
+   measurement exceeds it by 5.31 dB. On DR-018's model assumptions, the
+   `fs` score and the grid worst sit 8.1 and 16.9 dB above the −66.6 dBc
+   benchmark. Neither gap establishes the physical cause or the remaining
+   margin for mismatch.
+2. **Record a provisional FAIL at the binding 200 MHz.** With mismatch off,
+   a 25 MHz reference, N = 8 and pump trim 00, the pre-registered last-window
+   DFT in `20261122-174251-f9f5a7c` gives 34 passes and 11 misses, worst
+   −49.69 dBc. The first window, zero-drift fit and edge TIE give 10, 6
+   and 18 misses respectively. Three points miss on all four reductions.
+   The 34 passes leave the statistical spur unverified (DR-024 Decision 4).
+   DR-018 also budgets for the reachable 200 MHz configuration with a
+   3.125 MHz reference, N = 64 and trim 11. This campaign did not measure
+   that configuration. DR-040's controlled toolchain comparison is still owed.
+
    The direct result supersedes both 150 MHz projections. The five shared
    corners give scored DFT errors from −1.55 to +4.90 dB, while the TIE
    comparison shows smaller edge modulation at 200 MHz at every shared
@@ -248,19 +265,16 @@ relative to mismatch. The combined statistical spur remains unmeasured.
    a locally-executed one is DR-028 Decision 3(a)'s question, expressly left
    open in Decision 4 below and outside #1061. The delta tool reports these
    three projected verdict flips for the record pair.
-3. **The attribution is recorded with its reach**: at
-   `typical_27c_3.30v_vs1p795` and no other corner, the flip is recorded as a
-   **simulator-associated difference** between the two configurations actually
-   tested — the local backend (ngspice-46 pin, `--backend local`) reads
-   −59.51 dBc scaled and passes; the batch backend (ngspice-47 fleet image)
-   reads −53.45 dBc scaled and fails. Both backends are named wherever this
-   record states the cause, so each number can be read against the
-   configuration that produced it. The reach is further limited as set out in
-   Context: the gap is 6.06 dB on the last-window `spur_dbc` and 1.39 dB on
-   the zero-drift fit, the batch point's last window is poorly settled
-   (`fit_r2` 0.122, 3.81 dB within-run spread), and the control's solver is
-   unrecorded, and the unquantified ~8 dB version-and-PDK shift DR-040 owes
-   (Context) bounds nothing here.
+3. **Limit the simulator-associated difference to the reported nominal
+   overlap.** At `typical_27c_3.30v_vs1p795`, the predecessor-to-control
+   shift of −3.65 dB spans PDK and circuit changes at fixed ngspice-46.
+   On the re-pinned deck and PDK, the overlap table reports a 6.06 dB
+   local-to-batch shift on the scored window and 1.39 dB on the zero-drift
+   fit. Local ngspice-46 projects −59.51 dBc (pass) and batch ngspice-47
+   projects −53.45 dBc (fail). The control used `--no-write`. Its solver
+   is unrecorded, and this comparison does not isolate a cause. The batch
+   windows differ by 3.81 dB and fit the drift model poorly (`fit_r2`
+   = 0.122). The 8.20 dB shift in DR-040 applies to a separate pilot point.
 4. **DR-028's cross-version comparison caveat is retained.** The overlap point
    is one corner, not an equivalence proof: it shows the batch ngspice-47
    number is not interchangeable with an ngspice-46 one for this campaign —
@@ -284,7 +298,7 @@ relative to mismatch. The combined statistical spur remains unmeasured.
 - **Relax the bound to cover −53.45 dBc** — rejected. The ratified spec is not
   relaxed to make a projection pass (CLAUDE.md; #1061's 2026-11-18 decision
   entry says so explicitly — "The -55 dBc bound is not relaxed"). The
-  direct mismatch-off result already exceeds the systematic allowance.
+  worst direct mismatch-off measurement also exceeds the limit by 5.31 dB.
 - **Read the row against the ngspice-46 control numbers instead (−59.51 dBc,
   pass)** — rejected. That cherry-picks the subset that passes. The quarantine
   in DR-028 Decision 3 governs what may be *compared across versions* and, by
@@ -317,7 +331,8 @@ relative to mismatch. The combined statistical spur remains unmeasured.
   `c6d73a35…` → `f6eeac7d…` shift remains undone (Context). Until it is done,
   no −55 dBc verdict, pass or fail, may be treated as settled on the strength
   of an ngspice-47 record. This applies to the 11 scored misses as well as
-  the 34 scored passes.
+  the 34 scored passes at 25 MHz reference, N = 8 and trim 00 with
+  mismatch off. Statistical spur coverage remains open.
 - #533 has delivered the direct 200 MHz verification; the open item is the
   disposition of the measured misses (design change, or a ratified spec decision),
   which needs its own record.
@@ -325,8 +340,7 @@ relative to mismatch. The combined statistical spur remains unmeasured.
   nominal corner −54.9998 dBc) as competitive. This record does not
   pre-authorize accepting the misses; whether to accept them is for the
   operator (Decision 5).
-- The simulator-associated split this record records (batch ngspice-47 fleet
-  image vs the local ngspice-46 pin) is a fact #828's remaining
-  re-qualifications will keep meeting; each campaign's numbers stay
-  quarantined from cross-version composition until an equivalence ruling
-  exists.
+- For #828, the reported 6.06 dB difference applies to local ngspice-46
+  and batch ngspice-47 at the one nominal overlap point. It supplies no
+  correction for other corners or campaigns. DR-028's cross-version
+  comparison caveat continues to apply.
