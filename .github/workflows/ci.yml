@@ -44,6 +44,14 @@ jobs:
   checks:
     name: checks (headless -- no PDK/xschem)
     runs-on: ubuntu-latest
+    # `labeled` is in the pull_request trigger types for one purpose: the
+    # `ci:full` opt-in. Every other label event must skip: without this guard
+    # each label added to a PR (the `loom:*` claim labels included) re-ran
+    # the whole workflow on an unchanged head, so the PR's checks never
+    # settled (#1155). A skipped job leaves the earlier run's result on the
+    # head. design-changed and pdk-checks repeat the condition, because a
+    # job cannot inherit another job's `if:`.
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:full'
     # Toolchain contract shared by every claim-checker step below, stated once
     # here instead of seventeen times: each checker needs only python3 (set up
     # above) and reads committed text/CSV/JSON evidence -- no PDK, no ngspice,
@@ -306,7 +314,7 @@ jobs:
     # `paths:` key, and a workflow-level `paths:` on the pull_request trigger
     # would gate the headless `checks` job too -- so ask the API which files
     # the PR touches. No checkout, no PDK, a couple of seconds.
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     permissions:
       contents: read
       pull-requests: read
@@ -347,8 +355,13 @@ jobs:
     # The PR arm reads `!= 'false'` rather than `== 'true'` so that a
     # design-changed job which failed outright (empty output) also falls open
     # to running these checks, matching the fail-open behaviour of its script.
+    #
+    # Both of those also fire when design-changed is skipped by the label
+    # guard (an empty output is not 'false'), so the guard is repeated here
+    # rather than inherited through `needs`.
     if: >-
       !cancelled() &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:full') &&
       (github.event_name == 'schedule' ||
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' &&
