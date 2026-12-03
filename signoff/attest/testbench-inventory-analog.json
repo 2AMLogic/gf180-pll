@@ -416,7 +416,7 @@
       "experiment": "vco-tuning-range",
       "testbenches": [
         {
-          "content_hash": "sha256:6bf4012debfb27404571157c7973970527c44580f45fd388a19591350010fa1f",
+          "content_hash": "sha256:ee22f61b1c01fb78d5a1f3b034b88a0fbf746803dc92f4d8279c2a44fe2e0f8f",
           "path": "sim/vco-tuning-range/testbench/derive.py"
         },
         {
@@ -480,7 +480,7 @@
           "path": "sim/vco-tuning-range/testbench-supply/tb_vco_supply_jitter.spice"
         },
         {
-          "content_hash": "sha256:6bf4012debfb27404571157c7973970527c44580f45fd388a19591350010fa1f",
+          "content_hash": "sha256:ee22f61b1c01fb78d5a1f3b034b88a0fbf746803dc92f4d8279c2a44fe2e0f8f",
           "path": "sim/vco-tuning-range/testbench-tightband1/derive.py"
         },
         {

@@ -27,21 +27,21 @@ Usage:  analyze.py <vco_tuning.csv> <outdir>
 """
 
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from harness.derived import load_module  # noqa: E402
 
-F_LO = 10e6
-F_HI = 200e6
-KVCO_MAX = 150e6  # Hz/V
-KVCO_OVER_F_INTENT = 0.7  # DR-001 design-intent Kvco ~ 0.7 * f_out per volt
+_derive = load_module(Path(__file__).resolve().parent / "derive.py")
+F_LO = _derive.F_LO
+F_HI = _derive.F_HI
+KVCO_MAX = _derive.KVCO_MAX
+KVCO_OVER_F_INTENT = _derive.KVCO_OVER_F_INTENT
+reduce_grid = _derive.reduce_grid
 
 _numeric = load_module(Path(__file__).resolve().parent / "_numeric.py")
 mhz = _numeric.mhz
 corner_name = _numeric.corner_name
-local_kvco = _numeric.local_kvco
 read_csv_rows = _numeric.read_csv_rows
 
 
@@ -60,51 +60,18 @@ def read_rows(path):
 
 def main():
     csv_in, outdir = sys.argv[1], sys.argv[2]
-    rows = read_rows(csv_in)
-
-    # (corner, band) -> sorted [(vctrl, f, i)]
-    curves = defaultdict(list)
-    for r in rows:
-        curves[(r["corner"], r["band"])].append((r["vctrl"], r["f"], r["i"]))
-    for k in curves:
-        curves[k].sort()
-
-    corners = sorted({c for (c, _b) in curves}, key=lambda c: (c[0], c[1], c[2]))
-    bands = sorted({b for (_c, b) in curves})
-
-    # ---------------------------------------------------------------- tables
-    per_band = {}  # (corner, band) -> dict
-    point_rows = []
-    non_monotonic = []
-    for c in corners:
-        for b in bands:
-            vs = [p[0] for p in curves[(c, b)]]
-            fs = [p[1] for p in curves[(c, b)]]
-            iss = [p[2] for p in curves[(c, b)]]
-            ks = local_kvco(vs, fs)
-            if any(fs[i + 1] <= fs[i] for i in range(len(fs) - 1)):
-                non_monotonic.append((c, b))
-            per_band[(c, b)] = {
-                "flo": fs[0],
-                "fhi": fs[-1],
-                "kmin": min(ks),
-                "kmax": max(ks),
-                "kmean": (fs[-1] - fs[0]) / (vs[-1] - vs[0]),
-                "ratio_max": max(k / f for k, f in zip(ks, fs)),
-                "ihi": iss[-1],
-                "ilo": iss[0],
-            }
-            for v, f, i_, k in zip(vs, fs, iss, ks):
-                point_rows.append((c, b, v, f, k, k / f, i_))
+    grid = reduce_grid(read_rows(csv_in))
+    corners, bands = grid["corners"], grid["bands"]
+    per_band = grid["per_band"]
 
     with open(outdir + "/kvco_by_point.csv", "w") as fh:
         fh.write("bundle,temp_c,vdd_v,band,vctrl_v,fosc_hz,kvco_hz_per_v,")
         fh.write("kvco_over_f_per_v,isupply_a,inside_v1_band\n")
-        for c, b, v, f, k, kr, i_ in point_rows:
-            fh.write(
-                "%s,%g,%.2f,%d,%.2f,%.7g,%.7g,%.5g,%.6g,%d\n"
-                % (c[0], c[1], c[2], b, v, f, k, kr, i_, 1 if F_LO <= f <= F_HI else 0)
-            )
+        fh.writelines(
+            "%s,%g,%.2f,%d,%.2f,%.7g,%.7g,%.5g,%.6g,%d\n"
+            % (c[0], c[1], c[2], b, v, f, k, kr, i_, 1 if F_LO <= f <= F_HI else 0)
+            for c, b, v, f, k, kr, i_ in grid["point_rows"]
+        )
 
     with open(outdir + "/kvco_by_band.csv", "w") as fh:
         fh.write("bundle,temp_c,vdd_v,band,f_at_vctrl_min_hz,f_at_vctrl_max_hz,")
@@ -122,101 +89,13 @@ def main():
                     )
                 )
 
-    # ------------------------------------------------------- acceptance checks
-    b_lo, b_hi = bands[0], bands[-1]
-
-    # (C) low-band floor: the binding direction is the corner where the ring is
-    #     FASTEST, since that is where the lowest band's floor is highest.
-    floors = [(per_band[(c, b_lo)]["flo"], c) for c in corners]
-    floor_worst, floor_worst_c = max(floors)
-    floor_best, floor_best_c = min(floors)
-    floor_pass = floor_worst <= F_LO
-
-    # (D) high-band ceiling: binding at the SLOWEST corner.
-    ceils = [(per_band[(c, b_hi)]["fhi"], c) for c in corners]
-    ceil_worst, ceil_worst_c = min(ceils)
-    ceil_best, ceil_best_c = max(ceils)
-    ceil_pass = ceil_worst >= F_HI
-
-    # (B) band overlap + coverage holes, per corner.
-    overlap_worst = {}  # band pair -> (ratio, corner)
-    holes = []
-    for c in corners:
-        for b in bands[:-1]:
-            ratio = per_band[(c, b)]["fhi"] / per_band[(c, b + 1)]["flo"]
-            if b not in overlap_worst or ratio < overlap_worst[b][0]:
-                overlap_worst[b] = (ratio, c)
-            if ratio < 1.0:
-                # A gap only matters if it falls inside the ratified band.
-                gap = (per_band[(c, b)]["fhi"], per_band[(c, b + 1)]["flo"])
-                if gap[1] > F_LO and gap[0] < F_HI:
-                    holes.append((c, b, gap))
-    overlap_pass = not holes
-
-    # (A) Kvco ceiling, evaluated only where the VCO operates inside the v1 band.
-    in_band = [p for p in point_rows if F_LO <= p[3] <= F_HI]
-    k_in_max, k_in_pt = max((p[4], p) for p in in_band)
-    kvco_any_pass = k_in_max <= KVCO_MAX
-    ratio_in_max, ratio_in_pt = max((p[5], p) for p in in_band)
-    ratio_in_min, ratio_in_pt_lo = min((p[5], p) for p in in_band)
-    k_all_max, k_all_pt = max((p[4], p) for p in point_rows)
-
-    # (A') The check that actually binds the loop filter. The band code is a
-    # static configuration input, so a system targeting frequency f picks a
-    # band -- and the sensible choice is the LOWEST band that reaches f, since
-    # Kvco scales with f_osc within a band. The binding question is therefore
-    # not "how large can Kvco be somewhere in the code space" but "how large is
-    # it at the band a correct configuration would select".
-    targets = [10e6, 20e6, 35e6, 50e6, 75e6, 100e6, 140e6, 175e6, 200e6]
-    best_needed = []  # (kvco at the best band choice, corner, target, band)
-    unreachable = []
-    for c in corners:
-        for ft in targets:
-            cands = []
-            for b in bands:
-                vs = [p[0] for p in curves[(c, b)]]
-                fs = [p[1] for p in curves[(c, b)]]
-                if not (fs[0] <= ft <= fs[-1]):
-                    continue
-                ks = local_kvco(vs, fs)
-                for i in range(len(fs) - 1):
-                    if fs[i] <= ft <= fs[i + 1]:
-                        w = (ft - fs[i]) / (fs[i + 1] - fs[i])
-                        cands.append((ks[i] + w * (ks[i + 1] - ks[i]), b,
-                                      vs[i] + w * (vs[i + 1] - vs[i])))
-                        break
-            if not cands:
-                unreachable.append((c, ft))
-            else:
-                k, b, v = min(cands)
-                best_needed.append((k, c, ft, b, v))
-    k_cfg_max, cfg_c, cfg_ft, cfg_b, cfg_v = max(best_needed)
-    kvco_pass = k_cfg_max <= KVCO_MAX and not unreachable
-
-    # (F) supply pushing derived from the main grid: df/dVdd at fixed
-    #     (bundle, temp, band, vctrl) over the 2.97 -> 3.63 V span.
-    push = []
-    for bundle in sorted({c[0] for c in corners}):
-        for temp in sorted({c[1] for c in corners}):
-            for b in bands:
-                for v in sorted({p[2] for p in point_rows}):
-                    fv = {}
-                    for c in corners:
-                        if c[0] != bundle or c[1] != temp:
-                            continue
-                        for p in curves[(c, b)]:
-                            if abs(p[0] - v) < 1e-9:
-                                fv[c[2]] = p[1]
-                    if 2.97 in fv and 3.63 in fv and 3.30 in fv:
-                        dfdv = (fv[3.63] - fv[2.97]) / (3.63 - 2.97)
-                        push.append(
-                            (abs(dfdv / fv[3.30]), dfdv, bundle, temp, b, v, fv[3.30])
-                        )
-    push.sort()
-    push_worst = push[-1]
-    push_best = push[0]
-
     # ------------------------------------------------------------- Markdown
+    floor_worst, ceil_worst = grid["floor_worst"], grid["ceil_worst"]
+    floor_pass, ceil_pass = grid["floor_pass"], grid["ceil_pass"]
+    overlap_worst, overlap_pass = grid["overlap_worst"], grid["overlap_pass"]
+    kvco_pass, kvco_any_pass = grid["kvco_pass"], grid["kvco_any_pass"]
+    k_in_max, k_in_pt = grid["k_in_max"], grid["k_in_pt"]
+    non_monotonic = grid["non_monotonic"]
     o = []
     a = o.append
     a("  **Acceptance checks** (spec lines: 10-200 MHz v1 output band per DR-002")
@@ -226,11 +105,17 @@ def main():
     a("  |---|---|---|---|---|---|")
     a(
         "  | 1 | Lowest band (B%d) reaches DOWN to 10 MHz at **every** corner | %s | %s MHz floor | <= 10 MHz | **%s** |"
-        % (b_lo, corner_name(floor_worst_c), mhz(floor_worst), "PASS" if floor_pass else "FAIL")
+        % (
+            grid["b_lo"], corner_name(grid["floor_worst_c"]), mhz(floor_worst),
+            "PASS" if floor_pass else "FAIL",
+        )
     )
     a(
         "  | 2 | Highest band (B%d) reaches UP to 200 MHz at **every** corner | %s | %s MHz ceiling | >= 200 MHz | **%s** |"
-        % (b_hi, corner_name(ceil_worst_c), mhz(ceil_worst), "PASS" if ceil_pass else "FAIL")
+        % (
+            grid["b_hi"], corner_name(grid["ceil_worst_c"]), mhz(ceil_worst),
+            "PASS" if ceil_pass else "FAIL",
+        )
     )
     a(
         "  | 3 | No band-overlap hole inside 10-200 MHz at any corner | %s | worst adjacent overlap ratio %.3f | >= 1.000 | **%s** |"
@@ -243,7 +128,8 @@ def main():
     a(
         "  | 4a | Kvco under the fixed-filter ceiling at the band a correct configuration selects | %s, target %s MHz -> B%d @ %.2f V | %s MHz/V | <= 150 MHz/V | **%s** |"
         % (
-            corner_name(cfg_c), mhz(cfg_ft), cfg_b, cfg_v, mhz(k_cfg_max),
+            corner_name(grid["cfg_c"]), mhz(grid["cfg_ft"]), grid["cfg_b"], grid["cfg_v"],
+            mhz(grid["k_cfg_max"]),
             "PASS" if kvco_pass else "FAIL",
         )
     )
@@ -270,16 +156,16 @@ def main():
     a(
         "  | B%d floor (must go low enough) | %s MHz @ %s | %s MHz @ %s | 10 MHz | %.0f%% below the spec line |"
         % (
-            b_lo, mhz(floor_worst), corner_name(floor_worst_c),
-            mhz(floor_best), corner_name(floor_best_c),
+            grid["b_lo"], mhz(floor_worst), corner_name(grid["floor_worst_c"]),
+            mhz(grid["floor_best"]), corner_name(grid["floor_best_c"]),
             100 * (F_LO - floor_worst) / F_LO,
         )
     )
     a(
         "  | B%d ceiling (must go high enough) | %s MHz @ %s | %s MHz @ %s | 200 MHz | %.0f%% above the spec line |"
         % (
-            b_hi, mhz(ceil_worst), corner_name(ceil_worst_c),
-            mhz(ceil_best), corner_name(ceil_best_c),
+            grid["b_hi"], mhz(ceil_worst), corner_name(grid["ceil_worst_c"]),
+            mhz(grid["ceil_best"]), corner_name(grid["ceil_best_c"]),
             100 * (ceil_worst - F_HI) / F_HI,
         )
     )
@@ -310,6 +196,7 @@ def main():
         r, c = overlap_worst[b]
         a("  | B%d -> B%d | %.3f | %.0f%% | %s |" % (b, b + 1, r, 100 * (r - 1), corner_name(c)))
     a("")
+    holes = grid["holes"]
     if holes:
         a("  **COVERAGE HOLE(S) FOUND inside 10-200 MHz:**")
         a("")
@@ -355,6 +242,7 @@ def main():
         % (k_in_pt[1], max(0, k_in_pt[1] - 1))
     )
     a("    covers; see check 4a and the band-choice note below.")
+    k_all_max, k_all_pt = grid["k_all_max"], grid["k_all_pt"]
     a(
         "  - Worst-case Kvco anywhere on the grid **including the bands above the v1"
     )
@@ -374,7 +262,7 @@ def main():
         a("    because the deferred 400 MHz stretch would operate there.")
     a(
         "  - Kvco/f_out inside the v1 band spans **%.2f .. %.2f per volt**, which"
-        % (ratio_in_min, ratio_in_max)
+        % (grid["ratio_in_min"], grid["ratio_in_max"])
     )
     a(
         "    **brackets** DR-001's %.1f/V design-intent hand calc rather than"
@@ -394,6 +282,7 @@ def main():
     a("    reaches the target frequency is therefore not a preference but a")
     a("    requirement of DR-001 Decision 1's fixed loop filter, and it is what")
     a("    check 4a evaluates against check 4b's adversarial band choice.")
+    unreachable = grid["unreachable"]
     if unreachable:
         a(
             "    (%d (corner, target frequency) pairs are not reachable by ANY band:"
@@ -403,6 +292,8 @@ def main():
             "%s @ %s MHz" % (corner_name(c), mhz(f)) for c, f in unreachable[:3]))
     a("")
 
+    push = grid["push"]
+    push_worst, push_best = push[-1], push[0]
     a("  **Supply pushing** (df/d(vdd_vco) across the full +/-10% supply range,")
     a("  at fixed process/temperature/band/Vctrl -- %d combinations):" % len(push))
     a("")
@@ -437,8 +328,7 @@ def main():
     a("")
 
     # Power at the operating points that matter.
-    p200 = [p for p in point_rows if 0.9 * F_HI <= p[3] <= 1.1 * F_HI]
-    p10 = [p for p in point_rows if 0.9 * F_LO <= p[3] <= 1.1 * F_LO]
+    p10, p200 = grid["p10"], grid["p200"]
     if p200 and p10:
         a("  **Block current** (whole VCO: bias generator + ring + output buffer),")
         a("  at operating points within +/-10% of each band edge:")
@@ -453,7 +343,7 @@ def main():
             )
         a("")
 
-    overall = floor_pass and ceil_pass and overlap_pass and kvco_pass and not non_monotonic
+    overall = grid["overall"]
     failed = [
         name
         for name, ok in (
@@ -511,7 +401,7 @@ def main():
     a("    and `kvco_by_point.csv`, not against a single Kvco number. Within the")
     a(
         "    v1 band Kvco spans %s .. %s MHz/V across bands and corners."
-        % (mhz(min(p[4] for p in in_band)), mhz(k_in_max))
+        % (mhz(grid["k_in_min"]), mhz(k_in_max))
     )
     a("  - **#14 (supply sensitivity)**: static pushing table above; the transient")
     a("    numbers are in the supply record from `run_supply.sh`.")

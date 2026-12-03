@@ -2837,6 +2837,64 @@ def parse_graded_figure(quoted_raw, scale_raw, ctx, noun, verb):
     return parsed, scale
 
 
+def unpack_graded_row(cells, expected_cols, row_kind, ctx_kind, noun):
+    """Read one row of a grading table and find the section 5 row it grades.
+
+    Every grading table makes the same decisions about a row before its own
+    rule applies: it has the table's column count; its cells are read the
+    same way (the quoted figure, the record cell, the evidence file, the
+    expression -- `Reduction` or `Derivation` -- and the scale at the end);
+    the section 5 row it names exists; the row is now graded and the figure
+    as written is one of its graded values; and -- rule 3 -- the figure
+    appears verbatim in the section 5 row, so the two tables cannot drift
+    apart without a failure. That last failure does not abort the row: the
+    figure is still graded against the evidence below.
+
+    `row_kind`, `ctx_kind` and `noun` keep each table's own wording: the
+    first names the table in its column-count diagnostic, the second in the
+    `ctx` every later diagnostic of the row is prefixed with, the third in
+    rule 3's. The seven-column table carries one column the six-column ones
+    do not, the stated constant at `cells[5]`, which comes back as `extra`
+    -- None for the other two. Records the row in `graded_rows` and
+    `graded_values`. Returns (row_name, quoted_raw, quoted_plain,
+    record_cell, evidence_file, expr, extra, scale_raw, ctx, spec_cells,
+    spec_cited), or None after fail() has reported a short row or a row
+    naming no section 5 row.
+    """
+    if len(cells) < expected_cols:
+        fail("section 5.1 %s row has %d columns, expected %d: %r"
+             % (row_kind, len(cells), expected_cols, cells))
+        return None
+    row_name = normalize_row_name(cells[0])
+    quoted_raw = cells[1].strip()
+    record_cell = cells[2]
+    evidence_file = cells[3].strip().strip("`")
+    expr = cells[4].strip().strip("`")
+    extra = cells[5].strip().strip("`") if expected_cols == 7 else None
+    scale_raw = cells[expected_cols - 1].strip().strip("`")
+    ctx = "section 5.1 %s %s / %s" % (ctx_kind, row_name, quoted_raw)
+
+    if row_name not in spec_rows:
+        fail(
+            "%s: names a section 5 row that does not exist. Section 5's rows "
+            "are: %s" % (ctx, "; ".join(spec_row_order))
+        )
+        return None
+    graded_rows.add(row_name)
+    spec_cells, spec_cited = spec_rows[row_name]
+
+    quoted_plain = quoted_raw.strip("`").strip()
+    graded_values.setdefault(row_name, set()).add(quoted_plain)
+    if quoted_plain not in " || ".join(spec_cells[1:4]):
+        fail(
+            "%s: the %s does not appear in that section 5 row. Section 5.1 "
+            "and section 5 have drifted apart -- one of them was edited and "
+            "the other was not." % (ctx, noun)
+        )
+    return (row_name, quoted_raw, quoted_plain, record_cell, evidence_file,
+            expr, extra, scale_raw, ctx, spec_cells, spec_cited)
+
+
 graded_rows = set()
 graded_values = {}        # normalized row name -> {quoted figure as written}
 #: normalized row name -> {reduction text graded in the FIRST table}. Rule 8b
@@ -2847,37 +2905,12 @@ graded_reductions = {}
 checked = 0
 
 for cells in provenance:
-    if len(cells) < 6:
-        fail("section 5.1 provenance row has %d columns, expected 6: %r"
-             % (len(cells), cells))
+    row = unpack_graded_row(cells, 6, "provenance", "entry", "quoted value")
+    if row is None:
         continue
-    row_name = normalize_row_name(cells[0])
-    quoted_raw = cells[1].strip()
-    record_cell = cells[2]
-    evidence_file = cells[3].strip().strip("`")
-    reduction = cells[4].strip().strip("`")
-    scale_raw = cells[5].strip().strip("`")
-    ctx = "section 5.1 entry %s / %s" % (row_name, quoted_raw)
-
-    if row_name not in spec_rows:
-        fail(
-            "%s: names a section 5 row that does not exist. Section 5's rows "
-            "are: %s" % (ctx, "; ".join(spec_row_order))
-        )
-        continue
-    graded_rows.add(row_name)
-    spec_cells, spec_cited = spec_rows[row_name]
-
-    quoted_plain = quoted_raw.strip("`").strip()
-    graded_values.setdefault(row_name, set()).add(quoted_plain)
+    (row_name, quoted_raw, quoted_plain, record_cell, evidence_file,
+     reduction, _, scale_raw, ctx, spec_cells, spec_cited) = row
     graded_reductions.setdefault(row_name, set()).add(reduction)
-    haystack = " || ".join(spec_cells[1:4])
-    if quoted_plain not in haystack:
-        fail(
-            "%s: the quoted value does not appear in that section 5 row. "
-            "Section 5.1 and section 5 have drifted apart -- one of them was "
-            "edited and the other was not." % ctx
-        )
 
     evidence = collect_evidence(
         record_cell, evidence_file, spec_cells, spec_cited, ctx,
@@ -2928,36 +2961,13 @@ derived_checked = 0
 constants_used = set()
 
 for cells in derived_figures or []:
-    if len(cells) < 7:
-        fail("section 5.1 derived-figure row has %d columns, expected 7: %r"
-             % (len(cells), cells))
+    row = unpack_graded_row(
+        cells, 7, "derived-figure", "derived figure", "derived figure")
+    if row is None:
         continue
-    row_name = normalize_row_name(cells[0])
-    quoted_raw = cells[1].strip()
-    record_cell = cells[2]
-    evidence_file = cells[3].strip().strip("`")
-    derivation = cells[4].strip().strip("`")
-    constant_stated = cells[5].strip().strip("`")
-    scale_raw = cells[6].strip().strip("`")
-    ctx = "section 5.1 derived figure %s / %s" % (row_name, quoted_raw)
-
-    if row_name not in spec_rows:
-        fail(
-            "%s: names a section 5 row that does not exist. Section 5's rows "
-            "are: %s" % (ctx, "; ".join(spec_row_order))
-        )
-        continue
-    graded_rows.add(row_name)
-    spec_cells, spec_cited = spec_rows[row_name]
-
-    quoted_plain = quoted_raw.strip("`").strip()
-    graded_values.setdefault(row_name, set()).add(quoted_plain)
-    if quoted_plain not in " || ".join(spec_cells[1:4]):
-        fail(
-            "%s: the derived figure does not appear in that section 5 row. "
-            "Section 5.1 and section 5 have drifted apart -- one of them was "
-            "edited and the other was not." % ctx
-        )
+    (row_name, quoted_raw, quoted_plain, record_cell, evidence_file,
+     derivation, constant_stated, scale_raw, ctx, spec_cells,
+     spec_cited) = row
 
     parsed_derivation = DERIVATION.match(derivation)
     if parsed_derivation is None:
@@ -3072,35 +3082,12 @@ for cells in derived_figures or []:
 relative_checked = 0
 
 for cells in relative_figures:
-    if len(cells) < 6:
-        fail("section 5.1 relative-figure row has %d columns, expected 6: %r"
-             % (len(cells), cells))
+    row = unpack_graded_row(
+        cells, 6, "relative-figure", "relative figure", "relative figure")
+    if row is None:
         continue
-    row_name = normalize_row_name(cells[0])
-    quoted_raw = cells[1].strip()
-    record_cell = cells[2]
-    evidence_file = cells[3].strip().strip("`")
-    derivation = cells[4].strip().strip("`")
-    scale_raw = cells[5].strip().strip("`")
-    ctx = "section 5.1 relative figure %s / %s" % (row_name, quoted_raw)
-
-    if row_name not in spec_rows:
-        fail(
-            "%s: names a section 5 row that does not exist. Section 5's rows "
-            "are: %s" % (ctx, "; ".join(spec_row_order))
-        )
-        continue
-    graded_rows.add(row_name)
-    spec_cells, spec_cited = spec_rows[row_name]
-
-    quoted_plain = quoted_raw.strip("`").strip()
-    graded_values.setdefault(row_name, set()).add(quoted_plain)
-    if quoted_plain not in " || ".join(spec_cells[1:4]):
-        fail(
-            "%s: the relative figure does not appear in that section 5 row. "
-            "Section 5.1 and section 5 have drifted apart -- one of them was "
-            "edited and the other was not." % ctx
-        )
+    (row_name, quoted_raw, quoted_plain, record_cell, evidence_file,
+     derivation, _, scale_raw, ctx, spec_cells, spec_cited) = row
 
     parsed = RELATIVE.match(derivation)
     if parsed is None:

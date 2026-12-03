@@ -11,72 +11,43 @@ That separates the two things a migrated record can differ by: this test pins
 the *arithmetic*, so any difference a post-migration run shows is the
 *simulation*, and has to be explained as such.
 
+A second class pins the other side of the same contract: `testbench/
+analyze_stages.py`, which now replays a pre-migration CSV through that same
+reduction and wraps it in Markdown, must still emit each committed record's
+Result section byte for byte.
+
 Runs in the harness unit-test suite (`sim/selftest.sh` stage 1): no PDK, no
 ngspice, no network.
 """
 
 from __future__ import annotations
 
-import csv
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 TESTBENCH = SIM_DIR / "vco-tuning-range" / "testbench-stages"
+ANALYZE_STAGES = SIM_DIR / "vco-tuning-range" / "testbench" / "analyze_stages.py"
+CORNERS = SIM_DIR / "vco-tuning-range" / "corners"
+RECORDS = SIM_DIR / "vco-tuning-range" / "records"
 SUPERSEDED_RECORD = "20260731-180254-0a12e6c"
-STAGE_CSV = SIM_DIR / "vco-tuning-range" / "corners" / SUPERSEDED_RECORD / "stage_count.csv"
+STAGE_CSV = CORNERS / SUPERSEDED_RECORD / "stage_count.csv"
+#: Every record whose committed `stage_count.csv` the pre-migration analyzer
+#: reduced; `analyze_stages.py` must still reproduce each Result section.
+COMMITTED_RECORDS = ("20260731-100719-07f4b7b", SUPERSEDED_RECORD)
 
 sys.path.insert(0, str(SIM_DIR))
-from harness.derived import PointView, RunView, load_module  # noqa: E402
+from harness.derived import load_module  # noqa: E402
 
 
 def _load_derive():
     return load_module(TESTBENCH / "derive_stages.py")
 
 
-def _run_view_from_csv(derive, path: Path) -> RunView:
-    """Rebuild the harness's per-point view from the pre-migration CSV.
-
-    The pre-migration runner wrote one row per (corner, band, Vctrl, stage
-    count) with `fosc_hz = 0` for a ring that did not start; the harness's
-    shape is one *point* per (corner, band, Vctrl) carrying that point's three
-    rings as separate measurements, with a non-starting ring recorded as an
-    absent (`optional`) measurement rather than a zero. This translates the
-    former into the latter, which is exactly the shape change the migration
-    makes.
-    """
-    lines = [line for line in path.read_text().splitlines() if not line.startswith("#")]
-    grouped: dict[tuple, dict] = {}
-    for r in csv.DictReader(lines):
-        key = (r["bundle"], float(r["temp_c"]), float(r["vdd_v"]),
-               int(r["band"]), float(r["vctrl_v"]))
-        entry = grouped.setdefault(key, {})
-        n = int(r["nstage"])
-        f = float(r["fosc_hz"])
-        if f > 0:  # a zero is "did not oscillate" -> no measurement at all
-            entry["f%d" % n] = f
-        entry["i%d" % n] = float(r["isupply_a"])
-        entry["s%dhi" % n] = float(r["swing_hi_v"])
-        entry["s%dlo" % n] = float(r["swing_lo_v"])
-
-    points = []
-    for (bundle, temp_c, vdd, band, vctrl), meas in grouped.items():
-        view = PointView(
-            corner=bundle,
-            corner_id="%s_%gc_%.2fv_band%d_vc%g" % (bundle, temp_c, vdd, band, vctrl),
-            temp_c=temp_c,
-            vdd=vdd,
-            axes={"band": "band%d" % band, "vc": "vc%g" % vctrl},
-            params={"band": str(band), "vctrl": str(vctrl)},
-            measurements=meas,
-        )
-        # derive_point() runs before derive_tables() in a real run; replay that
-        # order so the derived columns are present for the reduction.
-        meas.update(derive.derive_point(view))
-        points.append(view)
-    return RunView(experiment="vco-tuning-range",
-                   measure_names=(), points=tuple(points))
+def _load_analyze_stages():
+    return load_module(ANALYZE_STAGES)
 
 
 class VcoStageCountReductionParity(unittest.TestCase):
@@ -85,7 +56,7 @@ class VcoStageCountReductionParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.d = _load_derive()
-        cls.view = _run_view_from_csv(cls.d, STAGE_CSV)
+        cls.view = _load_analyze_stages().run_view_from_csv(STAGE_CSV)
         cls.tables = {t.name: t for t in cls.d.derive_tables(cls.view)}
 
     def test_grid_shape(self):
@@ -146,6 +117,30 @@ class VcoStageCountReductionParity(unittest.TestCase):
         # ... and it costs the point none of its other measurements.
         self.assertIsNotNone(dead[0].get("f5"))
         self.assertIsNotNone(dead[0].get("i3"))
+
+
+class AnalyzeStagesRecordParity(unittest.TestCase):
+    """`analyze_stages.py` still emits each committed record's Result section.
+
+    The analyzer now delegates its reduction to `derive_stages.py` and keeps
+    only the Markdown wrapper; this pins the wrapper by running the script on
+    both committed `stage_count.csv` files and requiring its stdout to appear
+    verbatim in the record that was minted from it -- so the byte-for-byte
+    contract with the append-only evidence survives the deduplication.
+    """
+
+    def test_stdout_is_verbatim_in_each_committed_record(self):
+        for record in COMMITTED_RECORDS:
+            with self.subTest(record=record):
+                csv_path = CORNERS / record / "stage_count.csv"
+                result = subprocess.run(
+                    [sys.executable, ANALYZE_STAGES, csv_path],
+                    capture_output=True,
+                    check=True,
+                )
+                self.assertIn(
+                    result.stdout.decode(), (RECORDS / ("%s.md" % record)).read_text()
+                )
 
 
 if __name__ == "__main__":

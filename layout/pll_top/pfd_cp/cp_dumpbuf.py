@@ -153,13 +153,14 @@ from typing import Iterable, Sequence
 from . import cp_array, devgen, netcheck
 
 try:
-    from .. import _canvas
+    from .. import _canvas, _drc
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
     # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
     # own top-level package, one level short of "..").
     import _canvas
+    import _drc
 
 TOP_CELL = "cp_dumpbuf"
 
@@ -171,8 +172,8 @@ _EXTRA_LAYER = _canvas._EXTRA_LAYER  # shared, issue #666
 
 # --- Metal2/Metal3/Via routing margins -- identical values (and citation)
 # to layout/pll_top/lock_detector/primitives.py's own riser constants. ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b min is ~0 um; headroom for the enclosing metal pad
 METAL2_WIRE_WIDTH_UM = 0.34  # > M2.1's 0.28 min
 METAL3_WIRE_WIDTH_UM = 0.34  # > M3.1's 0.28 min
@@ -786,7 +787,7 @@ def build(outdir: Path | None = None) -> DumpBufCell:
     footprint_y0 = ROW_Y_N - devgen.NWELL_MARGIN_UM
     footprint_y1 = tracks._next_y  # noqa: SLF001 -- top of the last routed track
 
-    return DumpBufCell(
+    cell = DumpBufCell(
         canvas=canvas,
         footprint=(footprint_x0, footprint_y0, footprint_x1, footprint_y1),
         pins=pins,
@@ -795,38 +796,30 @@ def build(outdir: Path | None = None) -> DumpBufCell:
         mp12_x_centers=mp12_x_centers,
         net_pads=net_pads,
     )
+    if outdir is not None:
+        outdir = Path(outdir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        cell.write_gds(outdir / f"{TOP_CELL}.gds")
+    return cell
 
 
-def main() -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    default_outdir = Path(__file__).resolve().parents[2] / "evidence" / "cp-dumpbuf-layout" / "work"
-    parser.add_argument("--outdir", default=str(default_outdir))
-    parser.add_argument(
-        "--no-netcheck",
-        action="store_true",
-        help="skip the Metal1-3 connectivity check (see netcheck.py)",
-    )
-    args = parser.parse_args()
-    outdir = Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    cell = build()
-    gds_path = outdir / f"{TOP_CELL}.gds"
-    cell.write_gds(gds_path)
-    x0, y0, x1, y1 = cell.footprint
-    print(f"wrote {gds_path}")
-    print(f"footprint: {x1 - x0:.3f} x {y1 - y0:.3f} um ({(x1 - x0) * (y1 - y0):.2f} um^2)")
+def _report_extra(cell: DumpBufCell) -> None:
     print(f"isolated well box: {cell.isolated_well_box}")
     for other in cell.other_well_boxes:
         gap = well_separation_um(cell.isolated_well_box, other)
         print(f"  clearance from other well {other}: {gap:.3f} um")
     print(f"MP1/MP2 finger x-centers: {cell.mp12_x_centers}")
-    if args.no_netcheck:
-        return 0
-    report = netcheck.check_gds(gds_path, TOP_CELL, netcheck.pad_probe_points(cell.probe_pads()))
-    print(report.summary())
-    return 0 if report.ok else 1
+
+
+def main() -> int:
+    return netcheck.run_cli(
+        build,
+        TOP_CELL,
+        "cp-dumpbuf-layout",
+        description=__doc__,
+        report_extra=_report_extra,
+        literal_outdir=False,
+    )
 
 
 if __name__ == "__main__":

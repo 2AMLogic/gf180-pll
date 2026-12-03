@@ -155,7 +155,7 @@ from functools import partial
 from typing import ClassVar, Sequence
 
 try:
-    from .. import _canvas, _drc
+    from .. import _canvas, _drc, _layers
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
@@ -163,41 +163,31 @@ except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # own top-level package, one level short of "..").
     import _canvas
     import _drc
+    import _layers
 
-# --- GDS layers, gf180mcuD (identical citation/values to
-# pfd_cp/devgen.py's own LAYER table -- confirmed against
-# libs.tech/klayout/drc/rule_decks/layers_def.drc's get_polygons() calls). ---
-LAYER = {
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "contact": (33, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "nwell": (21, 0),
-    "metal1": (34, 0),
-    # The *pin/label* purpose of Metal1 -- NOT the drawing datatype above.
-    # gf180mcu's own official LVS deck reads top-level net names from here
-    # (``libs.tech/klayout/lvs/rule_decks/layers_definitions.lvs``:
-    # ``metal1_label = labels(34, 10)``, then
-    # ``general_connections.lvs``: ``connect(metal1_con, metal1_label)``) --
-    # a text dropped on (34, 0) instead (the mistake this module avoids) is
-    # invisible to that connectivity step, so a net "labelled" there is
-    # still extracted as an anonymous node under LVS.
-    "metal1_label": (34, 10),
+# --- GDS layers, gf180mcuD: the shared ``_layers.py`` table, which carries
+# the PDK citation and the ``metal1_label`` pin-purpose note. ---
+LAYER = _layers.subset(
+    "comp",
+    "poly2",
+    "contact",
+    "nplus",
+    "pplus",
+    "nwell",
+    "metal1",
+    "metal1_label",
     # Metal2/Via1/Via2/Metal3. Via1/Metal2 are used by
     # :func:`build_row_cell`'s own strap/track routing (issue #307) and by
     # the composite-macro routing fabric (:func:`route_net`/
     # :class:`NetTracks`, issue #308's ``dff_tg_3v3``); Via2/Metal3 only by
     # the latter. No single-column ``build_stack_cell()`` leaf cell (issue
     # #306) draws on any of them, so those cells' generated GDS is unchanged
-    # by either addition. Same (layer, datatype) values as
-    # ``pfd_cp/rowgen.py``/``lock_detector/primitives.py``, both already
-    # DRC-clean on this deck.
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-}
+    # by either addition.
+    "via1",
+    "metal2",
+    "via2",
+    "metal3",
+)
 
 # --- Derived generator margins (deck minimum + explicit headroom) -- values
 # identical to pfd_cp/devgen.py's/vco/primitives.py's own proven-DRC-clean
@@ -231,9 +221,12 @@ METAL1_WIRE_WIDTH_UM = 0.28  # > M1.1's 0.23 min
 # identical to ``lock_detector/primitives.py``'s own proven-DRC-clean
 # routing fabric (see that module's docstring for the full per-rule
 # citation); repeated, not imported, per this package's "each full-custom
-# leaf-cell family owns its own generator" convention. ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+# leaf-cell family owns its own generator" convention. V1.1/V2.1's via sizes
+# are the one exception, exactly as CO.1 is above (issue #1140): the PDK
+# pins them as min *and* max, so they are bound from ``_drc.py`` rather than
+# repeated. ---
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b min is ~0 um; headroom for the enclosing metal pad
 METAL2_WIRE_WIDTH_UM = 0.34  # > M2.1's 0.28 min
 METAL3_WIRE_WIDTH_UM = 0.34  # > M3.1's 0.28 min

@@ -38,40 +38,44 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: GDS (layer, datatype) of every layer this package reads or draws.
-LAYER: dict[str, tuple[int, int]] = {
-    "nwell": (21, 0),
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "pplus": (31, 0),
-    "nplus": (32, 0),
-    "contact": (33, 0),
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "via3": (40, 0),
-    "via4": (41, 0),
-    "metal3": (42, 0),
-    "metal4": (46, 0),
-    "fusetop": (75, 0),
-    "metal5": (81, 0),
-    "res_mk": (110, 5),
-}
+try:
+    from .. import _layers
+except ImportError:  # this package's own dir (not its "pll_top" parent) is the
+    # sys.path root under layout/tests's flat-import convention (see
+    # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
+    # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
+    # own top-level package, one level short of "..").
+    import _layers
 
-#: Pin-purpose (text) datatype of each metal, per the PDK layer map
-#: (``libs.tech/klayout/tech/gf180mcu.map``: ``MetalN PIN <layer> 10``).
-LABEL_LAYER: dict[str, tuple[int, int]] = {
-    "metal1": (34, 10),
-    "metal2": (36, 10),
-    "metal3": (42, 10),
-    "metal4": (46, 10),
-    "metal5": (81, 10),
-}
+#: GDS (layer, datatype) of every layer this package reads or draws, from
+#: the shared ``_layers.py`` table.
+LAYER: dict[str, tuple[int, int]] = _layers.subset(
+    "nwell",
+    "comp",
+    "poly2",
+    "pplus",
+    "nplus",
+    "contact",
+    "metal1",
+    "via1",
+    "metal2",
+    "via2",
+    "via3",
+    "via4",
+    "metal3",
+    "metal4",
+    "fusetop",
+    "metal5",
+    "res_mk",
+)
 
 METALS = ("metal1", "metal2", "metal3", "metal4", "metal5")
 #: via layer between METALS[i] and METALS[i + 1]
 VIAS = ("via1", "via2", "via3", "via4")
+
+#: Pin-purpose (text) datatype of each metal, keyed by the metal's own name
+#: (``libs.tech/klayout/tech/gf180mcu.map``: ``MetalN PIN <layer> 10``).
+LABEL_LAYER: dict[str, tuple[int, int]] = {m: _layers.LAYERS[f"{m}_label"] for m in METALS}
 
 
 def db():

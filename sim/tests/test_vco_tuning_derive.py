@@ -14,7 +14,7 @@ in `corners/20260731-175947-0a12e6c/vco_tuning.csv` -- through the new
 identical. Any difference in a post-migration run is therefore an electrical
 difference, not an arithmetic one.
 
-It does that twice, over two entry points, because they fail differently:
+The parity tests exercise three entry points.
 
 - `VcoTuningReductionParity` calls `reduce_grid()` on the flat rows read
   straight out of the CSV. That pins the *arithmetic*.
@@ -26,6 +26,8 @@ It does that twice, over two entry points, because they fail differently:
   them. A reduction that computes every number correctly and then puts them in
   the wrong column, cites the wrong corner or drops a note is a corrupted
   record, and only the second path sees it.
+- `VcoTuningAnalyzerParity` runs the legacy CLI and compares its CSV files
+  and stderr verdict against the superseded sweep.
 
 Runs in the harness unit-test suite (`sim/selftest.sh` stage 1): no PDK, no
 ngspice, no network.
@@ -35,7 +37,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -111,6 +115,27 @@ def _run_view_from_csv(derive, path: Path) -> RunView:
         points.append(view)
     return RunView(experiment="vco-tuning-range",
                    measure_names=(), points=tuple(points))
+
+
+class VcoTuningAnalyzerParity(unittest.TestCase):
+    def test_csv_tables_and_verdict_match_superseded_sweep(self):
+        with tempfile.TemporaryDirectory() as outdir:
+            result = subprocess.run(
+                [sys.executable, TESTBENCH / "analyze.py", SWEEP_CSV, outdir],
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                result.stderr,
+                b"VERDICT floor=True ceiling=True overlap=True kvco_selected=True "
+                b"kvco_anyband=False monotonic=True overall=True\n",
+            )
+            for name in ("kvco_by_point.csv", "kvco_by_band.csv"):
+                with self.subTest(file=name):
+                    self.assertEqual(
+                        (Path(outdir) / name).read_bytes(),
+                        (SWEEP_CSV.parent / name).read_bytes(),
+                    )
 
 
 class VcoTuningReductionParity(unittest.TestCase):
@@ -589,6 +614,77 @@ class VcoTuningSubsetGridDoesNotCrash(unittest.TestCase):
         self.assertEqual(len(tables["kvco_summary"].rows), 3)
         self.assertEqual(len(tables["band_edge_margin"].rows), 2)
         self.assertTrue(tables["acceptance_checks"].rows)
+
+
+class VcoTuningCheck4aSelectsTheLowestBracketingBand(unittest.TestCase):
+    """Regression for #1139: check 4a takes the *lowest* band that reaches the
+    target, never the band with the smallest interpolated Kvco.
+
+    Two synthetic monotonic curves at one corner. B0 climbs to 130 MHz with a
+    steep last segment; B1 covers 20-200 MHz at a flat 100 MHz/V. Every target
+    B0 reaches from 35 MHz up is also reached by B1 at 100 MHz/V, so a reducer
+    that collects every eligible band and keeps the minimum Kvco reports
+    100 MHz/V and passes -- while the band the configuration rule actually
+    selects (B0, the lowest code that reaches 100 MHz) presents 285.8 MHz/V
+    there, nearly twice DR-001's ceiling. The archived grid the parity classes
+    replay never separates the two rules (both pick the same band at all
+    63 x 9 corner/target pairs); this fixture does.
+    """
+
+    CORNER = ("typical", 27.0, 3.30)
+    #: band -> f at each of `derive.VCTRLS`, in MHz; every point at 1 uA.
+    CURVES = {0: (5, 10, 15, 20, 25, 30, 130), 1: (20, 50, 80, 110, 140, 170, 200)}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = _load_derive()
+        cls.rows = [
+            {"corner": cls.CORNER, "band": b, "vctrl": v, "f": f * 1e6, "i": 1e-6}
+            for b, fs in sorted(cls.CURVES.items())
+            for v, f in zip(cls.d.VCTRLS, fs)
+        ]
+        cls.r = cls.d.reduce_grid(cls.rows)
+
+    def test_fixture_is_one_where_the_two_rules_diverge(self):
+        """B1 reaches 100 MHz too, and its whole curve stays under the ceiling."""
+        d, r = self.d, self.r
+        b1 = r["per_band"][(self.CORNER, 1)]
+        self.assertLessEqual(b1["flo"], 100e6)
+        self.assertGreaterEqual(b1["fhi"], 100e6)
+        self.assertLessEqual(b1["kmax"], d.KVCO_MAX)
+        self.assertEqual(r["unreachable"], [])
+
+    def test_check4a_selects_b0_at_100_mhz_and_fails(self):
+        d, r = self.d, self.r
+        self.assertEqual(r["cfg_c"], self.CORNER)
+        self.assertEqual(r["cfg_ft"], 100e6)
+        self.assertEqual(r["cfg_b"], 0)
+        self.assertEqual("%.2f" % r["cfg_v"], "2.61")
+        self.assertEqual(d.mhz(r["k_cfg_max"]), "285.8")
+        self.assertFalse(r["kvco_pass"])
+
+    def test_overall_fails_on_check4a_alone(self):
+        r = self.r
+        self.assertTrue(r["floor_pass"])
+        self.assertTrue(r["ceil_pass"])
+        self.assertTrue(r["overlap_pass"])
+        self.assertEqual(r["non_monotonic"], [])
+        self.assertFalse(r["overall"])
+
+    def test_acceptance_table_reports_the_fail(self):
+        run = _run_view_from_rows(self.d, self.rows)
+        tables = {t.name: t for t in self.d.derive_tables(run)}
+        self.assertEqual(
+            [row for row in tables["acceptance_checks"].rows if row[0] == "4a"],
+            [("4a",
+              "Kvco under the fixed-filter ceiling at the band a correct "
+              "configuration selects",
+              "typical/27C/3.30V, target 100 MHz -> B0 @ 2.61 V", "285.8 MHz/V",
+              "<= 150 MHz/V", "**FAIL**")],
+        )
+        notes = tables["acceptance_checks"].notes
+        self.assertEqual(notes[0], "**Overall: FAIL.**")
+        self.assertIn("Failing check(s): Kvco ceiling at the selected band (4a).", notes)
 
 
 class VcoTuningTightband1CopyParity(unittest.TestCase):

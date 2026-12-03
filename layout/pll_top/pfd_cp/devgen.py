@@ -118,7 +118,7 @@ from functools import partial
 from typing import ClassVar, Sequence
 
 try:
-    from .. import _canvas, _drc
+    from .. import _canvas, _drc, _layers
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention (see
     # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
@@ -126,36 +126,27 @@ except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # own top-level package, one level short of "..").
     import _canvas
     import _drc
+    import _layers
 
-# --- GDS layers, gf180mcuD (confirmed against
-# libs.tech/klayout/drc/rule_decks/layers_def.drc's get_polygons() calls --
-# identical citation to vco/primitives.py's own LAYER table). ---
-LAYER = {
-    "comp": (22, 0),
-    "poly2": (30, 0),
-    "contact": (33, 0),
-    "nplus": (32, 0),
-    "pplus": (31, 0),
-    "nwell": (21, 0),
-    "metal1": (34, 0),
-    # The *pin/label* purpose of Metal1 -- NOT the drawing datatype above.
-    # gf180mcu's own official LVS deck reads top-level net names from here
-    # (``libs.tech/klayout/lvs/rule_decks/layers_definitions.lvs``:
-    # ``metal1_label = labels(34, 10)``, then
-    # ``general_connections.lvs``: ``connect(metal1_con, metal1_label)``) --
-    # a text dropped on (34, 0) instead (the mistake this module avoids) is
-    # invisible to that connectivity step, so a net "labelled" there is
-    # still extracted as an anonymous node under LVS.
-    "metal1_label": (34, 10),
-    # The same pin/label purpose one level up (``metal2_label = labels(36,
-    # 10)``; ``connect(metal2_con, metal2_label)``). An assembler whose
+# --- GDS layers, gf180mcuD: the shared ``_layers.py`` table, which carries
+# the PDK citation and the ``metalN_label`` pin-purpose note. ---
+LAYER = _layers.subset(
+    "comp",
+    "poly2",
+    "contact",
+    "nplus",
+    "pplus",
+    "nwell",
+    "metal1",
+    "metal1_label",
+    # The same pin/label purpose one level up. An assembler whose
     # boundary-pin geometry for a net is a *Metal2* bus rather than a Metal1
     # pad must label it here: a text dropped on 34/10 over a Metal2 bus
     # attaches to whatever unrelated Metal1 happens to lie under that point,
     # naming the wrong net (issue #440 -- ``pfd_cp``'s own UP/DN pins landed
     # on ``pfd``'s ``RB`` bus this way, which extracted as ``DN,UP``).
-    "metal2_label": (36, 10),
-}
+    "metal2_label",
+)
 
 # --- Derived generator margins (deck minimum + explicit headroom) -- values
 # identical to vco/primitives.py's own proven-DRC-clean constants; see that

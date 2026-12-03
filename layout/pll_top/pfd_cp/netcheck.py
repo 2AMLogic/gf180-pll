@@ -47,20 +47,24 @@ share a metal component, they are shorted no matter what the devices do.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Protocol, TypeVar
 
-#: The routing stack this module extracts. Layer numbers are the same
-#: gf180mcuD ``layers_def.drc`` values ``devgen.LAYER`` and
-#: ``cp_array._EXTRA_LAYER`` already cite.
-METAL_LAYERS: dict[str, tuple[int, int]] = {
-    "metal1": (34, 0),
-    "via1": (35, 0),
-    "metal2": (36, 0),
-    "via2": (38, 0),
-    "metal3": (42, 0),
-}
+try:
+    from .. import _layers
+except ImportError:  # this package's own dir (not its "pll_top" parent) is the
+    # sys.path root under layout/tests's flat-import convention (see
+    # floorplan/skeleton.py and layout/tests/_env.py's sys.path.insert of
+    # ".../pll_top" -- "vco"/"lock_detector"/"pfd_cp" are then each their
+    # own top-level package, one level short of "..").
+    import _layers
+
+#: The routing stack this module extracts, from the shared ``_layers.py``
+#: table -- the same pairs ``devgen.LAYER`` and ``cp_array._EXTRA_LAYER``
+#: draw from.
+METAL_LAYERS: dict[str, tuple[int, int]] = _layers.subset("metal1", "via1", "metal2", "via2", "metal3")
 
 #: Which two metal layers each via joins.
 VIA_CONNECTS: tuple[tuple[str, str, str], ...] = (
@@ -181,3 +185,56 @@ def pad_probe_points(
         net: [((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) for b in boxes]
         for net, boxes in pads.items()
     }
+
+
+class _CompositeLayout(Protocol):
+    footprint: tuple[float, float, float, float]
+
+    def probe_pads(self) -> Mapping[str, Iterable[tuple[float, float, float, float]]]: ...
+
+
+_Layout = TypeVar("_Layout", bound=_CompositeLayout)
+
+
+def run_cli(
+    build: Callable[[Path], _Layout],
+    top_cell: str,
+    evidence_subdir: str,
+    *,
+    description: str | None,
+    report_extra: Callable[[_Layout], None],
+    reference_netlist: Callable[[], str] | None = None,
+    literal_outdir: bool = True,
+) -> int:
+    """Build a composite cell, print its layout report, and check its GDS connectivity."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=description)
+    default_outdir = Path(__file__).resolve().parents[2] / "evidence" / evidence_subdir / "work"
+    parser.add_argument("--outdir", type=Path, default=default_outdir)
+    parser.add_argument(
+        "--no-netcheck",
+        action="store_true",
+        help="skip the Metal1-3 connectivity check (see netcheck.py)",
+    )
+    args = parser.parse_args()
+    outdir = args.outdir
+    layout = build(outdir)
+    gds_path = outdir / f"{top_cell}.gds"
+    # Preserve the original CLI spelling for --outdir . ("./cell.gds" or "cell.gds").
+    written = [f"{outdir}/{gds_path.name}" if literal_outdir else str(gds_path)]
+    if reference_netlist is not None:
+        netlist_path = outdir / f"{top_cell}.spice"
+        netlist_path.write_text(reference_netlist())
+        written.append(str(netlist_path))
+    for path in written:
+        print(f"wrote {path}")
+    x0, y0, x1, y1 = layout.footprint
+    width, height = x1 - x0, y1 - y0
+    print(f"footprint: {width:.3f} x {height:.3f} um  ({width * height:.2f} um^2)")
+    report_extra(layout)
+    if args.no_netcheck:
+        return 0
+    report = check_gds(gds_path, top_cell, pad_probe_points(layout.probe_pads()))
+    print(report.summary())
+    return 0 if report.ok else 1

@@ -216,11 +216,12 @@ from typing import Mapping, Sequence
 from . import cp_leg_n, cp_leg_p, devgen, netcheck
 
 try:
-    from .. import _canvas
+    from .. import _canvas, _drc
 except ImportError:  # this package's own dir (not its "pll_top" parent) is the
     # sys.path root under layout/tests's flat-import convention -- see
     # cp_dumpbuf.py's own identical try/except for the full citation.
     import _canvas
+    import _drc
 
 TOP_CELL = "cp_array"
 
@@ -231,8 +232,8 @@ _EXTRA_LAYER = _canvas._EXTRA_LAYER  # shared, issue #666
 
 # --- Metal2/Metal3/Via routing margins -- identical values/citation to
 # cp_dumpbuf.py's own (in turn from lock_detector/primitives.py). ---
-VIA1_SIZE_UM = 0.26  # V1.1 min/max
-VIA2_SIZE_UM = 0.26  # V2.1 min/max
+VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 min/max
+VIA2_SIZE_UM = _drc.VIA_SIZE_UM  # V2.1 min/max
 VIA_ENCLOSURE_UM = 0.09  # V1.3a/V2.3b min is ~0 um; headroom for the enclosing metal pad
 METAL2_WIRE_WIDTH_UM = 0.34  # > M2.1's 0.28 min
 METAL3_WIRE_WIDTH_UM = 0.34  # > M3.1's 0.28 min
@@ -1308,35 +1309,18 @@ def build(outdir: Path | None = None) -> CpArrayLayout:
     return layout
 
 
-def main() -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    default_outdir = Path(__file__).resolve().parents[2] / "evidence" / "cp-array-proof" / "work"
-    parser.add_argument("--outdir", default=str(default_outdir))
-    parser.add_argument(
-        "--no-netcheck",
-        action="store_true",
-        help="skip the Metal1-3 connectivity check (see netcheck.py)",
-    )
-    args = parser.parse_args()
-    outdir = Path(args.outdir)
-    layout = build(outdir)
-    x0, y0, x1, y1 = layout.footprint
-    print(f"wrote {outdir}/{TOP_CELL}.gds")
-    print(f"footprint: {x1 - x0:.3f} x {y1 - y0:.3f} um  ({(x1 - x0) * (y1 - y0):.2f} um^2)")
+def _report_extra(layout: CpArrayLayout) -> None:
     print(f"N array leg centres: {layout.n_leg_centers}")
     print(f"P array leg centres: {layout.p_leg_centers}")
     print(f"N side bbox: {layout.n_side_bbox}")
     print(f"P side bbox: {layout.p_side_bbox}")
     print(f"pins: {sorted(layout.pins)}")
-    if args.no_netcheck:
-        return 0
-    report = netcheck.check_gds(
-        outdir / f"{TOP_CELL}.gds", TOP_CELL, netcheck.pad_probe_points(layout.probe_pads())
+
+
+def main() -> int:
+    return netcheck.run_cli(
+        build, TOP_CELL, "cp-array-proof", description=__doc__, report_extra=_report_extra
     )
-    print(report.summary())
-    return 0 if report.ok else 1
 
 
 if __name__ == "__main__":
