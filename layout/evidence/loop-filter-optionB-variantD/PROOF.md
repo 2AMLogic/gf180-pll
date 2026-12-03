@@ -48,8 +48,8 @@ No `(0, 0)` boundary shape, no `(62, 0)` resistor marker, no `(55, 0)` `dualgate
 | KLayout application binary | **0.30.12** (`/usr/bin/klayout`) -- off the pin, see below |
 | PV python | a throwaway venv inside the evidence scratch tree: `klayout` 0.30.14 + `docopt` 0.6.2 |
 | `loop_filter.gds` sha256 | `ffbaecd807cbc231539088452814f912e15cf0feb14b96cdc4528a7f922237e3` (the GDS header carries a write time, so a rebuild differs in bytes; geometry identity is what `layout/harness/reproduce.py` checks -- this file is registered there, generator default) |
-| `loop_filter.spice` sha256 | `fd79953634bf2e210802b7df906e91f76282248805f9c9eab7be4341067b3289d` (flat LVS reference, `block.reference_netlist()`) |
-| Run date | 2026-12-03, 18:59-19:00 UTC, on a Loom AWS worker |
+| `loop_filter.spice` sha256 | `fd79953634bf2e210802b7df906e91f76282248805f9c9eab7be4341067b3289` (flat LVS reference, `block.reference_netlist()`) |
+| Run date | 2026-12-03, 18:59-19:00 UTC. The three controls were repeated at 22:15 UTC with hashed inputs. |
 
 ## Foundry DRC -- variant D, deck as shipped
 
@@ -144,16 +144,13 @@ comparison mode (DR-043), unchanged here.
 
 ### Negative controls -- each must mismatch, and does
 
-The faulty copies are made from the committed GDS by one committed, tested command
-(`layout/pll_top/loop_filter/faults.py`, which locates each target from the file
-and refuses to write a copy if it is not found exactly once):
-
-```
-cd layout && python3 -m pll_top.loop_filter.faults --gds evidence/loop-filter-optionB-variantD/loop_filter.gds --fault <fault> --out <scratch>/loop_filter_<fault>.gds
-```
-
-Each control directory carries the command's own JSON record (`fault.json`), the
-deck's extracted netlist (`loop_filter_<fault>.cir`) and its log.
+Each control directory contains the original mutation record, extracted netlist
+and deck log. The original records identify the mutated GDS by path only.
+Each `replay/` directory contains a fresh stock-deck log, extracted netlist and
+`fault.json` with the SHA-256 of the committed source and the exact mutated GDS
+read by LVS. All three replays produced the electrical results in the table.
+The injector probes both target terminals before and after each edit, and writes
+the control GDS with zeroed timestamps so its digest can be reproduced.
 
 | Control (`--fault`) | Mutation | What the stock deck extracted | Verdict |
 |---|---|---|---|
@@ -174,7 +171,7 @@ repository pins (`KNOWN_GOOD_KLAYOUT_VERSION` in `layout/harness/env.py`), becau
 no 0.28.16 binary exists on the capturing host: v0.28.16 has no GitHub release
 asset; conda-forge, Debian and Ubuntu never shipped that version; building it needs
 Qt development packages the host rules forbid installing. Per the pin rule in
-`layout/lib/check-layout-status-claims.sh`, the five LVS logs are listed in its
+`layout/lib/check-layout-status-claims.sh`, the five original LVS logs and three replay logs are listed in its
 `OFF_PIN_DISCLOSED`. The DRC logs carry no version stamp in the pinned deck's
 direct-run format and are not graded by that rule; their engine is stated here.
 
@@ -213,14 +210,34 @@ does not claim it has.
 
 ## Reproduce
 
-```
+Run from the repository root in Bash. Set `LAYOUT_PV_PYTHON` to the absolute path
+of a Python interpreter with `klayout==0.30.14` and `docopt==0.6.2`. The
+commands below use the installed variant-D PDK and write all new files to scratch.
+
+```bash
+set -euo pipefail
 cd layout
-python3 -m pll_top.loop_filter.block --outdir evidence/loop-filter-optionB-variantD --reference-netlist --check-connectivity
-cd ..
-export LAYOUT_PV_PYTHON=<a python with `klayout` and `docopt` importable>
-python3 layout/run_pv.py check-env
-python3 layout/run_pv.py drc layout/evidence/loop-filter-optionB-variantD/loop_filter.gds --top loop_filter --run-dir <scratch>/drc --offgrid
-python3 layout/run_pv.py lvs layout/evidence/loop-filter-optionB-variantD/loop_filter.gds layout/evidence/loop-filter-optionB-variantD/loop_filter.spice --top loop_filter --run-dir <scratch>/lvs
+scratch=$(mktemp -d)
+evidence=evidence/loop-filter-optionB-variantD
+export GF180_PDK_ROOT="${GF180_PDK_ROOT:-$HOME/.ciel/gf180mcuD}"
+"$LAYOUT_PV_PYTHON" run_pv.py check-env
+(cd "$evidence" && grep -E '  (loop_filter\.|\.\./|lvs-variant-D-before-class-fix/)' hashes.txt | sha256sum -c -)
+grep '  libs.tech/' "$evidence/hashes.txt" | (cd "$GF180_PDK_ROOT" && sha256sum -c -)
+
+"$LAYOUT_PV_PYTHON" -m pll_top.loop_filter.block --outdir "$scratch/build" --reference-netlist --check-connectivity
+cmp "$scratch/build/loop_filter.spice" "$evidence/loop_filter.spice"
+"$LAYOUT_PV_PYTHON" run_pv.py drc "$evidence/loop_filter.gds" --top loop_filter --run-dir "$scratch/drc" --offgrid
+"$LAYOUT_PV_PYTHON" run_pv.py lvs "$evidence/loop_filter.gds" "$evidence/loop_filter.spice" --top loop_filter --run-dir "$scratch/lvs"
+
+for fault in open-link open-vctrl-landing short-mim-plates; do
+    gds="loop_filter_$fault.gds"
+    "$LAYOUT_PV_PYTHON" -m pll_top.loop_filter.faults --gds "$evidence/loop_filter.gds" --fault "$fault" --out "$scratch/$gds"
+    grep -F "  $gds" "$evidence/hashes.txt" | (cd "$scratch" && sha256sum -c -)
+    rc=0
+    "$LAYOUT_PV_PYTHON" run_pv.py lvs "$scratch/$gds" "$evidence/loop_filter.spice" --top loop_filter --run-dir "$scratch/lvs-$fault" || rc=$?
+    test "$rc" -eq 1
+    grep -F "Netlists don't match" "$scratch/lvs-$fault/lvs.stdout.log"
+done
 ```
 
 A rebuild of the GDS differs from the committed file in its header timestamp only;

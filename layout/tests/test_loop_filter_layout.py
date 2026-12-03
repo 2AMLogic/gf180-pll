@@ -49,6 +49,7 @@ wheel. The foundry DRC/LVS runs are recorded in
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -446,10 +447,65 @@ class GdsFaultInjectorsTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_open_link_cuts_the_chain(self):
-        out = self.tmp / "open.gds"
-        faults.inject_open_link(self.gds, out)
-        self.assertFalse(netcheck.check_topology(out).ok)
-        self.assertIn("NR2", netcheck.check_probes(out, self.result.probes).opens)
+        for net in ("NR1", "NR2", "NR3"):
+            with self.subTest(net=net):
+                out = self.tmp / f"{net}-open.gds"
+                faults.inject_open_link(self.gds, out, net)
+                self.assertIn(net, netcheck.check_probes(out, self.result.probes).opens)
+
+    def test_open_link_rejects_supply_and_ambiguous_chain_targets(self):
+        def duplicate_label(layout, top, db):
+            labels = top.shapes(layout.layer(*prim.LAYER["metal1_label"]))
+            labels.insert(next(s.text for s in labels.each() if s.text.string == "NR2"))
+
+        def duplicate_bar(layout, top, db):
+            metal = top.shapes(layout.layer(*prim.LAYER["metal1"]))
+            metal.insert(_box(db, 193.4, 112.34, 199.4, 112.8))
+
+        cases = (
+            (self.gds, "VSS"),
+            (_mutate(self.gds, self.tmp / "two-labels.gds", duplicate_label), "NR2"),
+            (_mutate(self.gds, self.tmp / "two-bars.gds", duplicate_bar), "NR2"),
+        )
+        for src, net in cases:
+            with self.subTest(src=src, net=net):
+                out = self.tmp / f"{src.stem}-rejected.gds"
+                with self.assertRaises(faults.FaultInjectionError):
+                    faults.inject_open_link(src, out, net)
+                self.assertFalse(out.exists())
+
+    def test_open_link_rejects_a_parallel_connection_between_the_pads(self):
+        def bypass(layout, top, db):
+            # Overlap both NR2 pads at their upper edge, clear of the label.
+            top.shapes(layout.layer(*prim.LAYER["metal1"])).insert(_box(db, 194, 112.7, 199, 113.1))
+
+        src = _mutate(self.gds, self.tmp / "bypass.gds", bypass)
+        out = self.tmp / "bypass-output.gds"
+        self.assertTrue(netcheck.check_topology(src).ok)
+        with self.assertRaises(faults.FaultInjectionError):
+            faults.inject_open_link(src, out)
+        self.assertFalse(out.exists())
+
+    def test_open_vctrl_landing_ignores_an_unrelated_higher_via(self):
+        def add_via(layout, top, db):
+            top.shapes(layout.layer(*prim.LAYER["via3"])).insert(_box(db, 1, 120, 1.26, 120.26))
+
+        src = _mutate(self.gds, self.tmp / "extra-via.gds", add_via)
+        self.assertTrue(netcheck.check_topology(src).ok)
+        out = self.tmp / "landing-open.gds"
+        faults.inject_open_vctrl_landing(src, out)
+        self.assertIn("VCTRL", netcheck.check_probes(out, self.result.probes).opens)
+
+    def test_short_mim_plates_rejects_an_offset_bridge(self):
+        def bridge(layout, top, db):
+            top.shapes(layout.layer(*prim.LAYER["via4"])).insert(_box(db, 194.875, 121.57, 195.135, 121.83))
+
+        src = _mutate(self.gds, self.tmp / "offset-bridge.gds", bridge)
+        self.assertIn(("VCTRL", "VSS"), netcheck.check_topology(src).shorts)
+        out = self.tmp / "already-shorted.gds"
+        with self.assertRaises(faults.FaultInjectionError):
+            faults.inject_short_mim_plates(src, out)
+        self.assertFalse(out.exists())
 
     def test_open_vctrl_landing_floats_the_mim_bottom_plate(self):
         out = self.tmp / "openvctrl.gds"
@@ -484,8 +540,10 @@ class GdsFaultInjectorsTests(unittest.TestCase):
         with contextlib.redirect_stdout(printed):
             rc = faults.main(["--gds", str(self.gds), "--fault", "open-link", "--out", str(out)])
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(printed.getvalue())["fault"], "open-link")
-        self.assertTrue(out.is_file())
+        record = json.loads(printed.getvalue())
+        self.assertEqual(record["fault"], "open-link")
+        self.assertEqual(record["source_sha256"], hashlib.sha256(self.gds.read_bytes()).hexdigest())
+        self.assertEqual(record["output_sha256"], hashlib.sha256(out.read_bytes()).hexdigest())
         self.assertFalse(netcheck.check_topology(out).ok)
         with self.assertRaises(SystemExit):
             faults.main(["--gds", str(self.gds), "--fault", "open-link", "--out", str(self.gds)])

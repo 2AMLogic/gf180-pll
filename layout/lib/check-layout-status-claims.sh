@@ -905,6 +905,12 @@ OFF_PIN_DISCLOSED = {
         "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
     "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/lvs.stdout.log":
         "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-link/replay/lvs.stdout.log":
+        "opened-link control rerun on hashed input with KLayout 0.30.12 (issue #753)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-vctrl-landing/replay/lvs.stdout.log":
+        "VCTRL landing control rerun on hashed input with KLayout 0.30.12 (issue #753)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/replay/lvs.stdout.log":
+        "plate-short control rerun on hashed input with KLayout 0.30.12 (issue #753)",
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts

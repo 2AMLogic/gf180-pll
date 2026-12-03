@@ -17,10 +17,11 @@ prints one JSON line saying what changed; the evidence record quotes it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
-from . import primitives as prim
+from . import netcheck, primitives as prim
 
 
 class FaultInjectionError(RuntimeError):
@@ -45,6 +46,7 @@ def _write(layout, cell, dst: Path) -> Path:
     options = db.SaveLayoutOptions()
     options.select_cell(cell.cell_index())
     options.format = "GDS2"
+    options.gds2_write_timestamps = False  # reproduce the exact bytes sent to LVS
     layout.write(str(dst), options)
     return dst
 
@@ -57,6 +59,23 @@ def _one(hits: list, what: str, src: Path):
 
 def _box_um(box, dbu: float) -> tuple[float, float, float, float]:
     return (box.left * dbu, box.bottom * dbu, box.right * dbu, box.top * dbu)
+
+
+def _label_point(layout, top, layer, net, src):
+    import klayout.db as db
+
+    labels = top.shapes(layout.layer(*prim.LAYER[layer]))
+    label = _one([s for s in labels.each() if s.is_text() and s.text.string == net], f"{net} {layer}", src)
+    return db.Point(label.text.x, label.text.y)
+
+
+def _require_connection(layout, top, probes, *, connected: bool):
+    """Both terminals must exist and have the specified relationship in this extraction."""
+    ex = netcheck.extract_layout(layout, top)
+    nets = [ex.net_at(layer, p.x * layout.dbu, p.y * layout.dbu) for layer, p in probes]
+    if None in nets or (nets[0] == nets[1]) != connected:
+        expected = "connected" if connected else "on distinct nets"
+        raise FaultInjectionError(f"expected {probes} to be {expected}, extracted {nets}")
 
 
 def _mim_plates(layout, top, src: Path):
@@ -90,21 +109,26 @@ def inject_open_link(src: Path, dst: Path, net: str = "NR2") -> dict:
     """
     db, layout, top = _load(Path(src))
     dbu = layout.dbu
-    anchor = None
-    for shape in top.shapes(layout.layer(*prim.LAYER["metal1_label"])).each():
-        if shape.is_text() and shape.text.string == net:
-            anchor = shape.text.trans.disp
-    if anchor is None:
-        raise FaultInjectionError(f"no {net!r} metal1 label in {src}")
+    if net not in ("NR1", "NR2", "NR3"):
+        raise FaultInjectionError(f"{net!r} is not an internal resistor-chain link (NR1, NR2, NR3)")
+    point = _label_point(layout, top, "metal1_label", net, src)
     metal1 = layout.layer(*prim.LAYER["metal1"])
-    point = db.Point(anchor.x, anchor.y)
     bar = _one(
-        [s for s in top.shapes(metal1).each() if s.bbox().contains(point) and s.bbox().width() > int(4.0 / dbu)],
+        [s for s in top.shapes(metal1).each()
+         if s.bbox().width() > int(4.0 / dbu) and s.polygon is not None and s.polygon.inside(point)],
         f"metal1 link bar under the {net!r} label",
         Path(src),
     )
+    poly = db.Region(top.begin_shapes_rec(layout.layer(*prim.LAYER["poly2"])))
+    marker = db.Region(top.begin_shapes_rec(layout.layer(*prim.LAYER["res_mk"])))
+    pads = poly.interacting(marker) & db.Region(bar.polygon)
+    probes = [("poly", p.bbox().center()) for p in pads.each()]
+    if len(probes) != 2:
+        raise FaultInjectionError(f"expected the {net} link to span two resistor pads, found {len(probes)}")
     box = _box_um(bar.bbox(), dbu)
+    _require_connection(layout, top, probes, connected=True)
     top.shapes(metal1).erase(bar)
+    _require_connection(layout, top, probes, connected=False)
     _write(layout, top, Path(dst))
     return {"fault": "open-link", "net": net, "erased": "metal1 link bar", "box_um": box}
 
@@ -112,24 +136,28 @@ def inject_open_link(src: Path, dst: Path, net: str = "NR2") -> dict:
 def inject_open_vctrl_landing(src: Path, dst: Path) -> dict:
     """Erase the Via3 that lifts VCTRL from the Metal3 landing into the Metal4 bottom plate.
 
-    Same mutation as ``test_negative_control_open_vctrl_landing``: the landing's
-    Via3 is the highest Via3 in the cell (it sits just under the plate; the VSS
-    stack's Via3s are down on the resistor ring), and it is checked to be below
-    the plate it serves.
+    Follow the continuous Metal4 from the plate to its overlap with Metal3.
+    The VCTRL pin and the plate must separate when the landing via is removed.
     """
     db, layout, top = _load(Path(src))
     dbu = layout.dbu
     _, plate = _mim_plates(layout, top, Path(src))
     idx = layout.layer(*prim.LAYER["via3"])
-    vias = list(top.shapes(idx).each())
-    if not vias:
-        raise FaultInjectionError(f"no via3 in {src}")
-    highest = max(v.bbox().center().y for v in vias)
-    via = _one([v for v in vias if v.bbox().center().y == highest], "Via3 at the VCTRL landing", Path(src))
-    if via.bbox().top >= plate.bbox().bottom:
-        raise FaultInjectionError(f"the highest Via3 in {src} is not below the Metal4 bottom plate")
+    m3 = db.Region(top.begin_shapes_rec(layout.layer(*prim.LAYER["metal3"])))
+    m4 = db.Region(top.begin_shapes_rec(layout.layer(*prim.LAYER["metal4"])))
+    landing = m3 & m4.merged().interacting(db.Region(plate.polygon))
+    via = _one(
+        [s for s in top.shapes(idx).each() if not (db.Region(s.polygon) & landing).is_empty()],
+        "Via3 at the VCTRL landing", src,
+    )
+    probes = [
+        ("metal2", _label_point(layout, top, "metal2_label", "VCTRL", src)),
+        ("metal4", plate.bbox().center()),
+    ]
     box = _box_um(via.bbox(), dbu)
+    _require_connection(layout, top, probes, connected=True)
     top.shapes(idx).erase(via)
+    _require_connection(layout, top, probes, connected=False)
     _write(layout, top, Path(dst))
     return {"fault": "open-vctrl-landing", "erased": "via3", "box_um": box}
 
@@ -162,9 +190,10 @@ def inject_short_mim_plates(src: Path, dst: Path) -> dict:
     if via.top >= fuse.bbox().bottom:
         raise FaultInjectionError(f"the Via4 would land on FuseTop in {src}")
     via4 = top.shapes(layout.layer(*prim.LAYER["via4"]))
-    if any(s.bbox() == via for s in via4.each()):
-        raise FaultInjectionError(f"{src} already carries the bridging Via4")
+    probes = [("metal4", plate.bbox().center()), ("fusetop", fuse.bbox().center())]
+    _require_connection(layout, top, probes, connected=False)
     via4.insert(via)
+    _require_connection(layout, top, probes, connected=True)
     _write(layout, top, Path(dst))
     return {"fault": "short-mim-plates", "inserted": "via4", "box_um": _box_um(via, dbu)}
 
@@ -193,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
             record = FAULTS[args.fault](src, out)
     except FaultInjectionError as exc:
         parser.exit(2, f"error: {exc}\n")
-    print(json.dumps({"source": str(src), "output": str(out), **record}, sort_keys=True))
+    print(json.dumps({
+        "source": str(src), "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest(),
+        "output": str(out), "output_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+        **record,
+    }, sort_keys=True))
     return 0
 
 

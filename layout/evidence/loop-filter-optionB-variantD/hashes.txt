@@ -1,7 +1,8 @@
-# sha256 of every input to the runs in this directory (issue #753, DR-042 Decision 4).
+# SHA-256 of the archived layouts and references, replayed control inputs and stock PDK files (issue #753, DR-042 Decision 4).
 # PDK: open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7  (variant gf180mcuD = sim/pdk.json's default and pin)
 # KLayout application binary (runs the decks): KLayout 0.30.12   PV python's klayout pip wheel (run_lvs.py's imports): klayout 0.30.14 / docopt 0.6.2
-# commit this record was produced on: 6c7d885a96c2e4d18cf3fda6ccf5456d6163315a (+ the working-tree changes of its PR)
+# original capture based on 6c7d885a96c2e4d18cf3fda6ccf5456d6163315a (+ the working-tree changes of its PR)
+# replay records: lvs-variant-D-control-*/replay/fault.json (source and output byte hashes)
 
 ## layout and reference
 ffbaecd807cbc231539088452814f912e15cf0feb14b96cdc4528a7f922237e3  loop_filter.gds
@@ -9,7 +10,17 @@ fd79953634bf2e210802b7df906e91f76282248805f9c9eab7be4341067b3289  loop_filter.sp
 9acabefdae641d00e6d348927b97cb1d642cef90413d0b89d42cabd243317d2d  lvs-variant-D-before-class-fix/loop_filter.prefix.spice
 fdc762879b8ba64ef7bac8874e68b8dcc6128994c9e982a8c8a227129fd6e39c  ../loop-filter-layout/loop_filter.gds
 
+## replayed LVS control inputs (relative to the reproduction scratch directory)
+2d5672e374d3bdc6f9787f05ac17b9e1c7e1a19429de8d2138c72c7bcf0b38ff  loop_filter_open-link.gds
+84d7daaf6d8739df5cc382993e9c1933d4a31a3c6b21daa23b57cfd547e86490  loop_filter_open-vctrl-landing.gds
+1485f69b249c3ef63712dd0cfce1cc1e7ccfb514f7338e69ea6c5ccd89c4acca  loop_filter_short-mim-plates.gds
+
 ## decks run (unmodified; paths relative to the PDK variant dir)
+2a6c37c4151adfd3288fec0e7ff4d17feb79ac653e586b152f0bb7d6ddceb31b  libs.tech/klayout/tech/drc/rule_framework.rb
+f479825c3b9593c3018e4760d1bcfc690ba47ccbb7b4f8cb6dbdba8f2d6f2ad1  libs.tech/klayout/tech/drc/generic_layers.rb
+4f18b50fda76df03f7aef2fa121ce33dd16d654cf1e37e0c2ef2ae58ec99c24f  libs.tech/klayout/tech/drc/options.rb
+26d72515c85eac67e158d169b839e7f22c9f672ea38089e3499d067e8c55d045  libs.tech/klayout/tech/drc/connectivity.rb
+3e8dc681ec13ea95b09b47e9579e70f3a666be5bbcdc6b17cff5b93cbb6522dd  libs.tech/klayout/tech/drc/helper.rb
 e7c7d2597890cfcb4cf0e5312f5652051a119fb3e1cc1772a6e5c04594bc65d8  libs.tech/klayout/tech/drc/gf180mcu.drc
 c825524a8764244c7bf2462aae16b01d8559402a1b365fbfc33c24388531c889  libs.tech/klayout/tech/drc/rule_decks/antenna.rb
 97030747eb619ac41c0294e389a5576a3a109ab007c9c60779b65ff9397ea232  libs.tech/klayout/tech/drc/rule_decks/comp.rb
