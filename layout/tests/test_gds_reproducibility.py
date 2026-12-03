@@ -19,16 +19,21 @@ Three things are asserted here, and all three are load-bearing:
    committed GDS, built by mutating one real artifact by a single 0.1 um box,
    must be reported as drift. Without this, ``layer_differences()`` returning
    ``{}`` unconditionally would pass test 1 for every block forever.
-3. **The registry covers the evidence tree.** Every ``*.gds`` under
-   ``layout/evidence/`` is either registered or explicitly excluded with a
-   reason, so an unchecked artifact cannot appear by omission -- which is how
-   a "the guard exists" claim quietly becomes untrue.
+3. **The registry covers the evidence tree.** Every committed ``*.gds``
+   under ``layout/evidence/`` is either registered or explicitly excluded
+   with a reason, so an unchecked artifact cannot appear by omission -- which
+   is how a "the guard exists" claim quietly becomes untrue. "Committed"
+   means Git-tracked: ``layout/evidence/work/`` is the harness's ignored
+   scratch, and a GDS a PV run leaves there is not evidence (issue #1161).
 
     python3 -m unittest discover -s layout/tests -t layout/tests -v
 """
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +44,10 @@ if HAVE_KLAYOUT:
     import klayout.db as db
 
 from harness import reproduce  # noqa: E402
+
+
+def _git(*args: str, cwd: Path) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel (klayout.db)")
@@ -121,17 +130,84 @@ class NegativeControlTests(unittest.TestCase):
 
 
 class RegistryCoversTheEvidenceTreeTests(unittest.TestCase):
-    """No committed GDS may be silently unchecked. Needs no KLayout."""
+    """No committed GDS may be silently unchecked. Needs no KLayout, only Git."""
+
+    @staticmethod
+    def _unaccounted(found: set[str]) -> set[str]:
+        """The registry's verdict on ``found``: neither registered nor excluded."""
+        return found - {b.gds for b in reproduce.BLOCKS} - set(reproduce.EXCLUDED)
 
     def test_every_committed_gds_is_registered_or_excluded(self):
-        registered = {b.gds for b in reproduce.BLOCKS}
-        found = set(reproduce.committed_gds_files())
-        unaccounted = found - registered - set(reproduce.EXCLUDED)
         self.assertEqual(
-            unaccounted,
+            self._unaccounted(set(reproduce.committed_gds_files())),
             set(),
             "committed GDS with no generator registered and no stated exclusion -- "
             "add it to harness/reproduce.py's BLOCKS, or to EXCLUDED with a reason",
+        )
+
+    def test_an_ignored_scratch_gds_is_not_committed_evidence(self):
+        """A GDS left in ``layout/evidence/work/`` must not fail the registry (issue #1161).
+
+        That directory is the DRC/LVS harness's Git-ignored scratch, so a PV
+        run's leftover copy is invisible to every reviewer and re-derived by
+        nothing -- counting it as committed evidence fails this check for a
+        file the repository does not carry.
+        """
+        scratch_dir = reproduce.EVIDENCE_DIR / "work"
+        created_dir = not scratch_dir.exists()
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=scratch_dir, prefix="probe-", suffix=".gds")
+        os.close(fd)
+        scratch = Path(name)
+        shutil.copyfile(reproduce.BLOCKS[0].committed, scratch)
+
+        def _remove_scratch() -> None:
+            scratch.unlink(missing_ok=True)
+            if created_dir:
+                scratch_dir.rmdir()
+
+        self.addCleanup(_remove_scratch)
+        rel = str(scratch.relative_to(reproduce.LAYOUT_DIR))
+
+        ignored = subprocess.run(["git", "check-ignore", "-q", rel], cwd=reproduce.LAYOUT_DIR)
+        self.assertEqual(
+            ignored.returncode,
+            0,
+            f"{rel} is no longer Git-ignored; this test models an ignored scratch file",
+        )
+
+        found = set(reproduce.committed_gds_files())
+        self.assertNotIn(rel, found)
+        self.assertEqual(self._unaccounted(found), set())
+
+    def test_a_tracked_unregistered_gds_is_still_flagged(self):
+        """Positive control: a GDS the repository *does* carry must still be flagged.
+
+        Narrowing the lister to tracked files is only sound if a tracked file
+        still comes through it -- a lister that returned nothing at all would
+        satisfy the scratch test above just as quietly. A throwaway Git
+        repository carries both cases: an unregistered block that is tracked,
+        and a scratch GDS beside it that the ignore rule keeps out of the
+        index.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Path(tmp) / "layout"
+            evidence = layout / "evidence"
+            (evidence / "unregistered-block").mkdir(parents=True)
+            (evidence / "unregistered-block" / "unregistered.gds").write_bytes(b"")
+            (evidence / "work").mkdir()
+            (evidence / "work" / "scratch.gds").write_bytes(b"")
+            (layout / ".gitignore").write_text("evidence/work/\n")
+            _git("init", "-q", cwd=layout)
+            _git("add", "-A", cwd=layout)
+
+            found = set(reproduce.committed_gds_files(layout))
+
+        self.assertEqual(found, {"evidence/unregistered-block/unregistered.gds"})
+        self.assertEqual(
+            self._unaccounted(found),
+            {"evidence/unregistered-block/unregistered.gds"},
+            "a tracked GDS with no registered generator and no exclusion must still fail the registry",
         )
 
     def test_no_registration_or_exclusion_is_stale(self):
