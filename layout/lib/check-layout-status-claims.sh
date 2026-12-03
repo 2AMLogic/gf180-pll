@@ -890,6 +890,21 @@ OFF_PIN_DISCLOSED = {
         "prove() negative-control re-run under --combine (issue #980, DR-043); inv_tb is cell-level disclosed",
     "inv-tb-combine-f6eeac7/lvs-fault/lvs.stdout.log":
         "prove() negative-control re-run under --combine (issue #980, DR-043); inv_tb is cell-level disclosed",
+    # The option-B loop filter's stock variant-D DRC/LVS record (issue #753,
+    # DR-042 Decision 4). No 0.28.16 binary exists on the capturing host, so
+    # these logs are from 0.30.12. The loop_filter cell's only on-pin match log
+    # is the #748 patched-deck option-A diagnostic, which is not a warrant for
+    # this run: reproducing this match on the pin is an open item on #753.
+    "loop-filter-optionB-variantD/lvs-variant-D/lvs.stdout.log":
+        "stock variant-D LVS of the option-B loop filter (issue #753, DR-042); no 0.28.16 binary on the capturing host, on-pin reproduction open on #753",
+    "loop-filter-optionB-variantD/lvs-variant-D-before-class-fix/lvs.stdout.log":
+        "reference-class probe, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-link/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042 Decision 4)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-vctrl-landing/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts

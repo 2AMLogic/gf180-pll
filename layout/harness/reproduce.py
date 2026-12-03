@@ -117,6 +117,10 @@ BLOCKS: tuple[Block, ...] = (
     # ratified device to option B, so the generator's default is now B and this
     # historical artifact is reproduced from its explicit option-A path.
     Block("evidence/loop-filter-layout/loop_filter.gds", "pll_top.loop_filter.block", ("--mim-option", "A")),
+    # The ratified option-B drawing (DR-042) that layout/evidence/
+    # loop-filter-optionB-variantD/ records the stock variant-D DRC/LVS runs
+    # on (issue #753): the generator's default, so no historical switch.
+    Block("evidence/loop-filter-optionB-variantD/loop_filter.gds", "pll_top.loop_filter.block"),
     # Not a device block: the floorplan's block-placement skeleton (layer 0/0
     # boundary rectangles). Excluded by name through issue #451 -- its
     # committed file was six merges behind the plan and the module had no

@@ -381,6 +381,14 @@ def reference_netlist(mim_option: str = dev.RATIFIED_MIM_OPTION) -> str:
     device. ``M`` is what the runset's own reader multiplies into ``A``/``P``
     (``custom_classes.lvs``). That four separate devices are *drawn* is
     established independently by ``netcheck.census()``, not by this card.
+
+    The MIM card names the *extractor's* class (``devices.MIM_LVS_MODELS``),
+    not the schematic model: the pinned runset gives every 2 fF/um^2 MIM the
+    class ``cap_mim_2f0fF`` and compares classes by name, so a card that says
+    ``cap_mim_2f0_m4m5_noshield`` mismatches on the class alone (issue #753,
+    ``layout/evidence/loop-filter-optionB-variantD/``). The comment above the
+    card names the schematic device, so the reference still says which device
+    it restates.
     """
     if mim_option == "A":
         # byte-for-byte what the committed #748 evidence directory carries
@@ -408,7 +416,10 @@ def reference_netlist(mim_option: str = dev.RATIFIED_MIM_OPTION) -> str:
         lines.append(f"* {' '.join(names)} in parallel")
         lines.append(f"C_{names[0]} {g} {b} {model} W={w}u L={l}u M={len(names)}")
     for m in dev.mim_caps(mim_option):
-        lines.append(f"C_{m.name} {m.bottom_net} {m.top_net} {m.model} W={m.w_um}u L={m.l_um}u")
+        lvs_model = dev.MIM_LVS_MODELS[m.option]
+        if lvs_model != m.model:
+            lines.append(f"* {m.name} is {m.model} in the schematic; the LVS runset extracts it as {lvs_model}")
+        lines.append(f"C_{m.name} {m.bottom_net} {m.top_net} {lvs_model} W={m.w_um}u L={m.l_um}u")
     lines.append(f".ENDS {TOP_CELL}")
     return "\n".join(lines) + "\n"
 

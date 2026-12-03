@@ -24,7 +24,16 @@ What is pinned, and against what:
 * **Option B's stack rules that the generator can pre-check** (no Via3 under
   ``FuseTop`` -- MIMTM.10; Via4 sea enclosed 0.4 um by both plates and 0.5 um
   apart -- MIMTM.2/4/9). These are cheap pre-checks of the drawing, **not** a
-  DRC result: the unmodified variant-D foundry runs are pending (DR-042).
+  DRC result: the unmodified variant-D foundry runs are recorded in
+  ``layout/evidence/loop-filter-optionB-variantD/`` (issue #753, DR-042).
+* **The flat LVS reference names C2 by the class the runset extracts**
+  (``cap_mim_2f0fF``), not by the schematic model -- the pinned runset gives
+  every 2 fF/um^2 MIM that one class, whatever its metal option.
+* **``faults.py``'s three GDS injectors** -- the recorded LVS negative controls
+  -- each locate their target from the exported file and each produce the
+  open or short it claims (read back with ``netcheck``); an injector whose
+  target is gone, or whose fault is already present, must raise rather than
+  write a no-op copy.
 * **The historical option-A path** (``mim_option="A"``) still draws and
   extracts correctly, because the committed #748 / ``pll_top`` evidence is
   reproduced from it.
@@ -39,6 +48,9 @@ wheel. The foundry DRC/LVS runs are recorded in
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import re
 import tempfile
 import unittest
@@ -49,9 +61,10 @@ from _env import HAVE_KLAYOUT, LAYOUT_DIR  # noqa: F401
 import _drc  # noqa: E402
 from floorplan import skeleton  # noqa: E402
 from harness import reproduce  # noqa: E402
-from loop_filter import block, devices as dev, netcheck, primitives as prim  # noqa: E402
+from loop_filter import block, devices as dev, faults, netcheck, primitives as prim  # noqa: E402
 
 COMMITTED_GDS = LAYOUT_DIR / "evidence" / "loop-filter-layout" / "loop_filter.gds"
+COMMITTED_OPTION_B_GDS = LAYOUT_DIR / "evidence" / "loop-filter-optionB-variantD" / "loop_filter.gds"
 
 
 class DeviceTableIsTheNetlistTests(unittest.TestCase):
@@ -121,7 +134,15 @@ class DeviceTableIsTheNetlistTests(unittest.TestCase):
         )
         mos = re.findall(r"^C_\S+ NZ VSS cap_nmos_03v3_b W=87.0u L=87.0u M=(\d+)$", text, re.M)
         self.assertEqual(mos, ["4"])
-        self.assertRegex(text, r"(?m)^C_XCF5 VCTRL VSS cap_mim_2f0_m4m5_noshield W=31.4u L=31.4u$")
+        # The extractor's class, not the schematic model: the pinned runset gives
+        # every 2 fF/um^2 MIM the class cap_mim_2f0fF (issue #753).
+        self.assertRegex(text, r"(?m)^C_XCF5 VCTRL VSS cap_mim_2f0fF W=31.4u L=31.4u$")
+        self.assertRegex(
+            text,
+            r"(?m)^\* XCF5 is cap_mim_2f0_m4m5_noshield in the schematic; the LVS runset extracts it as cap_mim_2f0fF$",
+        )
+        self.assertEqual(dev.MIM_LVS_MODELS["B"], "cap_mim_2f0fF")
+        self.assertEqual(dev.MIM_LVS_MODELS["A"], dev.MIM_MODELS["A"])
         self.assertIn(".SUBCKT loop_filter VCTRL VSS", text)
         # the historical option-A card, for the committed #748 evidence
         self.assertRegex(block.reference_netlist("A"), r"(?m)^C_XCF5 VCTRL VSS cap_mim_2f0_m2m3_noshield W=31.4u L=31.4u$")
@@ -400,6 +421,74 @@ class ExportedGdsTests(unittest.TestCase):
         entries = {(b.gds, b.module): b for b in reproduce.BLOCKS}
         block_ = entries[("evidence/loop-filter-layout/loop_filter.gds", "pll_top.loop_filter.block")]
         self.assertEqual(block_.args, ("--mim-option", "A"))
+
+    def test_committed_option_b_gds_is_registered_and_is_what_the_generator_defaults_to(self):
+        """The option-B GDS of layout/evidence/loop-filter-optionB-variantD/ (issue #753)."""
+        entries = {(b.gds, b.module): b for b in reproduce.BLOCKS}
+        block_ = entries[("evidence/loop-filter-optionB-variantD/loop_filter.gds", "pll_top.loop_filter.block")]
+        self.assertEqual(block_.args, (), "option B is the generator's default; no historical switch")
+        self.assertEqual(reproduce.layer_differences(COMMITTED_OPTION_B_GDS, self.gds), {})
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel (klayout.db)")
+class GdsFaultInjectorsTests(unittest.TestCase):
+    """``faults.py``: the recorded LVS negative controls, located from the exported file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name)
+        cls.result = block.build(cls.tmp / "a")
+        cls.gds = cls.result.gds
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_open_link_cuts_the_chain(self):
+        out = self.tmp / "open.gds"
+        faults.inject_open_link(self.gds, out)
+        self.assertFalse(netcheck.check_topology(out).ok)
+        self.assertIn("NR2", netcheck.check_probes(out, self.result.probes).opens)
+
+    def test_open_vctrl_landing_floats_the_mim_bottom_plate(self):
+        out = self.tmp / "openvctrl.gds"
+        faults.inject_open_vctrl_landing(self.gds, out)
+        self.assertFalse(netcheck.check_topology(out).ok)
+        self.assertIn("VCTRL", netcheck.check_probes(out, self.result.probes).opens)
+
+    def test_short_mim_plates_shorts_vctrl_to_vss(self):
+        out = self.tmp / "mimshort.gds"
+        faults.inject_short_mim_plates(self.gds, out)
+        self.assertIn(("VCTRL", "VSS"), netcheck.check_topology(out).shorts)
+        self.assertIn(("VCTRL", "VSS"), netcheck.check_probes(out, self.result.probes).shorts)
+
+    def test_an_injector_whose_target_is_gone_raises_instead_of_writing_a_no_op(self):
+        """The controls' own control: a layout change that moves the target must not pass silently."""
+        cases = (
+            (faults.inject_open_link, "open.gds"),
+            (faults.inject_open_vctrl_landing, "openvctrl.gds"),
+            (faults.inject_short_mim_plates, "mimshort.gds"),
+        )
+        for inject, name in cases:
+            with self.subTest(fault=name):
+                once, again = self.tmp / name, self.tmp / f"{name}.again"
+                inject(self.gds, once)
+                with self.assertRaises(faults.FaultInjectionError):
+                    inject(once, again)
+                self.assertFalse(again.exists())
+
+    def test_cli_reports_the_mutation_and_refuses_to_overwrite_the_source(self):
+        out = self.tmp / "cli.gds"
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            rc = faults.main(["--gds", str(self.gds), "--fault", "open-link", "--out", str(out)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(printed.getvalue())["fault"], "open-link")
+        self.assertTrue(out.is_file())
+        self.assertFalse(netcheck.check_topology(out).ok)
+        with self.assertRaises(SystemExit):
+            faults.main(["--gds", str(self.gds), "--fault", "open-link", "--out", str(self.gds)])
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel (klayout.db)")

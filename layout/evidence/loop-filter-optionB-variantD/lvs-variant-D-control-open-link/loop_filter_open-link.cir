@@ -1,0 +1,8 @@
+* Extracted by KLayout with GF180MCU LVS runset on : 03/12/2026 19:00
+
+.SUBCKT loop_filter
+R$2 VCTRL \$6 VSS 37450 ppolyf_u L=214U W=2U
+R$3 NZ \$5 VSS 37450 ppolyf_u L=214U W=2U
+C$5 VCTRL VSS 1.97192e-12 cap_mim_2f0fF A=985.96P P=125.6U
+C$6 NZ VSS 1.332144e-10 cap_nmos_03v3_b A=30276P P=1392U
+.ENDS loop_filter

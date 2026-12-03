@@ -1,0 +1,85 @@
+# sha256 of every input to the runs in this directory (issue #753, DR-042 Decision 4).
+# PDK: open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7  (variant gf180mcuD = sim/pdk.json's default and pin)
+# KLayout application binary (runs the decks): KLayout 0.30.12   PV python's klayout pip wheel (run_lvs.py's imports): klayout 0.30.14 / docopt 0.6.2
+# commit this record was produced on: 6c7d885a96c2e4d18cf3fda6ccf5456d6163315a (+ the working-tree changes of its PR)
+
+## layout and reference
+ffbaecd807cbc231539088452814f912e15cf0feb14b96cdc4528a7f922237e3  loop_filter.gds
+fd79953634bf2e210802b7df906e91f76282248805f9c9eab7be4341067b3289  loop_filter.spice
+9acabefdae641d00e6d348927b97cb1d642cef90413d0b89d42cabd243317d2d  lvs-variant-D-before-class-fix/loop_filter.prefix.spice
+fdc762879b8ba64ef7bac8874e68b8dcc6128994c9e982a8c8a227129fd6e39c  ../loop-filter-layout/loop_filter.gds
+
+## decks run (unmodified; paths relative to the PDK variant dir)
+e7c7d2597890cfcb4cf0e5312f5652051a119fb3e1cc1772a6e5c04594bc65d8  libs.tech/klayout/tech/drc/gf180mcu.drc
+c825524a8764244c7bf2462aae16b01d8559402a1b365fbfc33c24388531c889  libs.tech/klayout/tech/drc/rule_decks/antenna.rb
+97030747eb619ac41c0294e389a5576a3a109ab007c9c60779b65ff9397ea232  libs.tech/klayout/tech/drc/rule_decks/comp.rb
+1b2a96860b3e88e6767ac91c940b66e66a64f9dfbf36a2f3dec351feea02d344  libs.tech/klayout/tech/drc/rule_decks/contact.rb
+6dba4c9ee5555424e04b25b0125ea2ee769ac52afbf4e23eb090d741e0800273  libs.tech/klayout/tech/drc/rule_decks/cup.rb
+5934a174799e2c143934e156e6561f9a414f795d3ccf368e10b3b6eed9b41ec2  libs.tech/klayout/tech/drc/rule_decks/density.rb
+6fd0cbc16f96eaab5c71ae75e92f94a32f2b9ae0967c99891a8375d80c66809c  libs.tech/klayout/tech/drc/rule_decks/dnwell.rb
+9f1b5ca6e8123b04c353b52f3ac25b8a8f3e6782a22ea5bab7996976ce61711a  libs.tech/klayout/tech/drc/rule_decks/drc_bjt.rb
+6b316840af37314ab4a04b5a09bb8fec8ccf7ac09f17dd38fecee9a2e9ac17b0  libs.tech/klayout/tech/drc/rule_decks/dualgate.rb
+d136958819e741127b4d9ad9972e37df6597005bd161a0ea44aa054cab4e8771  libs.tech/klayout/tech/drc/rule_decks/dummy_comp.rb
+5d28ca707b6f6a652632b4fd3a097d1b2c2eb95c423c2836d21a3fa7f7720d8e  libs.tech/klayout/tech/drc/rule_decks/dummy_exclude.rb
+6239ec9ddb96a6c5f6a5238b3b0b75bda2e7ca7596a93c258561ff0f17fc9ea3  libs.tech/klayout/tech/drc/rule_decks/dummy_metal.rb
+63ab114f3be999f76a6f2f20d3d4cfc25fe9353c4726a9c860e2e70bbbd6d244  libs.tech/klayout/tech/drc/rule_decks/dummy_poly2.rb
+8688f3952f9b3cb3dfd5a32f61c517af9e87391a75acd320d42b199eed8d52b2  libs.tech/klayout/tech/drc/rule_decks/efuse.rb
+ed986bc7bf91c90b17a4b969b3861c9cb84100314392fbea4e0147a7c37fa0e8  libs.tech/klayout/tech/drc/rule_decks/esd.rb
+928ecc923ca17857c50dec19eab74e88d2e922dcbcb7ce95b505e62cadf6957b  libs.tech/klayout/tech/drc/rule_decks/geom.rb
+20c8ec2b1d843c299e78a98111dfa46556fbe7e016023a6d2a0cf44bd99ce001  libs.tech/klayout/tech/drc/rule_decks/guard_ring.rb
+eaed4ddef8806d65425512a409a2f7dcdcbe2325a10e797a3cadcecdf9fedd4e  libs.tech/klayout/tech/drc/rule_decks/hres.rb
+f026a12c91807f846a0ad0da2966c2f7a4da8c1188fd58f5136aaf884ad19ca4  libs.tech/klayout/tech/drc/rule_decks/ldnmos.rb
+fb7da8183d20f72969e514ab8108d2f319bd3d57d1557bcda78ea38c863b3edb  libs.tech/klayout/tech/drc/rule_decks/ldpmos.rb
+53dd5a9f68a45e0ea7f90862da7fb43c4f37fae9dd6e72d87b9c99bb7c8337ac  libs.tech/klayout/tech/drc/rule_decks/lres.rb
+4251253299cdc1aa472ff683325e5b1f8eca2afdc05805dabfab31bd07667877  libs.tech/klayout/tech/drc/rule_decks/lvpwell.rb
+58bec979196b5b47e391550d1a10b5d54806d261fad0da1edea387b61c2c0688  libs.tech/klayout/tech/drc/rule_decks/lvs_bjt.rb
+9ae547d7ab9390e72bcd2db73e74a3a3415ae0b24d995311213e1900bb1716c9  libs.tech/klayout/tech/drc/rule_decks/mcell.rb
+d8ba81b38adc8258c867c87a11a653640ad62b78ea61e7de3729b57bea2aee1e  libs.tech/klayout/tech/drc/rule_decks/metal.rb
+03cf4113d294a9e8d445cee4a01ce60db055dd93a1cb41b1ac704675f26c7da3  libs.tech/klayout/tech/drc/rule_decks/metaltop.rb
+87d519bea0754a5436398af87650eec7e080cf900e4f89c54fbbe1ff220fbbfb  libs.tech/klayout/tech/drc/rule_decks/metaltop_30k.rb
+e712155c89e0e55f1441e4588b9ff61d15d467a0136fa9b9f13e67c83ddbb40a  libs.tech/klayout/tech/drc/rule_decks/mim_a.rb
+79ac589f69f3a983e253e6c6e15df52180b2b9bf1d760aeb033312c45f1b1dc4  libs.tech/klayout/tech/drc/rule_decks/mim_b.rb
+e13b27c8dbff98162a96a0f2483ab25f41666d8757ccfbb2ca72d9d85766bbce  libs.tech/klayout/tech/drc/rule_decks/mslot.rb
+1af61b1c2ec2f91470001ab9fdb0dd6ff86cc513d06008cfd897e4124170440c  libs.tech/klayout/tech/drc/rule_decks/nat.rb
+e848b12c408a32acb5aafbcd605f4d6a13f3efc496a18f2045f17bbd5aa91514  libs.tech/klayout/tech/drc/rule_decks/nplus.rb
+fe65056bf6179fe43f6f4f2923f3966d03a1231ab310ff6c175c07080d9290ae  libs.tech/klayout/tech/drc/rule_decks/nwell.rb
+41e33d7ce9796602c154edc903db259f46a11c61df16039a8fe713751a87b9c7  libs.tech/klayout/tech/drc/rule_decks/otp_mk.rb
+98872935f83315cce2b59539594aee401f7f1e12e23ad7940cdb8d455cde3891  libs.tech/klayout/tech/drc/rule_decks/poly2.rb
+0cb0ea019125c68bf514c1c3a2c79ff87c87e8d740b695066bad6955e4444f7c  libs.tech/klayout/tech/drc/rule_decks/pplus.rb
+4a2d2806dad4e876f3629283caba67be8c3f00af10b2db36c6329dfb9bf37ff8  libs.tech/klayout/tech/drc/rule_decks/pres.rb
+b2bb0b46c9188fae59a44c7cda468db8f16b16b1b77cad309d429241ea5c2d36  libs.tech/klayout/tech/drc/rule_decks/sab.rb
+cf4535d0577df23780c487715fb2779f518d0fb93535c0ce95b898d6fadadde1  libs.tech/klayout/tech/drc/rule_decks/sram_3p3.rb
+c6a8f80947b071fc15e3ed98261d37c5debc73ac9d2d65012b31da9d3d731e7c  libs.tech/klayout/tech/drc/rule_decks/sram_5p0.rb
+d48ead7abee03dec2bf9eb0abbf343c407dc4f1fc2e71b30878d38639ecaf5bf  libs.tech/klayout/tech/drc/rule_decks/via.rb
+ca5956582c8639bcf0c4a1f76d7bfd4eaaa91c5c221592051f3a83ad3b264836  libs.tech/klayout/tech/drc/rule_decks/ymtp_mk.rb
+2efe3199e67b6693ccd8b2817a0aa341b76e9b3d10d1413f9484f81fc896c9d5  libs.tech/klayout/tech/lvs/run_lvs.py
+09a4f1f1a6fe1fc1e4e193ae5ae1c2b1c49ba190f9e135ffd72d45c14637fde9  libs.tech/klayout/tech/lvs/gf180mcu.lvs
+1c8767d7d932efa731b40d55573a44e1673ab5a36e8e43532dc7ea14f4c3abd1  libs.tech/klayout/tech/lvs/rule_decks/bjt_connections.lvs
+ad915c4390f49252ca683e67f203818c21caa69fe1275c76d0fb03ff518945ad  libs.tech/klayout/tech/lvs/rule_decks/bjt_derivations.lvs
+54a039bfc970f829301115cd5d161f4e1df14d86b31d5cc45b2d16cd3bb0edcc  libs.tech/klayout/tech/lvs/rule_decks/bjt_extraction.lvs
+5a594ded8548fead81478e277fc4a72eda9f8ca90ec1c87f0f138238eec351d9  libs.tech/klayout/tech/lvs/rule_decks/custom_classes.lvs
+d25c4727594bacd258cdf3e654c364fd791d46aa774fe2080217caeddb6116d2  libs.tech/klayout/tech/lvs/rule_decks/devices_connections.lvs
+9d3bffc89224b3ad979a93539738b584f9a0c4466e8d7cc56f3fc39c92c1ee0d  libs.tech/klayout/tech/lvs/rule_decks/diode_connections.lvs
+85d820ee5337e3462a1b3605029b874826ce532d89f7b807c352c0ea612bf9b6  libs.tech/klayout/tech/lvs/rule_decks/diode_derivations.lvs
+439c8093951efb280fcc2d31db53cb7e60c36a38bc4ba48a6bf4c5d626bddca6  libs.tech/klayout/tech/lvs/rule_decks/diode_extraction.lvs
+eb6f82b3d91a9e1bc0d4739a80893a97490020fedd44fa7bbfba8aecc6a2f2fb  libs.tech/klayout/tech/lvs/rule_decks/efuse_connections.lvs
+ec7844765a20778ccba398d08535cd882630da2fde0262404a89b09560683f33  libs.tech/klayout/tech/lvs/rule_decks/efuse_derivations.lvs
+277a6dbf3806c3ec62b317c8d795082938cd5af71b6ccf075c36dec564087767  libs.tech/klayout/tech/lvs/rule_decks/efuse_extraction.lvs
+3e5ccfdd3c3cb8ca6116bf84f4218dc7f9f5b768244b911b7c9e97defc8181c9  libs.tech/klayout/tech/lvs/rule_decks/general_connections.lvs
+ed9e9b612ffedf6d130e2cf4249784489f6566dfe0c9f705da46c7c1eafc04ce  libs.tech/klayout/tech/lvs/rule_decks/general_derivations.lvs
+e981f27940d44a46a4eb7645fa4037e8beeef34bf0ffd83be30f0cc4eb30abdc  libs.tech/klayout/tech/lvs/rule_decks/layers_definitions.lvs
+8fcd4607e270ac212a6efa25bd42a7f59cdf65e3a4c96e5c0edf2490172e8db7  libs.tech/klayout/tech/lvs/rule_decks/mimcap_connections.lvs
+6174949662b74771c8ba3ca09674557642a74f0b48bc77f2233e2ebc582542b0  libs.tech/klayout/tech/lvs/rule_decks/mimcap_derivations.lvs
+05696efc2e37b983352b38ed165cb1928d11c7594ac603dda0becdc4f5c96253  libs.tech/klayout/tech/lvs/rule_decks/mimcap_extraction.lvs
+6831a070b4860d4ccfd2543083fe62d988346ad470d530494ce2d09a0133e931  libs.tech/klayout/tech/lvs/rule_decks/mos_connections.lvs
+6ec7c61949be602a3dce9a3d379e0b7146ff13b3b0ae2fd95af31d0ee77e60a9  libs.tech/klayout/tech/lvs/rule_decks/mos_derivations.lvs
+95fed8e5e3bc1d20d7254f519fb572bff653d87c15df59fe1fbed4f96e0465d3  libs.tech/klayout/tech/lvs/rule_decks/mos_extraction.lvs
+3659dde7d51b7cb2c0a1d1ce82786f1aa562c7fd6f0ae79b5e69c4b50475989b  libs.tech/klayout/tech/lvs/rule_decks/mos_sab_derivations.lvs
+0c8f037b58ea31beb8a62d69a0c16d7bfec2cd66fba5950366707f46803a72ea  libs.tech/klayout/tech/lvs/rule_decks/mos_sab_extraction.lvs
+b1dd5c9090e07534cd5f6ec162f8c2638392cac3bf11b7c864b14c8d9efda82a  libs.tech/klayout/tech/lvs/rule_decks/moscap_derivations.lvs
+34a09d893173229ecd973c61804237fe173a1600277bfc460b0a52ce58d2768b  libs.tech/klayout/tech/lvs/rule_decks/moscap_extraction.lvs
+3d9b69bd116608fd08f2d6680dfbf027cebaaf67e13d4e55d385dbc700fce69a  libs.tech/klayout/tech/lvs/rule_decks/res_connections.lvs
+1ea5d8c3b7b8e1ec74f4ded6f89029d7d6c5ed36f97006491c258a4b1c1669f9  libs.tech/klayout/tech/lvs/rule_decks/res_derivations.lvs
+ec79a5c54d2798f55c498b3b240d48d52e980ea374520ab493117ff8cdf4a44d  libs.tech/klayout/tech/lvs/rule_decks/res_extraction.lvs
+d2888c364268352cf5b22d4aa0bf97d9b419c9515c61f5f6005b0aaf20b63c6f  libs.tech/klayout/tech/lvs/rule_decks/substrate_connections.lvs
+dac7508e9f60da982a28be7f48f8eeaf532822878b96bb36286c9c85fadf4e80  libs.tech/klayout/tech/lvs/gf180_xschem_klayout_spice_convert.py
