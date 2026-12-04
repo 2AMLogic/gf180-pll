@@ -1987,6 +1987,75 @@ class OffgridRuleTests(unittest.TestCase):
             f"top cell `vco_block`, but the claim has no off-grid evidence in {log}", result.stderr
         )
 
+    def test_link_or_caption_must_attest_the_cited_run(self):
+        run_b = "run-b/drc.stdout.log"
+        executed = DIRECT_OFFGRID + DIRECT_CLEAN
+        self.tree.add_direct_drc("vco-layout/run-a/drc.stdout.log", "vco_block", executed, PINNED_KLAYOUT)
+        for proof in (
+            f"`vco_block` ran `--offgrid` ([deck log]({run_b})).",
+            f"[`vco_block`](./{run_b}) ran `--offgrid`.",
+            f"`vco_block` ran `--offgrid`. The output for this run is `{run_b}`.\n\n"
+            "The earlier development run used `--no_offgrid`.",
+        ):
+            self.tree.add_proof("vco-layout", proof)
+            for messages, expected_code in ((DIRECT_CLEAN, 1), (executed, 0)):
+                with self.subTest(proof=proof, messages=messages):
+                    self.tree.add_direct_drc("vco-layout/" + run_b, "vco_block", messages, PINNED_KLAYOUT)
+                    result = self.tree.run()
+                    self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                    if expected_code:
+                        self.assertIn("has no off-grid evidence in ", result.stderr)
+                        self.assertIn(run_b, result.stderr)
+                    else:
+                        self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_list_items_bind_each_cell_to_its_own_run(self):
+        for run, cell in (("run-a", "vco_block"), ("run-b", "vco_ring")):
+            self.tree.add_direct_drc(
+                f"vco-layout/{run}/drc.stdout.log", cell, DIRECT_OFFGRID + DIRECT_CLEAN, PINNED_KLAYOUT
+            )
+        for punctuation in ("", "."):
+            with self.subTest(punctuation=punctuation):
+                self.tree.add_proof(
+                    "vco-layout",
+                    f"- `vco_block` ran `--offgrid` (`run-a/drc.stdout.log`){punctuation}\n"
+                    f"- `vco_ring` ran `--offgrid` (`run-b/drc.stdout.log`){punctuation}\n",
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("2 claim(s) across 1 document(s): 2 attested", result.stdout)
+
+    def test_a_correction_can_quote_a_struck_mode_beside_its_rebuttal(self):
+        log = "drc-clean/drc.stdout.log"
+        correction = (
+            "~~`vco_block` ran `--offgrid`.~~\n\n"
+            'The wording struck above claimed this run was `--offgrid` ("signoff-grade"). '
+            f"The committed artifact says otherwise, as `{log}` records the `--no_offgrid` run.\n"
+        )
+        self.tree.add_proof("vco-layout", correction)
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no document makes an off-grid DRC claim", result.stdout)
+
+        self.tree.add_proof("vco-layout", correction + f"\n`vco_block` ran `--offgrid` (`{log}`).")
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
+    def test_only_a_caption_in_the_same_list_item_applies(self):
+        self._commit_offgrid_log(True)
+        log = "drc-clean/drc.stdout.log"
+        for prefix, expected_code in (("   ", 1), ("2. ", 0)):
+            with self.subTest(prefix=prefix):
+                self.tree.add_proof(
+                    "vco-layout",
+                    f"1. `vco_block` ran `--offgrid`.\n{prefix}Captured output: [deck log]({log}).",
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                if expected_code:
+                    self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
     def test_an_offgrid_claim_contradicted_by_its_log_is_caught(self):
         # Issue #671's exact defect: the document says the off-grid class ran,
         # the log it names says it did not, and nothing read the log.

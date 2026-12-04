@@ -1377,10 +1377,20 @@ NEGATED_RE = re.compile(r"(?:\bno|\bnon|\bnot(?: the)?|\bwithout)[-\s]+`?$", re.
 # were already written in.
 DISCLOSURE_RE = re.compile(r"--no_offgrid|non-`?--offgrid", re.I)
 STRUCK_RE = re.compile(r"~~.+?~~", re.S)
+# The VCO correction notes quote the withdrawn mode before citing its rebuttal.
+REPORTED_STRUCK_RE = re.compile(
+    r"\b(?:wording|claim) struck above (?:claimed|stated|said) (?:this|the) run was "
+    r"`?--offgrid`?(?:\s*\([`'\"]?signoff-grade[`'\"]?\))?", re.I,
+)
 # A DRC log named by path. `drc` in the path is what keeps an LVS or netcheck
 # log sitting in the same table out of it -- those carry no `Offgrid enabled:`
 # line and never could.
-NAMED_LOG_RE = re.compile(r"`([A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log)`", re.I)
+LOG_PATH = r"[A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log"
+NAMED_LOG_RE = re.compile(
+    rf"\[[^\]\n]*\]\(\s*<?(?P<link>{LOG_PATH})>?(?=[#?\s)])|`(?P<code>{LOG_PATH})`",
+    re.I,
+)
+LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1444,14 +1454,15 @@ def resolve_log(directory, name):
     if marker in normalised:
         candidates.append(normalised.split(marker, 1)[1])
     for candidate in candidates:
+        candidate = os.path.normpath(candidate)
         if candidate in logs:
             return candidate
     return None
 
 
 def claim_passages(text):
-    """Keep each Markdown row intact and join soft-wrapped prose sentences."""
-    for part in re.split(r"(?m)(^.*\|.*$)|\n[ \t]*\n", text):
+    """Join soft wraps within a paragraph, list item or table row."""
+    for part in re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", text):
         if not part or not part.strip():
             continue
         part = " ".join(part.split())
@@ -1484,13 +1495,16 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         continue
 
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
+    first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
+    if first_retraction is not None:
+        struck.extend(m.span() for m in REPORTED_STRUCK_RE.finditer(flat, first_retraction))
 
     def is_struck(pos):
         return any(start <= pos < end for start, end in struck)
 
     def cited_logs(start, end):
         return [
-            log[1] for log in NAMED_LOG_RE.finditer(flat, start, end)
+            log["link"] or log["code"] for log in NAMED_LOG_RE.finditer(flat, start, end)
             if not is_struck(log.start())
         ]
 
@@ -1502,7 +1516,7 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
     # A log's path can contain another cell's name. Keep the offsets for
     # subject lookup and exclude path tokens and struck names from it.
-    subjects = NAMED_LOG_RE.sub(lambda log: " " * len(log.group()), flat)
+    subjects = re.sub(LOG_PATH, lambda path: " " * len(path.group()), flat, flags=re.I)
     named_at = (
         [
             (m.start(), m.group(1))
@@ -1581,10 +1595,12 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # uncited verdict can also have a nearby prose caption. A separate
         # row or claim has its own evidence and cannot supply that caption.
         named = cited_logs(start, end)
-        explicitly_named = bool(named)
         if not named:
             for caption in passages[max(0, i - 1):i + 2]:
                 if "|" in caption[0] or CLAIM_RE.search(caption[0]):
+                    continue
+                # A caption may continue this item, but cannot cross into a new one.
+                if LIST_ITEM_RE.match(flat, max(start, caption.start())):
                     continue
                 left = max(caption.start(), m.start() - NAMED_REACH)
                 right = min(caption.end(), m.end() + NAMED_REACH)
@@ -1616,7 +1632,7 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             n_attested += 1
             continue
 
-        if not explicitly_named and disclosed:
+        if not named and disclosed:
             n_disclosed += 1
             continue
 
