@@ -1397,13 +1397,19 @@ NAMED_LOG_RE = re.compile(
     re.I,
 )
 LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
-# An HTML <details> block's open and close tags. A block ends at its matching
-# close, so a nested block is counted and cannot close its parent early.
-DETAILS_TAG_RE = re.compile(r"<(/?)details(?=[\s/>])[^>]*>", re.I)
+# Consume Markdown escapes, HTML comments and whole tags in source order.
+# A <details> example inside a quoted attribute or comment is part of that token.
+HTML_TOKEN_RE = re.compile(
+    r"""\\[\\<] | <!-- .*? (?: --> | \Z )
+        | < (?P<closing>/?) (?P<name>[a-zA-Z][a-zA-Z0-9-]*) (?=[\s/>])
+          (?: [^<>"'] | "[^"]*" | '[^']*' )* >""",
+    re.X | re.S,
+)
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
 FENCE_RE = re.compile(r"(`{3,}|~{3,})([^\n]*)")
-# Protect a literal '<' through passage splitting without shifting citation offsets.
-CODE_LT = "\x00"
+# Preserve offsets while keeping code literals out of the HTML and strike scans.
+MASK_CODE = str.maketrans("<~", "\x00\x01")
+UNMASK_CODE = str.maketrans("\x00\x01", "<~")
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1524,14 +1530,14 @@ def claim_passages(text):
             yield scope, statement
 
 
-def protect_code_angles(text):
-    """Keep literal tags out of the HTML scan while preserving the text of citations."""
+def protect_code_markup(text):
+    """Mask markup inside code, including the delimiters of tilde fences."""
     paragraph = []
     item_indents = []
     fence = ""
 
     def flush_paragraph():
-        masked = CODE_SPAN_RE.sub(lambda m: m[0].replace("<", CODE_LT), "".join(paragraph))
+        masked = CODE_SPAN_RE.sub(lambda m: m[0].translate(MASK_CODE), "".join(paragraph))
         paragraph.clear()
         return masked
 
@@ -1549,7 +1555,7 @@ def protect_code_angles(text):
             content = line[item.end():]
         marker = FENCE_RE.match(content) if not indented else None
         if fence:
-            yield line.replace("<", CODE_LT)
+            yield line.translate(MASK_CODE)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
             continue
@@ -1560,7 +1566,7 @@ def protect_code_angles(text):
             paragraph.append(line)
         else:
             yield flush_paragraph()
-            yield line.replace("<", CODE_LT)
+            yield line.translate(MASK_CODE)
     yield flush_paragraph()
 
 
@@ -1568,8 +1574,10 @@ def details_blocks(text):
     """Pair real opening tags with their closes, including nested and unclosed blocks."""
     stack = []
     blocks = []
-    for tag in DETAILS_TAG_RE.finditer(text):
-        if not tag[1]:
+    for tag in HTML_TOKEN_RE.finditer(text):
+        if (tag["name"] or "").lower() != "details":
+            continue
+        if not tag["closing"]:
             stack.append(tag.start())
         elif stack:
             blocks.append((stack.pop(), tag.end()))
@@ -1589,14 +1597,12 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         continue
 
     text = expand_references(text)
-    if DETAILS_TAG_RE.search(text):
-        text = "".join(protect_code_angles(text))
+    text = "".join(protect_code_markup(text))
     parts = list(claim_passages(text))
     flat = "\n".join(statement for _, statement in parts)
     blocks = details_blocks(flat)
-    flat = flat.replace(CODE_LT, "<")
-
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
+    flat = flat.translate(UNMASK_CODE)
     first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
     if first_retraction is not None:
         struck.extend(m.span() for m in REPORTED_STRUCK_RE.finditer(flat, first_retraction))
@@ -1728,9 +1734,11 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # uncited verdict can also have a nearby prose caption, or a
         # <details> block of captured output. A separate row or claim has
         # its own evidence and cannot supply that caption.
-        named = cited_logs(start, end)
+        # A soft wrap can put a block's first log in the claim's passage.
+        # The claim's own statement ends where its attached block begins.
+        block = first_block(start, end, after=m.start())
+        named = cited_logs(start, block[0] if block else end)
         if not named:
-            block = first_block(start, end, after=m.start())
             for j in (i - 1, i + 1):
                 if not 0 <= j < len(parts) or parts[j][0] != parts[i][0]:
                     continue
@@ -1755,6 +1763,8 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
                     block = first_block(opening, opening + 1)
             if block:
                 named.extend(cited_logs(*block))
+        if block and block[1] < end:
+            named.extend(cited_logs(block[1], end))
         named.extend(nested_logs.get(i, ()))
 
         unsupported = []
