@@ -13,7 +13,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from _env import LAYOUT_DIR  # noqa: F401
 
@@ -94,6 +96,26 @@ class DeckLayoutTests(unittest.TestCase):
         self.assertIn("decks=all,-density,-offgrid", pairs)
         full = drc.deck_command(tools, Path("/x/a.gds"), "top", Path("/r/top.lyrdb"), "deep", True)
         self.assertIn("decks=all,-density", full)
+
+    def test_direct_drc_records_the_running_engine_in_the_archived_log(self):
+        tools = _tools(self.root, ["tech/drc/gf180mcu.drc"])
+
+        def run(command, **kwargs):
+            output = "KLayout 0.30.12\n" if "-v" in command else "DRC RESULT: SUCCESS (0 violations)\n"
+            return CompletedProcess(command, 0, stdout=output, stderr="")
+
+        run_dir = self.root / "run"
+        with patch("subprocess.run", side_effect=run):
+            result = drc.run(self.root / "top.gds", "top", run_dir, tools)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("PV harness KLayout version: KLayout 0.30.12\n", (run_dir / "drc.stdout.log").read_text())
+
+    def test_failed_or_empty_version_probe_returns_unknown(self):
+        tools = _tools(self.root, ["tech/drc/gf180mcu.drc"])
+        for code, stdout in ((1, "KLayout 0.28.16\n"), (0, "\n")):
+            probe = CompletedProcess([], code, stdout=stdout, stderr="")
+            with self.subTest(code=code), patch("subprocess.run", return_value=probe):
+                self.assertEqual(tools.klayout_version(), "unknown")
 
     def test_legacy_layout_uses_run_drc(self):
         tools = _tools(self.root, ["drc/run_drc.py", "lvs/run_lvs.py"])

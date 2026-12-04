@@ -13,7 +13,7 @@ format change applied to one copy of a pattern and not the other does not
 fail loudly: the checker keeps grading against whatever its own copy still
 matches, and the result is a silent pass. The bodies live here once.
 
-Neither helper opens a file. Both callers already resolve their own paths and
+Neither table helper opens a file. Both callers already resolve their own paths and
 already disagree, correctly, about what an unreadable file means -- the
 checker fails the run, the generator degrades to ``"n/a"`` / ``"unknown"`` --
 so each keeps its own ``open`` and its own error text, and what is shared is
@@ -21,6 +21,8 @@ the parse.
 """
 
 import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 #: A row of area-audit.md's *geometry* table: block name, ``W x H``, bbox.
 #:
@@ -83,3 +85,56 @@ def klayout_pin(text):
     """
     found = KLAYOUT_PIN.search(text)
     return found.group(1) if found else None
+
+
+# Messages from gf180mcu.drc, either bare or after its timestamp/memory prefix.
+DIRECT_RESULT = re.compile(
+    r"(?:^| : )DRC RESULT: (SUCCESS \(0 violations\)|FAILURE\b[^\n]*)[ \t]*$", re.MULTILINE
+)
+OFFGRID_RULE = re.compile(r"(?:^| : )Executing rule [\w.]+_OFFGRID[ \t]*$", re.MULTILINE)
+REPORT = re.compile(r"(?:^| : )DRC Run Report: (.+\.lyrdb)[ \t]*$", re.MULTILINE)
+
+
+def deck_log_version(text):
+    """Engine recorded by the legacy runner or by the direct-deck harness."""
+    match = re.search(
+        r"(?:Your Klayout version is: |^PV harness KLayout version: )(KLayout [0-9]\S*)[ \t]*$",
+        text,
+        re.MULTILINE,
+    )
+    return match.group(1) if match else None
+
+
+def offgrid_enabled(text):
+    """Return True or False for known check classes, or None for incomplete evidence."""
+    legacy = re.search(r"Offgrid enabled:\s*(true|false)\b", text, re.IGNORECASE)
+    if legacy:
+        return legacy.group(1).lower() == "true"
+    # A selected deck list or a section header can precede any rule execution.
+    if OFFGRID_RULE.search(text):
+        return True
+    if DIRECT_RESULT.search(text):
+        return False
+    return None
+
+
+def deck_logs(evidence):
+    """Yield (relative path, log text, top cell) for the pin and off-grid rules."""
+    for path in sorted(Path(evidence).rglob("*.log")):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        report = REPORT.search(text)
+        if report:
+            # Use the exact sibling report named by this run, even if another
+            # cell's report is archived in the same directory.
+            try:
+                root = ET.parse(path.parent / Path(report.group(1)).name).getroot()
+                cell = root.findtext("top-cell", "").strip()
+            except (OSError, ET.ParseError):
+                cell = ""
+        else:
+            legacy = re.search(r"on cell ([A-Za-z0-9_]+)", text)
+            cell = legacy.group(1) if legacy else ""
+        yield str(path.relative_to(evidence)), text, cell
