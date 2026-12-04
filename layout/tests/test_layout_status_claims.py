@@ -2097,6 +2097,65 @@ The earlier development run used `--no_offgrid`.""",
                 if expected_code:
                     self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
 
+    def test_a_log_cited_in_the_following_details_block_is_graded(self):
+        # Issue #1171: with the citation in the <details> block right under
+        # the claim, one passage beyond the caption window, the claim read as
+        # uncited and passed on vco_block's separate off-grid log while
+        # pointing readers at the default run's output.
+        self._commit_offgrid_log(True)
+        self.tree.add_proof(
+            "vco-layout",
+            "`vco_block` ran `--offgrid`.\n"
+            "\n"
+            "<details><summary>Captured output for this run</summary>\n"
+            "\n"
+            "`drc-clean/drc.stdout.log`\n"
+            "\n"
+            "</details>\n",
+        )
+        default = self.tree.root / "layout/evidence/vco-layout/drc-clean/drc.stdout.log"
+        self.assertIn("Offgrid enabled:  false", default.read_text())
+        rejected = self.tree.run()
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn(
+            "for top cell `vco_block`, but the claim has no off-grid evidence in "
+            "drc-clean/drc.stdout.log",
+            rejected.stderr,
+        )
+
+        # The mutation check: only the cited log's flag changes.
+        default.write_text(default.read_text().replace("false", "true"))
+        accepted = self.tree.run()
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertIn(
+            "1 claim(s) across 1 document(s): 1 attested by a committed log "
+            "recording off-grid checks",
+            accepted.stdout,
+        )
+
+    def test_only_the_details_block_right_after_the_claim_is_read(self):
+        # Adjacency makes the block the claim's, exactly as for a caption: a
+        # paragraph further away, or inside a sibling list item, it is not
+        # evidence this claim cites.
+        self._commit_offgrid_log(True)
+        log = "drc-clean/drc.stdout.log"
+        block = f"<details>\n<summary>Captured output for this run</summary>\n\n`{log}`\n\n</details>\n"
+        indented = "\n".join("  " + line for line in block.splitlines()) + "\n"
+        for proof, expected_code in (
+            (f"`vco_block` ran `--offgrid`.\n\n{block}", 1),
+            (f"- `vco_block` ran `--offgrid`.\n\n{indented}", 1),
+            (f"`vco_block` ran `--offgrid`.\n\nBoth runs are recorded below.\n\n{block}", 0),
+            (f"- `vco_block` ran `--offgrid`.\n- {indented}", 0),
+        ):
+            with self.subTest(proof=proof):
+                self.tree.add_proof("vco-layout", proof)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                if expected_code:
+                    self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                else:
+                    self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
     def test_an_offgrid_claim_contradicted_by_its_log_is_caught(self):
         # Issue #671's exact defect: the document says the off-grid class ran,
         # the log it names says it did not, and nothing read the log.

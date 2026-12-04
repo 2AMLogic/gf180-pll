@@ -1397,6 +1397,9 @@ NAMED_LOG_RE = re.compile(
     re.I,
 )
 LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
+# An HTML <details> block's open and close tags. A block ends at its matching
+# close, so a nested block is counted and cannot close its parent early.
+DETAILS_TAG_RE = re.compile(r"<(/?)details\b[^>]*>", re.I)
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1515,6 +1518,26 @@ def claim_passages(text):
                 else:
                     statement += "; " + clause
             yield scope, statement
+
+
+def opened_details(flat, windows):
+    """Span of the first <details> block opened in one of `windows`, or None.
+
+    The block runs from its opening tag to the matching close, or to the end
+    of the document when it is never closed, which is also how a renderer
+    treats it.
+    """
+    for start, end in windows:
+        for tag in DETAILS_TAG_RE.finditer(flat, start, end):
+            if tag[1]:
+                continue
+            depth = 1
+            for later in DETAILS_TAG_RE.finditer(flat, tag.end()):
+                depth += -1 if later[1] else 1
+                if not depth:
+                    return tag.start(), later.end()
+            return tag.start(), len(flat)
+    return None
 
 
 n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
@@ -1645,9 +1668,28 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         graded_here += 1
 
         # Grade every citation in the claim's own row or statement. An
-        # uncited verdict can also have a nearby prose caption. A separate
-        # row or claim has its own evidence and cannot supply that caption.
+        # uncited verdict can also have a nearby prose caption, or a
+        # <details> block of captured output. A separate row or claim has
+        # its own evidence and cannot supply that caption.
         named = cited_logs(start, end)
+        if not named:
+            # The block has to open at the claim's end or in the next passage,
+            # and be the claim's own as a caption must: same list item, and
+            # not itself a claim or a table row. Bounded, it is read whole
+            # rather than within NAMED_REACH.
+            next_passage = passages[i + 1] if i + 1 < len(passages) else None
+            if next_passage is not None and (
+                parts[i][0] != parts[i + 1][0]
+                or "|" in next_passage[0]
+                or CLAIM_RE.search(next_passage[0])
+            ):
+                next_passage = None
+            windows = [(m.end(), end)]
+            if next_passage is not None:
+                windows.append(next_passage.span())
+            block = opened_details(flat, windows)
+            if block is not None:
+                named.extend(cited_logs(*block))
         if not named:
             for j in range(max(0, i - 1), min(i + 2, len(passages))):
                 caption = passages[j]
