@@ -1353,6 +1353,7 @@ import glob
 import os
 import re
 import sys
+from typing import NamedTuple
 
 from checklib.layout import deck_logs, offgrid_enabled
 
@@ -1408,6 +1409,14 @@ HTML_TOKEN_RE = re.compile(
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
 QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+# A real table starts with a header and alignment row, with optional outer pipes.
+ALIGNMENT_ROW = re.compile(
+    rf"(?:{QUOTE_PREFIX_RE.pattern})*[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?"
+)
+ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:-+|=+)[ \t]*")
+SUMMARY_BREAK = "\x04"
+SECTION_BREAK = "\x05"
 # Preserve code literals through HTML, strikethrough and reference processing.
 MASK_CODE = str.maketrans("<~[]", "\x00\x01\x02\x03")
 UNMASK_CODE = str.maketrans("\x00\x01\x02\x03", "<~[]")
@@ -1499,13 +1508,45 @@ def expand_references(text):
     return REFERENCE_LINK_RE.sub(expand, REFERENCE_DEF_RE.sub("", text))
 
 
+class Passage(NamedTuple):
+    scope: tuple
+    table_row: bool
+    text: str
+
+
+def prose_parts(section, lines):
+    prose = "".join(lines).replace(SUMMARY_BREAK, "\n\n")
+    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", prose)
+    for part in parts:
+        if part and part.strip():
+            yield section, False, part
+
+
+def passage_parts(text):
+    """Keep each physical table row intact, even when a summary ends inside a cell."""
+    for section, body in enumerate(text.split(SECTION_BREAK)):
+        lines = body.splitlines(keepends=True)
+        start = 0
+        in_table = False
+        for i, line in enumerate(lines):
+            if "|" not in line:
+                in_table = False
+                continue
+            if not in_table:
+                below = lines[i + 1].strip() if i + 1 < len(lines) else ""
+                if "|" not in below or not ALIGNMENT_ROW.fullmatch(below):
+                    continue
+                in_table = True
+            yield from prose_parts(section, lines[start:i])
+            yield section, True, line.replace(SUMMARY_BREAK, "")
+            start = i + 1
+        yield from prose_parts(section, lines[start:])
+
+
 def claim_passages(text):
-    """Join soft wraps and retain the enclosing list items for each passage."""
+    """Join soft wraps and retain the enclosing section and list items."""
     items = []
-    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", text)
-    for block, part in enumerate(parts):
-        if not part or not part.strip():
-            continue
+    for block, (section, row, part) in enumerate(passage_parts(text)):
         part = part.lstrip("\n").expandtabs(4)
         indent = len(part) - len(part.lstrip(" "))
         while items and indent < items[-1][0]:
@@ -1513,10 +1554,10 @@ def claim_passages(text):
         marker = LIST_ITEM_RE.match(part)
         if marker:
             items.append((marker.end(), block))
-        scope = tuple(item for _, item in items)
+        scope = (section, *(item for _, item in items))
         part = " ".join(part.split())
         if "|" in part:
-            yield scope, part
+            yield Passage(scope, row, part)
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", part):
             # A semicolon may introduce either another claim or its evidence.
@@ -1524,11 +1565,11 @@ def claim_passages(text):
             statement = clauses[0]
             for clause in clauses[1:]:
                 if CLAIM_RE.search(statement) and CLAIM_RE.search(clause):
-                    yield scope, statement
+                    yield Passage(scope, row, statement)
                     statement = clause
                 else:
                     statement += "; " + clause
-            yield scope, statement
+            yield Passage(scope, row, statement)
 
 
 def protect_code_markup(text):
@@ -1577,7 +1618,18 @@ def protect_code_markup(text):
             fence = marker[1]
         # Indented code can start after a blank line, never on a soft wrap.
         if not fence and content.strip() and (paragraph or not content.startswith("    ")):
-            paragraph.append(line)
+            # Mark section starts while source lines and container prefixes are
+            # still available. A Setext underline belongs to the paragraph above.
+            if ATX_HEADING.match(content):
+                yield flush_paragraph()
+                yield SECTION_BREAK
+                paragraph.append(line)
+                yield flush_paragraph()
+            elif paragraph and SETEXT_UNDERLINE.fullmatch(content.rstrip("\n")):
+                yield SECTION_BREAK
+                yield flush_paragraph()
+            else:
+                paragraph.append(line)
         else:
             yield flush_paragraph()
             yield line.translate(MASK_CODE)
@@ -1590,7 +1642,7 @@ def visible_html(token):
         return ""
     if token["closing"] and token["name"].lower() == "summary":
         # A summary is a distinct statement even with no blank line before the body.
-        return token[0] + "\n\n"
+        return token[0] + SUMMARY_BREAK
     return token[0]
 
 
@@ -1624,7 +1676,7 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     text = HTML_TOKEN_RE.sub(visible_html, text)
     text = expand_references(text)
     parts = list(claim_passages(text))
-    flat = "\n".join(statement for _, statement in parts)
+    flat = "\n".join(part.text for part in parts)
     blocks = details_blocks(flat)
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
     flat = flat.translate(UNMASK_CODE)
@@ -1649,6 +1701,9 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
     def prose(left, right):
         return "|" not in flat[left:right] and not CLAIM_RE.search(flat, left, right)
+
+    def can_supply_caption(i, j):
+        return 0 <= j < len(parts) and parts[i].scope == parts[j].scope and not parts[j].table_row
 
     def caption_logs(left, right, claim):
         near_left = max(left, claim.start() - NAMED_REACH)
@@ -1684,8 +1739,8 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     # A sibling item has a different scope even if it has the same indentation.
     list_claims = {}
     nested_logs = {}
-    for i, (scope, statement) in enumerate(parts):
-        if not scope:
+    for i, (scope, _, statement) in enumerate(parts):
+        if len(scope) == 1:  # Outside a list item.
             continue
         if CLAIM_RE.search(statement):
             list_claims[scope] = i
@@ -1769,15 +1824,15 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             if not block:
                 block = first_block(start, m.start(), after=m.start())
             for j in (i - 1, i + 1):
-                if not 0 <= j < len(parts) or parts[j][0] != parts[i][0]:
+                if not can_supply_caption(i, j):
                     continue
                 left, right = passages[j].span()
                 if j < i or block:
                     named.extend(caption_logs(left, right, m))
                     continue
 
-                # Only the text before an opener could be a competing row or
-                # claim. The summary and body are evidence inside the block.
+                # A claim before the opener owns the block. A claim inside
+                # the summary or body can describe the same evidence.
                 following = first_block(left, right)
                 if following and prose(left, following[0]):
                     block = following
@@ -1787,7 +1842,7 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
                 named.extend(caption)
                 # A cited caption can end with a period or be followed by a
                 # pipe in the summary. Either puts the opener in a new passage.
-                if caption and not block and j + 1 < len(parts) and parts[j + 1][0] == parts[i][0]:
+                if caption and not block and can_supply_caption(i, j + 1):
                     opening = passages[j + 1].start()
                     block = first_block(opening, opening + 1)
             if block:
