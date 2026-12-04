@@ -277,17 +277,17 @@
 #     committed deck logs record plus every committed `*.gds` basename, so it is
 #     derived from the tree and not restated. A claim whose subject cannot be
 #     resolved fails asking to be named, rather than passing unchecked;
-#   * where the claim names a log, grade the named evidence. Otherwise any
-#     committed DRC log for the top cell can attest the claim. The legacy
+#   * where the claim names logs, each cited run must attest the cell.
+#     Otherwise any committed DRC log for the top cell can attest the claim. The legacy
 #     runner echoes its flag; the direct deck logs each executed *_OFFGRID rule.
-#   * an unattested claim must be **disclosed**: the same document must state,
+#   * an uncited, unattested claim must be **disclosed**: the same document must state,
 #     live, the `--no_offgrid` default its committed evidence actually records
 #     (`--no_offgrid`, or "non-`--offgrid`"). That is not an invented marker --
 #     `cp-block-layout/PROOF.md`, `cp-leg-proof/PROOF.md` and
 #     `pfdcp-inv-proof/PROOF.md` were already written that way, and are why the
 #     defect is a drift rather than a convention. Anything else fails.
 #
-# Attestation is per *cell*, not per *run*: a second document describing a
+# For an uncited claim, attestation is per cell: a second document describing a
 # different `--offgrid` run of an already-attested cell passes on the first
 # one's log. That is deliberate -- the deck is a pure function of the committed
 # GDS and the flag, so a per-run identity would demand one committed log per
@@ -1371,12 +1371,12 @@ def fail(msg):
 CLAIM_RE = re.compile(r"--offgrid|signoff-grade", re.I)
 # ...unless it is negated, which is the honest description of a default run:
 # "(default, no `--offgrid`)", "non-`--offgrid`", "without `--offgrid`".
-NEGATED_RE = re.compile(r"(?:\bno|\bnon|\bnot|\bwithout)[-\s]+`?$", re.I)
+NEGATED_RE = re.compile(r"(?:\bno|\bnon|\bnot(?: the)?|\bwithout)[-\s]+`?$", re.I)
 # The disclosure that excuses an unattested claim -- the shape
 # cp-block-layout/PROOF.md, cp-leg-proof/PROOF.md and pfdcp-inv-proof/PROOF.md
 # were already written in.
 DISCLOSURE_RE = re.compile(r"--no_offgrid|non-`?--offgrid", re.I)
-STRUCK_RE = re.compile(r"~~.+?~~")
+STRUCK_RE = re.compile(r"~~.+?~~", re.S)
 # A DRC log named by path. `drc` in the path is what keeps an LVS or netcheck
 # log sitting in the same table out of it -- those carry no `Offgrid enabled:`
 # line and never could.
@@ -1389,8 +1389,7 @@ NAMED_LOG_RE = re.compile(r"`([A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log)`", re.I)
 # per-cell -- the `vco_out_buffer` row of PROOF-mirror-buffer.md is exactly
 # that shape.
 COALESCE = 40
-# How far from a claim a named log may sit and still be the log it names. One
-# markdown table row, generously.
+# A nearby prose caption can supply a citation omitted from the claim itself.
 NAMED_REACH = 160
 # How close a top cell has to sit to a claim to be read as its subject
 # regardless of which evidence directory that cell belongs to. Inside this
@@ -1450,14 +1449,36 @@ def resolve_log(directory, name):
     return None
 
 
-n_docs = n_attested = n_disclosed = n_struck = n_negated = 0
+def claim_passages(text):
+    """Keep each Markdown row intact and join soft-wrapped prose sentences."""
+    for part in re.split(r"(?m)(^.*\|.*$)|\n[ \t]*\n", text):
+        if not part or not part.strip():
+            continue
+        part = " ".join(part.split())
+        if "|" in part:
+            yield part
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", part):
+            # A semicolon may introduce either another claim or its evidence.
+            clauses = re.split(r";\s+", sentence)
+            statement = clauses[0]
+            for clause in clauses[1:]:
+                if CLAIM_RE.search(statement) and CLAIM_RE.search(clause):
+                    yield statement
+                    statement = clause
+                else:
+                    statement += "; " + clause
+            yield statement
+
+
+n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
 
 for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     directory = os.path.basename(os.path.dirname(doc))
     rel = "layout/evidence/%s/%s" % (directory, os.path.basename(doc))
     try:
         with open(doc, encoding="utf-8") as fh:
-            flat = re.sub(r"\s+", " ", fh.read())
+            flat = "\n".join(claim_passages(fh.read()))
     except OSError as exc:  # pragma: no cover - unreadable committed file
         fail("cannot read %s: %s" % (rel, exc))
         continue
@@ -1467,18 +1488,25 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     def is_struck(pos):
         return any(start <= pos < end for start, end in struck)
 
+    def cited_logs(start, end):
+        return [
+            log[1] for log in NAMED_LOG_RE.finditer(flat, start, end)
+            if not is_struck(log.start())
+        ]
+
     # The disclosure has to be live too -- striking it through is how a
     # correction is *withdrawn*, and a withdrawn disclosure excuses nothing.
     disclosed = any(
         not is_struck(m.start()) for m in DISCLOSURE_RE.finditer(flat)
     )
 
-    # Where each known top cell is named in this document, live occurrences
-    # only: a struck cell name belongs to superseded history.
+    # A log's path can contain another cell's name. Keep the offsets for
+    # subject lookup and exclude path tokens and struck names from it.
+    subjects = NAMED_LOG_RE.sub(lambda log: " " * len(log.group()), flat)
     named_at = (
         [
             (m.start(), m.group(1))
-            for m in CELL_TOKEN_RE.finditer(flat)
+            for m in CELL_TOKEN_RE.finditer(subjects)
             if not is_struck(m.start())
         ]
         if CELL_TOKEN_RE is not None
@@ -1488,28 +1516,37 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     graded_here = 0
     previous = None
 
-    for m in CLAIM_RE.finditer(flat):
+    passages = list(re.finditer(r"[^\n]+", flat))
+    claims = (
+        (i, claim) for i, passage in enumerate(passages)
+        for claim in CLAIM_RE.finditer(flat, *passage.span())
+    )
+    for i, m in claims:
+        start, end = passages[i].span()
         if is_struck(m.start()):
             n_struck += 1
             continue
-        if NEGATED_RE.search(flat[max(0, m.start() - 16):m.start()]):
+        if NEGATED_RE.search(flat[max(start, m.start() - 16):m.start()]):
             n_negated += 1
             continue
-        if previous is not None and m.start() - previous < COALESCE:
+        if previous is not None and start <= previous and m.start() - previous < COALESCE:
             continue
         previous = m.start()
 
-        quoted = flat[max(0, m.start() - 80):m.end() + 60].strip()
+        quoted = flat[max(start, m.start() - 80):min(end, m.end() + 60)].strip()
 
         # --- Which cell is this claim about? --------------------------------
         own = dir_cells.get(directory, set())
+        table_row = "|" in passages[i].group()
         before = [(pos, name) for pos, name in named_at if pos <= m.start()]
         after = [(pos, name) for pos, name in named_at if pos > m.start()]
         near_before = [
-            name for pos, name in before if m.start() - pos <= NEAR_BEFORE
+            name for pos, name in before
+            if pos >= start and (table_row or m.start() - pos <= NEAR_BEFORE)
         ]
         near_after = [
-            name for pos, name in after if pos - m.end() <= NEAR_AFTER
+            name for pos, name in after
+            if pos < end and (table_row or pos - m.end() <= NEAR_AFTER)
         ]
         own_before = [name for _pos, name in before if name in own]
         own_after = [name for _pos, name in after if name in own]
@@ -1540,12 +1577,26 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
         graded_here += 1
 
-        # --- The log this claim names by path, if any -----------------------
-        window = flat[max(0, m.start() - NAMED_REACH):m.end() + NAMED_REACH]
-        named = NAMED_LOG_RE.findall(window)
-        attested = False
+        # Grade every citation in the claim's own row or statement. An
+        # uncited verdict can also have a nearby prose caption. A separate
+        # row or claim has its own evidence and cannot supply that caption.
+        named = cited_logs(start, end)
+        explicitly_named = bool(named)
+        if not named:
+            for caption in passages[max(0, i - 1):i + 2]:
+                if "|" in caption[0] or CLAIM_RE.search(caption[0]):
+                    continue
+                left = max(caption.start(), m.start() - NAMED_REACH)
+                right = min(caption.end(), m.end() + NAMED_REACH)
+                if cited_logs(left, right):
+                    named.extend(cited_logs(*caption.span()))
+
+        unsupported = []
         for name in named:
             resolved = resolve_log(directory, name)
+            if resolved is not None and logs[resolved] == (cell, True):
+                continue
+            unsupported.append(name)
             if resolved is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
@@ -1553,28 +1604,23 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
                     'pointed at nothing attests nothing. Quoted: "...%s..."'
                     % (rel, name, quoted)
                 )
-                continue
-            log_cell, value = logs[resolved]
-            if value is None:
+            elif logs[resolved][1] is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
                     "but that log records neither the legacy off-grid flag nor "
                     "a direct-deck rule execution or final DRC result. "
                     'Quoted: "...%s..."' % (rel, name, quoted)
                 )
-                continue
-            if value and log_cell == cell:
-                attested = True
 
-        if attested or (not named and cell in offgrid_true):
+        if (named and not unsupported) or (not named and cell in offgrid_true):
             n_attested += 1
             continue
 
-        if disclosed:
+        if not explicitly_named and disclosed:
             n_disclosed += 1
             continue
 
-        sources = ", ".join(named) if named else "the committed logs for this cell"
+        sources = ", ".join(unsupported) if named else "the committed logs for this cell"
         fail(
             "%s claims an off-grid (`--offgrid` / signoff-grade) DRC run for "
             "top cell `%s`, but the claim has no off-grid evidence in %s. "
@@ -1588,15 +1634,16 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         )
 
     if graded_here:
+        n_claims += graded_here
         n_docs += 1
 
 print("layout/evidence/ off-grid DRC claims say:")
-if n_attested or n_disclosed:
+if n_claims:
     print(
         "  %d claim(s) across %d document(s): %d attested by a committed log "
         "recording off-grid checks, %d disclosed as the "
         "`--no_offgrid` default run"
-        % (n_attested + n_disclosed, n_docs, n_attested, n_disclosed)
+        % (n_claims, n_docs, n_attested, n_disclosed)
     )
 else:
     print("  no document makes an off-grid DRC claim")

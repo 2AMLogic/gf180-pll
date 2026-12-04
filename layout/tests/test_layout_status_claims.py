@@ -1927,6 +1927,66 @@ class OffgridRuleTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("direct/drc.stdout.log", result.stderr)
 
+    def test_each_table_row_requires_its_own_offgrid_run(self):
+        run_a = "run-a/drc.stdout.log"
+        run_b = "run-b/drc.stdout.log"
+        self.tree.add_proof(
+            "vco-layout",
+            "| Cell | Mode | Log |\n|---|---|---|\n"
+            f"| `vco_block` | `--offgrid` | `{run_a}` |\n"
+            f"| `vco_block` | `--offgrid` | `{run_b}` |\n",
+        )
+        executed = DIRECT_OFFGRID + DIRECT_CLEAN
+        self.tree.add_direct_drc("vco-layout/" + run_a, "vco_block", executed, PINNED_KLAYOUT)
+        for messages, expected_code, count in ((DIRECT_CLEAN, 1, 1), (executed, 0, 2)):
+            with self.subTest(messages=messages):
+                self.tree.add_direct_drc("vco-layout/" + run_b, "vco_block", messages, PINNED_KLAYOUT)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                self.assertIn(f"2 claim(s) across 1 document(s): {count} attested", result.stdout)
+                if expected_code:
+                    self.assertIn(f"has no off-grid evidence in {run_b}", result.stderr)
+
+    def test_every_log_named_by_one_claim_must_attest_its_cell(self):
+        run_a = "run-a/drc.stdout.log"
+        run_b = "run-b/drc.stdout.log"
+        executed = DIRECT_OFFGRID + DIRECT_CLEAN
+        self.tree.add_direct_drc("vco-layout/" + run_a, "vco_block", executed, PINNED_KLAYOUT)
+        for top, messages, expected_code in (
+            ("vco_block", DIRECT_CLEAN, 1),
+            ("other_cell", executed, 1),
+            ("vco_block", executed, 0),
+        ):
+            self.tree.add_direct_drc("vco-layout/" + run_b, top, messages, PINNED_KLAYOUT)
+            for first, second in ((run_a, run_b), (run_b, run_a)):
+                with self.subTest(top=top, messages=messages, first=first):
+                    self.tree.add_proof(
+                        "vco-layout",
+                        "Both `vco_block` runs used `--offgrid`, as recorded in\n"
+                        f"`{first}` and `{second}`.\n\n"
+                        "Development also included a separate `--no_offgrid` run.\n",
+                    )
+                    result = self.tree.run()
+                    self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                    if expected_code:
+                        self.assertIn(f"has no off-grid evidence in {run_b}", result.stderr)
+
+    def test_cell_named_in_a_cited_path_cannot_override_the_row_subject(self):
+        log = "other_cell/drc.stdout.log"
+        self.tree.add_direct_drc(
+            "vco-layout/" + log, "other_cell", DIRECT_OFFGRID + DIRECT_CLEAN, PINNED_KLAYOUT
+        )
+        self.tree.add_proof(
+            "vco-layout",
+            "| Cell | Log | Mode |\n|---|---|---|\n"
+            f"| `vco_block` | `{log}` | `--offgrid` |\n",
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"top cell `vco_block`, but the claim has no off-grid evidence in {log}", result.stderr
+        )
+
     def test_an_offgrid_claim_contradicted_by_its_log_is_caught(self):
         # Issue #671's exact defect: the document says the off-grid class ran,
         # the log it names says it did not, and nothing read the log.
