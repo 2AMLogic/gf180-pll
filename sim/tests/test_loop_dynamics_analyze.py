@@ -14,10 +14,13 @@ Nothing the formatter receives identifies the metal pair. Its inputs are the
 fitted R, C1 and C2 of each measured Z(jw) curve and the `mimcap_*` process
 section each curve was taken at, and the two devices measure the same: record
 `20261204-004749-3c1f60e` puts option B at `c2_ratio` = 1.000000 against
-option A, with the same voltage coefficient and leakage, at all nine
-mimcap-section x temperature points. So the option-B filter's fit equals the
-option-A control's, and the row can do no better than report the capacitance
-and leave the model to the netlist snapshot the record cites.
+option A, with identical voltage-coefficient and leakage figures at the
+record's printed precision, at all nine mimcap-section x temperature points.
+So the option-B filter's fit equals the option-A control's, and the row can do
+no better than report the capacitance and leave the model to the netlist
+snapshot the record cites. That record's own provenance marks it as taken
+against a dirty working tree; this test reads its ratio only to derive the
+option-B inputs and asserts nothing about the ratio.
 
 The two cases are that one fit arriving from the two circuits:
 
