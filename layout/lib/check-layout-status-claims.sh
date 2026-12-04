@@ -1399,7 +1399,11 @@ NAMED_LOG_RE = re.compile(
 LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
 # An HTML <details> block's open and close tags. A block ends at its matching
 # close, so a nested block is counted and cannot close its parent early.
-DETAILS_TAG_RE = re.compile(r"<(/?)details\b[^>]*>", re.I)
+DETAILS_TAG_RE = re.compile(r"<(/?)details(?=[\s/>])[^>]*>", re.I)
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+FENCE_RE = re.compile(r"(`{3,}|~{3,})([^\n]*)")
+# Protect a literal '<' through passage splitting without shifting citation offsets.
+CODE_LT = "\x00"
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1520,24 +1524,56 @@ def claim_passages(text):
             yield scope, statement
 
 
-def opened_details(flat, windows):
-    """Span of the first <details> block opened in one of `windows`, or None.
+def protect_code_angles(text):
+    """Keep literal tags out of the HTML scan while preserving the text of citations."""
+    paragraph = []
+    item_indents = []
+    fence = ""
 
-    The block runs from its opening tag to the matching close, or to the end
-    of the document when it is never closed, which is also how a renderer
-    treats it.
-    """
-    for start, end in windows:
-        for tag in DETAILS_TAG_RE.finditer(flat, start, end):
-            if tag[1]:
-                continue
-            depth = 1
-            for later in DETAILS_TAG_RE.finditer(flat, tag.end()):
-                depth += -1 if later[1] else 1
-                if not depth:
-                    return tag.start(), later.end()
-            return tag.start(), len(flat)
-    return None
+    def flush_paragraph():
+        masked = CODE_SPAN_RE.sub(lambda m: m[0].replace("<", CODE_LT), "".join(paragraph))
+        paragraph.clear()
+        return masked
+
+    for line in text.expandtabs(4).splitlines(keepends=True):
+        content = line.lstrip(" ")
+        indent = len(line) - len(content)
+        if content.strip():
+            while item_indents and indent < item_indents[-1]:
+                item_indents.pop()
+                fence = ""  # A fence inside a list item ends with its container.
+        indented = indent >= (item_indents[-1] if item_indents else 0) + 4
+        item = LIST_ITEM_RE.match(line) if not (fence or indented) else None
+        if item:
+            item_indents.append(item.end())
+            content = line[item.end():]
+        marker = FENCE_RE.match(content) if not indented else None
+        if fence:
+            yield line.replace("<", CODE_LT)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+        # Indented code can start after a blank line, never on a soft wrap.
+        if not fence and line.strip() and (paragraph or not indented):
+            paragraph.append(line)
+        else:
+            yield flush_paragraph()
+            yield line.replace("<", CODE_LT)
+    yield flush_paragraph()
+
+
+def details_blocks(text):
+    """Pair real opening tags with their closes, including nested and unclosed blocks."""
+    stack = []
+    blocks = []
+    for tag in DETAILS_TAG_RE.finditer(text):
+        if not tag[1]:
+            stack.append(tag.start())
+        elif stack:
+            blocks.append((stack.pop(), tag.end()))
+    return sorted(blocks + [(opening, len(text)) for opening in stack])
 
 
 n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
@@ -1552,8 +1588,13 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         fail("cannot read %s: %s" % (rel, exc))
         continue
 
-    parts = list(claim_passages(expand_references(text)))
+    text = expand_references(text)
+    if DETAILS_TAG_RE.search(text):
+        text = "".join(protect_code_angles(text))
+    parts = list(claim_passages(text))
     flat = "\n".join(statement for _, statement in parts)
+    blocks = details_blocks(flat)
+    flat = flat.replace(CODE_LT, "<")
 
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
     first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
@@ -1568,6 +1609,22 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             citation[citation.lastgroup] for citation in NAMED_LOG_RE.finditer(flat, start, end)
             if not is_struck(citation.start())
         ]
+
+    def first_block(left, right, after=0):
+        for opening, closing in blocks:
+            if left <= opening < right and after < closing:
+                return opening, closing
+        return None
+
+    def prose(left, right):
+        return "|" not in flat[left:right] and not CLAIM_RE.search(flat, left, right)
+
+    def caption_logs(left, right, claim):
+        near_left = max(left, claim.start() - NAMED_REACH)
+        near_right = min(right, claim.end() + NAMED_REACH)
+        if prose(left, right) and cited_logs(near_left, near_right):
+            return cited_logs(left, right)
+        return []
 
     # The disclosure has to be live too -- striking it through is how a
     # correction is *withdrawn*, and a withdrawn disclosure excuses nothing.
@@ -1673,39 +1730,35 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # its own evidence and cannot supply that caption.
         named = cited_logs(start, end)
         if not named:
-            # The block has to open at the claim's end or in the next passage,
-            # and be the claim's own as a caption must: same list item, and
-            # not itself a claim or a table row. Bounded, it is read whole
-            # rather than within NAMED_REACH.
-            next_passage = passages[i + 1] if i + 1 < len(passages) else None
-            if next_passage is not None and (
-                parts[i][0] != parts[i + 1][0]
-                or "|" in next_passage[0]
-                or CLAIM_RE.search(next_passage[0])
-            ):
-                next_passage = None
-            windows = [(m.end(), end)]
-            if next_passage is not None:
-                windows.append(next_passage.span())
-            block = opened_details(flat, windows)
-            if block is not None:
+            block = first_block(start, end, after=m.start())
+            for j in (i - 1, i + 1):
+                if not 0 <= j < len(parts) or parts[j][0] != parts[i][0]:
+                    continue
+                left, right = passages[j].span()
+                if j < i or block:
+                    named.extend(caption_logs(left, right, m))
+                    continue
+
+                # Only the text before an opener could be a competing row or
+                # claim. The summary and body are evidence inside the block.
+                following = first_block(left, right)
+                if following and prose(left, following[0]):
+                    block = following
+                    named.extend(caption_logs(left, block[0], m))
+                    left = min(block[1], right)
+                caption = caption_logs(left, right, m)
+                named.extend(caption)
+                # A cited caption can end with a period or be followed by a
+                # pipe in the summary. Either puts the opener in a new passage.
+                if caption and not block and j + 1 < len(parts) and parts[j + 1][0] == parts[i][0]:
+                    opening = passages[j + 1].start()
+                    block = first_block(opening, opening + 1)
+            if block:
                 named.extend(cited_logs(*block))
-        if not named:
-            for j in range(max(0, i - 1), min(i + 2, len(passages))):
-                caption = passages[j]
-                if "|" in caption[0] or CLAIM_RE.search(caption[0]):
-                    continue
-                # A caption may continue this item, but cannot cross into a new one.
-                if parts[i][0] != parts[j][0]:
-                    continue
-                left = max(caption.start(), m.start() - NAMED_REACH)
-                right = min(caption.end(), m.end() + NAMED_REACH)
-                if cited_logs(left, right):
-                    named.extend(cited_logs(*caption.span()))
         named.extend(nested_logs.get(i, ()))
 
         unsupported = []
-        for name in named:
+        for name in dict.fromkeys(named):
             resolved = resolve_log(directory, name)
             if resolved is not None and logs[resolved] == (cell, True):
                 continue

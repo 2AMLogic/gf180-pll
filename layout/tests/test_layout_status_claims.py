@@ -2156,6 +2156,90 @@ The earlier development run used `--no_offgrid`.""",
                 else:
                     self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
 
+    def test_caption_and_details_citations_must_both_attest_the_run(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        default = self.tree.root / "layout/evidence/vco-layout" / log
+        original = default.read_text()
+        self.assertIn("Offgrid enabled:  false", original)
+        claim = "`vco_block` ran `--offgrid`."
+        caption = f"The following run is recorded in `{log}`."
+        block = f"<details><summary>Output</summary>\n\n`{self.OFFGRID_LOG}`\n\n</details>"
+        for proof in (f"{caption}\n\n{claim}\n\n{block}", f"{claim}\n\n`{log}`\n{block}"):
+            with self.subTest(proof=proof):
+                self.tree.add_proof("vco-layout", proof)
+                default.write_text(original)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                default.write_text(original.replace("Offgrid enabled:  false", "Offgrid enabled:  true"))
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_a_cited_caption_immediately_before_the_block_keeps_both_logs(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        self.tree.add_proof(
+            "vco-layout",
+            f"`vco_block` ran `--offgrid`.\n\nCaptured output: `{self.OFFGRID_LOG}`.\n"
+            f"<details><summary>Output | archive</summary>\n\n`{log}`\n\n</details>",
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
+    def test_details_summary_text_does_not_hide_the_citation(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        for summary in ("Captured output | vco_block", "Captured output for `--offgrid`"):
+            with self.subTest(summary=summary):
+                self.tree.add_proof(
+                    "vco-layout",
+                    "`vco_block` ran `--offgrid`.\n\n"
+                    f"<details><summary>{summary}</summary>\n\n"
+                    f"Raw deck output follows.\n\n`{log}`\n\n</details>",
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                self.assertIn("0 attested", result.stdout)
+
+    def test_details_tag_examples_do_not_open_or_close_a_block(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        claim = "`vco_block` ran `--offgrid`.\n\n"
+        for literal in (
+            "The checker uses a `{tag}` element.", "`` `{tag}` ``", "```html\n{tag}\n```",
+            "~~~html\n{tag}\n~~~", "    {tag}",
+        ):
+            with self.subTest(literal=literal):
+                example = literal.format(tag="<details>")
+                self.tree.add_proof("vco-layout", f"{claim}{example}\n\n# Earlier default run\n\n`{log}`")
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+                example = literal.format(tag="</details>")
+                self.tree.add_proof(
+                    "vco-layout", f"{claim}<details>\n\n{example}\n\nCaptured log:\n\n`{log}`\n\n</details>",
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
+    def test_a_fence_example_in_indented_code_does_not_hide_a_real_block(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        self.tree.add_proof(
+            "vco-layout",
+            "`vco_block` ran `--offgrid`.\n\n    ```html\n"
+            f"<details><summary>Captured output</summary>\n\n`{log}`\n\n</details>",
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
     def test_an_offgrid_claim_contradicted_by_its_log_is_caught(self):
         # Issue #671's exact defect: the document says the off-grid class ran,
         # the log it names says it did not, and nothing read the log.
