@@ -149,7 +149,7 @@
 #
 #   * every block that reads as drawn must have at least one committed DRC log
 #     for its own top cell, recorded on the pinned KLayout, carrying the deck's
-#     own `Klayout DRC run is clean.` verdict; and every block that reads as
+#     clean verdict (legacy runner or direct deck); and every block that reads as
 #     LVS-matched must likewise have at least one on-pin log carrying
 #     `Congratulations! Netlists match.`. "At least one", not "all", on purpose:
 #     `sim/`-style append-only evidence means a superseded off-pin run stays in
@@ -177,7 +177,7 @@
 # cell the evidence tree grades:
 #
 #   * every top cell for which some committed log carries the deck's own
-#     `Klayout DRC run is clean.` must have at least one such log on the pin,
+#     DRC-clean verdict must have at least one such log on the pin,
 #     and the same for `Congratulations! Netlists match.` -- not just the four
 #     block tops. A sub-cell verdict is the warrant under a block verdict; a
 #     warrant taken on an engine this repository does not grade on is exactly
@@ -250,13 +250,9 @@
 #
 # A tenth guard, the OFF-GRID RULE, added 2026-09-30 (issue #671), grades the
 # *check class* a DRC claim says it ran under, against the deck's own record of
-# which class it actually ran. `layout/harness/drc.py` appends `--no_offgrid`
-# unless `offgrid=True`, and the PDK deck prints
-#
-#     Offgrid enabled:  true | false
-#
-# into every stdout log, so the committed artifact is unambiguous -- and seven
-# `layout/evidence/vco-layout/PROOF-*.md` documents nonetheless said their run
+# which class it actually ran. The harness disables off-grid checks by default.
+# The legacy runner echoes the flag, and the direct deck records each executed
+# off-grid rule. Seven `layout/evidence/vco-layout/PROOF-*.md` documents said their run
 # was `--offgrid`, several in the words "signoff-grade -- the off-grid check
 # class is included, not skipped", each naming by path a committed log that
 # recorded `false`. Off-grid is the class that catches geometry snapped off the
@@ -281,14 +277,9 @@
 #     committed deck logs record plus every committed `*.gds` basename, so it is
 #     derived from the tree and not restated. A claim whose subject cannot be
 #     resolved fails asking to be named, rather than passing unchecked;
-#   * where the claim's own window names a DRC log *by path*, that log is graded
-#     directly: it must be committed, and it must carry an `Offgrid enabled:`
-#     line at all. A named log that is absent, or truncated before the deck
-#     printed the line, attests nothing and says so -- a claim pointed at
-#     nothing is the failure mode, not a free pass;
-#   * a claim is **attested** when a committed deck log for its cell records
-#     `Offgrid enabled:  true`. `layout/evidence/pfd-cp-layout/drc-clean-offgrid/`
-#     is this repository's precedent for what that looks like;
+#   * where the claim names a log, grade the named evidence. Otherwise any
+#     committed DRC log for the top cell can attest the claim. The legacy
+#     runner echoes its flag; the direct deck logs each executed *_OFFGRID rule.
 #   * an unattested claim must be **disclosed**: the same document must state,
 #     live, the `--no_offgrid` default its committed evidence actually records
 #     (`--no_offgrid`, or "non-`--offgrid`"). That is not an invented marker --
@@ -789,11 +780,9 @@ fi
 klayout_pin_rule() {
   local evidence="$1" harness_env="$2" blocks="$3"
   PYTHONPATH="${REPO_ROOT}/lib${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${evidence}" "${harness_env}" "${blocks}" <<'PY'
-import os
-import re
 import sys
 
-from checklib.layout import klayout_pin
+from checklib.layout import DIRECT_RESULT, deck_log_version, deck_logs, klayout_pin
 
 evidence, harness_env, blocks_spec = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -949,36 +938,24 @@ if pin is None and not failed:
         "anything" % harness_env
     )
 
-VERSION_RE = re.compile(r"Your Klayout version is: (KLayout [0-9][0-9.]*)")
-CELL_RE = re.compile(r"on cell ([A-Za-z0-9_]+)")
-
 logs = []
-for dirpath, _dirnames, filenames in os.walk(evidence):
-    for name in sorted(filenames):
-        if not name.endswith(".log"):
-            continue
-        path = os.path.join(dirpath, name)
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        found = VERSION_RE.search(text)
-        if not found:
-            continue
-        cell = CELL_RE.search(text)
-        logs.append(
-            {
-                "rel": os.path.relpath(path, evidence),
-                "version": found.group(1),
-                "cell": cell.group(1) if cell else "",
-                "drc_clean": DRC_CLEAN in text,
-                "lvs_match": LVS_MATCH in text,
-            }
-        )
+for rel, text, cell in deck_logs(evidence):
+    version = deck_log_version(text)
+    if text.startswith("PV harness KLayout version: ") and not version:
+        fail("layout/evidence/%s carries an unreadable KLayout version stamp" % rel)
+    direct_results = DIRECT_RESULT.findall(text)
+    if not version and not direct_results:
+        continue
+    clean = direct_results == ["SUCCESS (0 violations)"] if direct_results else DRC_CLEAN in text
+    if direct_results and clean and not cell:
+        fail("layout/evidence/%s has a clean DRC verdict but no identifiable top cell" % rel)
+    logs.append({
+        "rel": rel, "version": version, "cell": cell,
+        "drc_clean": clean, "lvs_match": LVS_MATCH in text,
+    })
 
 on_pin = [entry for entry in logs if pin is not None and entry["version"] == pin]
-off_pin = [entry for entry in logs if pin is not None and entry["version"] != pin]
+off_pin = [entry for entry in logs if pin and entry["version"] and entry["version"] != pin]
 
 for entry in sorted(off_pin, key=lambda e: e["rel"]):
     if entry["rel"] not in OFF_PIN_DISCLOSED:
@@ -1005,17 +982,16 @@ for item in blocks_spec.split(";"):
     if not item:
         continue
     label, top, has_drc, has_lvs = item.split("|")
-    for want, flag, needle, what in (
-        ("drc_clean", has_drc, DRC_CLEAN, "DRC-clean"),
-        ("lvs_match", has_lvs, LVS_MATCH, "LVS-match"),
+    for want, flag, what in (
+        ("drc_clean", has_drc, "DRC-clean"),
+        ("lvs_match", has_lvs, "LVS-match"),
     ):
         if flag != "yes":
             continue
         if not any(e["cell"] == top and e[want] for e in on_pin):
             fail(
                 "%s reads as %s from the evidence tree, but no committed deck "
-                "log for top cell `%s` carries that verdict on %s -- every "
-                "such log is from some other KLayout build. T1 items 3 and 4 "
+                "log for top cell `%s` carries that verdict on %s. T1 items 3 and 4 "
                 "score this verdict; it has to be reproducible on the engine "
                 "this repository pins." % (label, what, top, pin)
             )
@@ -1031,16 +1007,17 @@ for entry in logs:
     for want, needle_name in (("drc_clean", "DRC-clean"), ("lvs_match", "LVS-match")):
         if entry[want]:
             graded_tops.setdefault((entry["cell"], needle_name), []).append(entry)
+missing_pin = set()
 for (top, what), entries in sorted(graded_tops.items()):
     if top in OFF_PIN_TOPCELL_DISCLOSED:
         continue
-    if any(e["version"] == pin for e in entries):
+    if pin and any(e["version"] == pin for e in entries):
         continue
+    missing_pin.add(top)
     fail(
         "top cell `%s` carries a %s verdict in %d committed deck log(s), but "
-        "not one of them is on %s -- every one is from some other KLayout "
-        "build. Re-run it on the pin (see that cell's PROOF for the exact "
-        "command), or, if this cell's verdicts are deliberately not graded on "
+        "not one of them is on %s. Re-run it on the pin (see that cell's "
+        "PROOF for the exact command), or, if this cell's verdicts are deliberately not graded on "
         "the pin, name it in OFF_PIN_TOPCELL_DISCLOSED in this script with the "
         "reason. Disclosing the individual logs in OFF_PIN_DISCLOSED is not "
         "enough: that excuses a superseded run, not an ungraded cell."
@@ -1051,8 +1028,11 @@ print("layout/evidence/ DRC/LVS deck logs say:")
 print(
     "  %d deck logs carry a KLayout version stamp; %d on the pin (%s), "
     "%d off-pin"
-    % (len(logs), len(on_pin), pin, len(off_pin))
+    % (sum(e["version"] is not None for e in logs), len(on_pin), pin, len(off_pin))
 )
+for entry in logs:
+    if not entry["version"]:
+        print("  no usable KLayout version stamp: %s" % entry["rel"])
 for entry in sorted(off_pin, key=lambda e: e["rel"]):
     print(
         "  off-pin  %-16s %-56s (%s)"
@@ -1065,7 +1045,7 @@ print(
     "pin, %d deliberately exempt (%s)"
     % (
         len(graded_cells),
-        len(graded_cells) - len(exempt_cells),
+        len(graded_cells) - len(exempt_cells) - len(missing_pin),
         len(exempt_cells),
         ", ".join(exempt_cells) or "none",
     )
@@ -1364,16 +1344,17 @@ PY
 # --- The off-grid rule (see the header) ------------------------------------
 #
 # Grades every live `--offgrid` / "signoff-grade" DRC claim in
-# `layout/evidence/*/*.md` against the `Offgrid enabled:` line the committed
-# deck logs record for the cell that claim is about. Reads only committed text
-# files -- no PDK, no KLayout, not even `klayout.db`.
+# `layout/evidence/*/*.md` against the recorded check class for its top cell.
+# The legacy flag, direct deck execution trace and report database are all text.
 offgrid_rule() {
   local evidence="$1"
-  python3 - "${evidence}" <<'PY'
+  PYTHONPATH="${REPO_ROOT}/lib${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${evidence}" <<'PY'
 import glob
 import os
 import re
 import sys
+
+from checklib.layout import deck_logs, offgrid_enabled
 
 evidence = sys.argv[1]
 
@@ -1385,12 +1366,6 @@ def fail(msg):
     failed = True
     sys.stderr.write("FAIL: %s\n" % msg)
 
-
-# What the PDK deck prints on every run, and the only thing that settles which
-# check class ran. `layout/harness/drc.py` appends `--no_offgrid` unless
-# `offgrid=True`, so this line is the flag's own echo.
-OFFGRID_RE = re.compile(r"Offgrid enabled:\s*(true|false)", re.I)
-CELL_RE = re.compile(r"on cell ([A-Za-z0-9_]+)")
 
 # A claim. `--no_offgrid` cannot match: `_` is not `-`.
 CLAIM_RE = re.compile(r"--offgrid|signoff-grade", re.I)
@@ -1431,30 +1406,8 @@ NEAR_AFTER = 60
 
 # --- What the committed logs actually record -------------------------------
 
-logs = {}            # path relative to layout/evidence/ -> (cell, offgrid|None)
-offgrid_true = set()  # cells with a committed log recording `true`
-offgrid_any = set()   # cells with any committed log carrying the line at all
-for dirpath, _dirnames, filenames in os.walk(evidence):
-    for name in sorted(filenames):
-        if not name.endswith(".log"):
-            continue
-        path = os.path.join(dirpath, name)
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        found = OFFGRID_RE.search(text)
-        cell = CELL_RE.search(text)
-        rel = os.path.relpath(path, evidence)
-        logs[rel] = (
-            cell.group(1) if cell else "",
-            found.group(1).lower() if found else None,
-        )
-        if cell and found:
-            offgrid_any.add(cell.group(1))
-            if found.group(1).lower() == "true":
-                offgrid_true.add(cell.group(1))
+logs = {rel: (cell, offgrid_enabled(text)) for rel, text, cell in deck_logs(evidence)}
+offgrid_true = {cell for cell, enabled in logs.values() if cell and enabled}
 
 # The top-cell vocabulary, derived from the tree rather than restated: every
 # cell a committed deck log names, plus every committed GDS basename.
@@ -1463,7 +1416,7 @@ for gds in glob.glob(os.path.join(evidence, "*", "*.gds")):
     cells.add(os.path.basename(gds)[: -len(".gds")])
 # Longest first, so `pfd_cp` is preferred over a bare `cp` at the same position.
 CELL_TOKEN_RE = (
-    re.compile(r"\b(%s)\b" % "|".join(sorted(cells, key=len, reverse=True)))
+    re.compile(r"\b(%s)\b" % "|".join(map(re.escape, sorted(cells, key=len, reverse=True))))
     if cells
     else None
 )
@@ -1589,9 +1542,9 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
         # --- The log this claim names by path, if any -----------------------
         window = flat[max(0, m.start() - NAMED_REACH):m.end() + NAMED_REACH]
-        attested_by = None
-        for found in NAMED_LOG_RE.finditer(window):
-            name = found.group(1)
+        named = NAMED_LOG_RE.findall(window)
+        attested = False
+        for name in named:
             resolved = resolve_log(directory, name)
             if resolved is None:
                 fail(
@@ -1601,20 +1554,19 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
                     % (rel, name, quoted)
                 )
                 continue
-            _log_cell, value = logs[resolved]
+            log_cell, value = logs[resolved]
             if value is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
-                    "but that committed log carries no `Offgrid enabled:` line "
-                    "at all -- it is truncated, or was not produced by the PDK "
-                    "DRC deck, so it cannot settle which check class ran. "
+                    "but that log records neither the legacy off-grid flag nor "
+                    "a direct-deck rule execution or final DRC result. "
                     'Quoted: "...%s..."' % (rel, name, quoted)
                 )
                 continue
-            if value == "true":
-                attested_by = resolved
+            if value and log_cell == cell:
+                attested = True
 
-        if attested_by is not None or cell in offgrid_true:
+        if attested or (not named and cell in offgrid_true):
             n_attested += 1
             continue
 
@@ -1622,32 +1574,17 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             n_disclosed += 1
             continue
 
-        recorded = sorted(
-            {
-                value
-                for name, (log_cell, value) in logs.items()
-                if log_cell == cell and value is not None
-            }
-        )
+        sources = ", ".join(named) if named else "the committed logs for this cell"
         fail(
             "%s claims an off-grid (`--offgrid` / signoff-grade) DRC run for "
-            "top cell `%s`, but no committed deck log for that cell records "
-            "`Offgrid enabled:  true` -- %s. Either commit the `--offgrid` run "
+            "top cell `%s`, but the claim has no off-grid evidence in %s. "
+            "Either commit the `--offgrid` run "
             "beside the default one (layout/evidence/pfd-cp-layout/"
             "drc-clean-offgrid/ is the precedent), or strike the claim and "
             "restate it as the `--no_offgrid` default run the committed log "
             "actually records (layout/evidence/cp-block-layout/PROOF.md is the "
             'precedent). Quoted: "...%s..."'
-            % (
-                rel,
-                cell,
-                (
-                    "every one records `%s`" % "`/`".join(recorded)
-                    if recorded
-                    else "no committed log records that line for it at all"
-                ),
-                quoted,
-            )
+            % (rel, cell, sources, quoted)
         )
 
     if graded_here:
@@ -1657,7 +1594,7 @@ print("layout/evidence/ off-grid DRC claims say:")
 if n_attested or n_disclosed:
     print(
         "  %d claim(s) across %d document(s): %d attested by a committed log "
-        "recording `Offgrid enabled:  true`, %d disclosed as the "
+        "recording off-grid checks, %d disclosed as the "
         "`--no_offgrid` default run"
         % (n_attested + n_disclosed, n_docs, n_attested, n_disclosed)
     )

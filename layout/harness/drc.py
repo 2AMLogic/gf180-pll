@@ -157,6 +157,7 @@ def run(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     report = run_dir / f"{topcell}.lyrdb"
+    log_header = ""
     if tools.drc_runner is not None:
         command = [
             str(tools.python),
@@ -171,6 +172,8 @@ def run(
             command.append("--no_offgrid")
     else:
         command = deck_command(tools, layout, topcell, report, run_mode, offgrid)
+        # The direct deck prints the Ruby version, but omits the KLayout version.
+        log_header = f"PV harness KLayout version: {tools.klayout_version()}\n"
 
     try:
         completed, log = env_mod.run_pv_command(
@@ -179,6 +182,7 @@ def run(
             timeout=timeout,
             env=tools.subprocess_env(),
             log_path=run_dir / "drc.stdout.log",
+            log_header=log_header,
         )
     except subprocess.TimeoutExpired as exc:  # pragma: no cover - operational
         return DrcResult(

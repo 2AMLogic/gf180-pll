@@ -41,6 +41,7 @@ from pathlib import Path
 
 from _env import HAVE_KLAYOUT, LAYOUT_DIR
 from _fixtures import install_checklib
+from checklib.layout import deck_log_version, deck_logs, offgrid_enabled
 
 SCRIPT = LAYOUT_DIR / "lib" / "check-layout-status-claims.sh"
 
@@ -72,6 +73,11 @@ DRC_CLEAN_LINE = "INFO    | Klayout DRC run is clean. GDS has no DRC violations.
 # grade against -- and a deck log recorded on a different KLayout must fail,
 # which is what test_an_undisclosed_off_pin_deck_log_is_caught drives.
 PINNED_KLAYOUT = "KLayout 0.28.16"
+
+# Short excerpts of the f6eeac7 direct deck's log messages.
+DIRECT_OFFGRID = "OFFGRID-ANGLES section (geom_base_1)\nExecuting rule comp_OFFGRID\n"
+DIRECT_CLEAN = "DRC RESULT: SUCCESS (0 violations)\n"
+DIRECT_FAULT = "DRC RESULT: FAILURE (1 violation(s))\n"
 
 
 def _deck_log(
@@ -362,6 +368,15 @@ class _Tree:
         path = self.root / "layout" / "evidence" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(_deck_log(klayout, top, verdict, offgrid=offgrid))
+        return path
+
+    def add_direct_drc(self, rel, top, messages, version=None):
+        path = self.root / "layout" / "evidence" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        report = path.parent / "results.lyrdb"
+        report.write_text(f"<report-database><top-cell>{top}</top-cell></report-database>\n")
+        stamp = f"PV harness KLayout version: {version}\n" if version else ""
+        path.write_text(stamp + f"DRC Run Report: <RUN_DIR>/{report.name}\n" + messages)
         return path
 
     def add_erc(
@@ -1193,6 +1208,37 @@ class CheckLayoutStatusClaimsTests(unittest.TestCase):
             result.stderr,
         )
 
+    def test_direct_deck_pin_requires_a_measured_version_and_clean_verdict_for_the_cell(self):
+        self._all_four()
+        self.tree.write_docs(_doc_text(4, 2))
+        rel = "vco-layout/drc-clean/drc.stdout.log"
+        missing_verdict = "no committed deck log for top cell `vco_block`"
+        for version, top, verdict, expected in (
+            (PINNED_KLAYOUT, "vco_block", DIRECT_CLEAN, ""),
+            (PINNED_KLAYOUT, "vco_block", DIRECT_FAULT, missing_verdict),
+            (PINNED_KLAYOUT, "vco_ring", DIRECT_CLEAN, missing_verdict),
+            (None, "vco_block", DIRECT_CLEAN, missing_verdict),
+            (PINNED_KLAYOUT, "vco_block", DIRECT_CLEAN + DIRECT_FAULT, missing_verdict),
+            ("unknown", "vco_block", DIRECT_CLEAN, "unreadable KLayout version stamp"),
+        ):
+            with self.subTest(version=version, top=top, verdict=verdict):
+                self.tree.add_direct_drc(rel, top, verdict, version)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, int(bool(expected)), result.stderr)
+                if expected:
+                    self.assertIn(expected, result.stderr)
+                if version is None:
+                    self.assertIn(f"no usable KLayout version stamp: {rel}", result.stdout)
+
+    def test_an_undisclosed_off_pin_direct_fault_is_caught(self):
+        self._all_four()
+        self.tree.write_docs(_doc_text(4, 2))
+        rel = "vco-layout/drc-fault/drc.stdout.log"
+        self.tree.add_direct_drc(rel, "vco_block", DIRECT_FAULT, "KLayout 0.30.12")
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{rel} was produced on KLayout 0.30.12", result.stderr)
+
     def test_a_block_with_only_an_off_pin_drc_log_is_caught(self):
         # The exact pre-fix state of vco_block: drawn and DRC-clean, but the
         # only committed DRC log for that top cell is from 0.30.10.
@@ -1444,11 +1490,7 @@ class OffPinDisclosureListTests(unittest.TestCase):
             path = evidence / rel
             if not path.is_file():
                 continue
-            found = re.search(
-                r"Your Klayout version is: (KLayout [0-9][0-9.]*)",
-                path.read_text(errors="replace"),
-            )
-            if found and found.group(1) == pin:
+            if deck_log_version(path.read_text(errors="replace")) == pin:
                 still_on_pin.append(rel)
         self.assertEqual(
             still_on_pin,
@@ -1859,9 +1901,31 @@ class OffgridRuleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(
             "1 claim(s) across 1 document(s): 1 attested by a committed log "
-            "recording `Offgrid enabled:  true`",
+            "recording off-grid checks",
             result.stdout,
         )
+
+    def test_direct_deck_execution_attests_a_named_log_and_a_cell_only_claim(self):
+        rel = "direct/drc/drc.stdout.log"
+        log = self.tree.add_direct_drc(rel, "direct_top", DIRECT_OFFGRID + DIRECT_CLEAN, PINNED_KLAYOUT)
+        (log.parent / "another.lyrdb").write_text("<report-database><top-cell>other</top-cell></report-database>")
+        for name in (None, f"layout/evidence/{rel}"):
+            with self.subTest(name=name):
+                self.tree.add_proof("direct", self._claim("direct_top", name))
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("1 attested by a committed log", result.stdout)
+
+    def test_named_direct_log_must_show_execution_even_with_an_attested_sibling(self):
+        self._commit_offgrid_log(True)
+        rel = "vco-layout/direct/drc.stdout.log"
+        self.tree.add_proof("vco-layout", self._claim("vco_block", "direct/drc.stdout.log"))
+        for messages in (DIRECT_CLEAN, "OFFGRID-ANGLES section (geom_base_1)\n", "Selected decks: comp_OFFGRID\n"):
+            with self.subTest(messages=messages):
+                self.tree.add_direct_drc(rel, "vco_block", messages, PINNED_KLAYOUT)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("direct/drc.stdout.log", result.stderr)
 
     def test_an_offgrid_claim_contradicted_by_its_log_is_caught(self):
         # Issue #671's exact defect: the document says the off-grid class ran,
@@ -1876,8 +1940,7 @@ class OffgridRuleTests(unittest.TestCase):
         self.assertIn(
             "layout/evidence/vco-layout/PROOF-offgrid.md claims an off-grid "
             "(`--offgrid` / signoff-grade) DRC run for top cell `vco_block`, "
-            "but no committed deck log for that cell records "
-            "`Offgrid enabled:  true` -- every one records `false`",
+            "but the claim has no off-grid evidence in drc-clean/drc.stdout.log",
             result.stderr,
         )
 
@@ -1953,7 +2016,7 @@ class OffgridRuleTests(unittest.TestCase):
         result = self.tree.run()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(
-            "but that committed log carries no `Offgrid enabled:` line at all",
+            "but that log records neither the legacy off-grid flag nor a direct-deck rule execution",
             result.stderr,
         )
 
@@ -2098,13 +2161,7 @@ class OffgridRealTreeTests(unittest.TestCase):
 
     def test_the_committed_offgrid_bundle_still_records_an_offgrid_run(self):
         evidence = LAYOUT_DIR / "evidence"
-        attested = {}
-        for log in sorted(evidence.glob("*/**/*.log")):
-            text = log.read_text(errors="replace")
-            flag = re.search(r"Offgrid enabled:\s*(true|false)", text)
-            cell = re.search(r"on cell ([A-Za-z0-9_]+)", text)
-            if flag and cell and flag.group(1).lower() == "true":
-                attested[cell.group(1)] = str(log.relative_to(evidence))
+        attested = {cell for _, text, cell in deck_logs(evidence) if cell and offgrid_enabled(text)}
         self.assertEqual(
             sorted(attested),
             [
@@ -2122,11 +2179,7 @@ class OffgridRealTreeTests(unittest.TestCase):
                 "vco_ring",
                 "vco_vtoi_core",
             ],
-            "these are the only committed deck logs recording `Offgrid "
-            "enabled:  true`, and therefore the only cells whose off-grid "
-            "claims the OFF-GRID RULE can attest rather than merely see "
-            "disclosed; if this list ever SHRINKS, an attested claim "
-            "silently became a disclosed one",
+            "review changes to the set of top cells with committed off-grid evidence",
         )
 
 
