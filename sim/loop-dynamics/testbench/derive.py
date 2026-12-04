@@ -60,6 +60,12 @@ TOL_PM_DEG = 0.5          # worst-case phase margin
 TOL_REL_2PCT = 0.02       # f_c/f_ref and settling: 2 % relative
 TOL_XC_PM_DEG = 0.5       # cross-check agreement margin over the baseline's own
 TOL_XC_FC_PCT = 0.5       # same, for f_c (percent)
+# ---- DR-042 Decision 3.2(c), per cell, against the option-A baseline -------------
+DR042_PM_DROP_DEG = 0.5   # option-B PM may not sit more than 0.5 deg below option A's
+DR042_FC_REL = 0.01       # option-B f_c within +/- 1 % of option A's (each bound of its range)
+#: The harness re-run of the option-A snapshot (batch, Linux); a second, same-shape
+#: comparison against it separates the simulator delta from the device delta.
+DR042_CONTROL = "20261111-092132-343bafa"
 
 
 def _analyze():
@@ -233,6 +239,42 @@ def _sets(rows):
     return star, lock
 
 
+def _dr042_cells(base_m, new_m):
+    """Per (f_ref, N, trim) cell: option A vs option B under DR-042 Decision 3.2."""
+    def key(r):
+        return (float(r["f_ref_hz"]), int(float(r["n_div"])), int(float(r["trim_units"])))
+
+    def rated(r):
+        return int(r["pass_pm"]) and int(r["pass_fcratio"])
+
+    new_by = {key(r): r for r in new_m}
+    rows, stats = [], {"pm_drop": 0.0, "fc_dev": 0.0, "regress": 0, "gain": 0, "outside": 0, "missing": 0}
+    for b in base_m:
+        n = new_by.get(key(b))
+        label = ("%g" % (float(b["f_ref_hz"]) / 1e6), b["n_div"], b["trim_units"])
+        if n is None:
+            stats["missing"] += 1
+            rows.append(label + ("missing cell",) + ("-",) * 8 + ("missing",))
+            continue
+        d_pm = float(n["pm_min_deg"]) - float(b["pm_min_deg"])
+        dev = [float(n[c]) / float(b[c]) - 1.0 for c in ("fc_min_hz", "fc_max_hz")]
+        was, is_ = bool(rated(b)), bool(rated(n))
+        reg, gain = was and not is_, (not was) and is_
+        outside = d_pm < -DR042_PM_DROP_DEG or max(abs(x) for x in dev) > DR042_FC_REL or reg
+        stats["pm_drop"] = min(stats["pm_drop"], d_pm)
+        stats["fc_dev"] = max(stats["fc_dev"], max(abs(x) for x in dev))
+        stats["regress"] += reg
+        stats["gain"] += gain
+        stats["outside"] += outside
+        rows.append(label + (
+            b["pm_min_deg"], n["pm_min_deg"], "%+.3f" % d_pm,
+            "%+.4f" % (100 * dev[0]), "%+.4f" % (100 * dev[1]),
+            "yes" if was else "no", "yes" if is_ else "no",
+            "pass-to-fail" if reg else ("fail-to-pass" if gain else ""),
+            "FAIL" if outside else "pass"))
+    return rows, stats
+
+
 def _verdict_line(text):
     m = re.search(r"\*\*Overall:[^\n]*\*\*", text)
     return m.group(0) if m else ""
@@ -336,6 +378,40 @@ def derive_tables(run):
         )
         for name, desc in spec:
             tables.append(_table_from_csv(name, outdir / f"{name}.csv", desc))
+
+        base_m2 = _read(BASELINE_DIR / "loop_margins.csv")
+        cell_rows, cell_stats = _dr042_cells(base_m2, _read(outdir / "loop_margins.csv"))
+        control = BASELINE_DIR.parent / DR042_CONTROL / "loop_margins.csv"
+        if control.exists():
+            _, ctl = _dr042_cells(_read(control), _read(outdir / "loop_margins.csv"))
+        tables.append(
+            DerivedTable(
+                name="dr042_cell_comparison",
+                description=(
+                    "DR-042 Decision 3.2(c), every cell: this run (option-B C2) against the option-A baseline "
+                    f"{BASELINE}. A cell fails if its worst PM is more than {DR042_PM_DROP_DEG:g} deg below "
+                    "option A's, if either bound of its f_c range moves by more than "
+                    f"{100 * DR042_FC_REL:g} %, or if it goes pass-to-fail (Decision 3.2(b))"
+                ),
+                notes=(
+                    f"cells outside DR-042 Decision 3.2: {cell_stats['outside']}"
+                    + (f" (+{cell_stats['missing']} missing)" if cell_stats["missing"] else ""),
+                    f"largest PM drop: {cell_stats['pm_drop']:+.3f} deg; largest f_c deviation: "
+                    f"{100 * cell_stats['fc_dev']:.4f} %",
+                    f"pass-to-fail changes: {cell_stats['regress']}; fail-to-pass changes (reported, not "
+                    f"averaged away): {cell_stats['gain']}",
+                    ("same deltas against the option-A harness re-run " + DR042_CONTROL + ": "
+                     f"{ctl['outside']} cell(s) outside, largest PM drop {ctl['pm_drop']:+.3f} deg, largest "
+                     f"f_c deviation {100 * ctl['fc_dev']:.4f} %, pass-to-fail {ctl['regress']}"
+                     if control.exists() else "control record " + DR042_CONTROL + " not present"),
+                    "the baseline was taken on ngspice-46 / Darwin arm64; this record's Environment "
+                    "provenance states its own simulator and hosts",
+                ),
+                columns=("f_ref_mhz", "n_div", "trim", "pm_a_deg", "pm_b_deg", "d_pm_deg",
+                         "d_fc_min_pct", "d_fc_max_pct", "pm_fcratio_a", "pm_fcratio_b", "change", "verdict"),
+                rows=tuple(cell_rows),
+            )
+        )
 
         comp = _comparison(outdir, new_md)
         failing = [r[0] for r in comp if r[-1] != "pass"]

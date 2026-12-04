@@ -232,6 +232,14 @@ sim/
   for a sibling slug there would split one claim across two directories; the
   second manifest keeps the comparison inside one.
 
+  **A second *device pair* under a second claim — `devchar-passives` grows
+`testbench-c2-optionb/` (#753, DR-042 Decision 3.1).** Neither a second analysis
+nor a second operating point: the parent manifest compares ten capacitors at one
+equal drawn area, and this one puts the two 2 fF/µm² MIM devices the loop
+filter's C2 can be drawn as side by side at the 31.4 × 31.4 µm DR-042 draws it,
+so `C2_B / C2_A` is taken between two branches of one solved circuit. Both
+manifests write into the same `records/`, and neither supersedes the other.
+
 - **`<record-id>`** — unique and traceable:
   `<YYYYMMDD>-<HHMMSS>-<short-git-sha>` (e.g. `20260730-142500-3f1c9ab`),
   date and time in **UTC**, sha being this repo's `HEAD` when the run
