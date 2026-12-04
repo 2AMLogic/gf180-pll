@@ -165,7 +165,7 @@
       "experiment": "loop-dynamics",
       "testbenches": [
         {
-          "content_hash": "sha256:59f3374987e9471daa9df98417c2b1706d5f430f7f2834238442e7c3e232f3f4",
+          "content_hash": "sha256:b4542142982bcf95f9d0627f3e10c761857d615ba19ace4dc6357392be991034",
           "path": "sim/loop-dynamics/testbench/derive.py"
         },
         {

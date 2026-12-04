@@ -30,7 +30,7 @@ from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
-from harness.derived import DerivedTable, fmt_scalar
+from harness.derived import DerivedError, DerivedTable, fmt_scalar
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parents[1]
@@ -91,8 +91,16 @@ def _z_curves(point):
     raw = point.raw("z.dat")
     if not raw.exists():
         return None
-    rows = [r for r in raw.rows() if r[0] >= 100.0 * (1 - 1e-9)]
-    if len(rows) < 10:
+    try:
+        samples = raw.rows()
+    except DerivedError:  # malformed or inconsistent row width
+        return None
+    if not samples or len(samples[0]) != 1 + 2 * len(VCTRLS):
+        return None
+    if not all(math.isfinite(r[0]) for r in samples):
+        return None
+    rows = [r for r in samples if r[0] >= 100.0 * (1 - 1e-9)]
+    if len(rows) < 10 or any(b[0] <= a[0] for a, b in zip(rows, rows[1:])):
         return None
     out = []
     for k, vctrl in enumerate(VCTRLS):
@@ -117,7 +125,10 @@ def derive_point(point):
     worst = 0.0
     typ = None
     for vctrl, f, m, p in curves:
-        c = an.ZCurve((point.corner, point.temp_c, vctrl), f, m, p)
+        try:
+            c = an.ZCurve((point.corner, point.temp_c, vctrl), f, m, p)
+        except an.UnusableFilter:
+            return {}  # The run-level coverage note identifies the unusable curve.
         worst = max(worst, c.fit["err"])
         if vctrl == 1.8:
             typ = c.fit
@@ -186,10 +197,12 @@ def _input_coverage(filters, crosschecks):
     required_checks = {r["tag"] for r in _read(BASELINE_DIR / "loop_ac_crosscheck.csv")}
     if filters == required_filters and crosschecks == required_checks:
         return None
+    missing = ", ".join(f"{bundle} at {temp:g} C" for bundle, temp in sorted(required_filters - filters))
     return (f"Raw data cover {len(required_filters & filters)}/{len(required_filters)} required filter points "
             f"and {len(required_checks & crosschecks)}/{len(required_checks)} required cross-checks "
             f"({len(filters - required_filters)} extra filter points, "
-            f"{len(crosschecks - required_checks)} extra cross-checks).")
+            f"{len(crosschecks - required_checks)} extra cross-checks)."
+            + (f" Missing usable filter data for {missing}." if missing else ""))
 
 
 def _table_from_csv(name, path, description, *, header_only=False):
@@ -406,16 +419,24 @@ def derive_tables(run):
     with tempfile.TemporaryDirectory(prefix="loop-dynamics-") as tmp:
         fz, lac, filters, crosschecks = _write_inputs(run, tmp)
         coverage = _input_coverage(filters, crosschecks)
+        outdir = Path(tmp) / "out"
+        buf = io.StringIO()
         if coverage is None:
             analyzer = _analyze()
-            curves = analyzer.load_filter_z(fz)
-            checks = analyzer.crosscheck(lac, curves)
-            # Each row ends with simulated, calculated and error values for f_c and PM.
-            measured = {row[0] for row in checks if all(math.isfinite(v) for v in row[-6:])}
-            unusable = sorted(crosschecks - measured)
-            if unusable:
-                coverage = (f"{len(measured)}/{len(crosschecks)} required cross-checks "
-                            f"have finite crossover comparisons. Unusable: {', '.join(unusable)}.")
+            try:
+                curves = analyzer.load_filter_z(fz)
+                checks = analyzer.crosscheck(lac, curves)
+                # Each row ends with simulated, calculated and error values for f_c and PM.
+                measured = {row[0] for row in checks if all(math.isfinite(v) for v in row[-6:])}
+                unusable = sorted(crosschecks - measured)
+                if unusable:
+                    coverage = (f"{len(measured)}/{len(crosschecks)} required cross-checks "
+                                f"have finite crossover comparisons. Unusable: {', '.join(unusable)}.")
+                else:
+                    with contextlib.redirect_stdout(buf):
+                        analyzer.analyze(curves, checks, KVCO_CSV, CPDC_CSV, CPSW_CSV, outdir)
+            except analyzer.UnusableFilter as exc:
+                coverage = str(exc)
         spec = (
             ("filter_rc", "measured R / C1 / C2 per (passive bundle, temperature, Vctrl) from a "
                           "3-element fit of each measured Z(jw) curve"),
@@ -438,10 +459,6 @@ def derive_tables(run):
                                        description="PILOT GATE = INCOMPLETE", notes=(coverage,)))
             return tables
 
-        outdir = Path(tmp) / "out"
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            analyzer.analyze(curves, checks, KVCO_CSV, CPDC_CSV, CPSW_CSV, outdir)
         new_md = buf.getvalue()
         tables = [_table_from_csv(name, outdir / f"{name}.csv", desc) for name, desc in spec]
         tables.append(_dr042_table(_read(outdir / "loop_margins.csv")))

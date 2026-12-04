@@ -104,7 +104,7 @@ class LoopComparisonTests(unittest.TestCase):
                     self.assertIn(coverage, " ".join(table.notes))
                     self.assertEqual(self.record(table)["status"], "error")
 
-    def test_requires_a_measured_crossover_at_every_crosscheck(self):
+    def test_raw_replay_requires_usable_filters_and_crosschecks(self):
         control = self.loop.BASELINE_DIR.parent / self.loop.DR042_CONTROL
         impedance = self.loop._analyze().load_filter_z(control / "filter_z.csv")
         checks = {row["tag"]: row for row in self.loop._read(control / "loop_ac_crosscheck.csv")}
@@ -134,6 +134,35 @@ class LoopComparisonTests(unittest.TestCase):
             self.assertEqual(len(table.rows), 140)
             self.assertEqual(self.record(*tables)["status"], "pass")
 
+            def assert_incomplete(*details):
+                tables = cli.build_derived_tables(self.tb, results, [])
+                table = next(t for t in tables if t.name == "dr042_cell_comparison")
+                self.assertEqual(table.verdict, "incomplete")
+                self.assertFalse(table.rows)
+                for detail in details:
+                    self.assertIn(detail, " ".join(table.notes))
+                record = self.record(*tables)
+                self.assertFalse(record["checks"]["passed"])
+                self.assertEqual(record["status"], "error")
+
+            target = next(r for r in results if r.point.corner_id == "rtyp-mff-xss_27c_3.30v_z")
+            original = target.raw_files["z.dat"]
+            samples = original.rows()
+            phase_column = 2 + 2 * self.loop.VCTRLS.index(0.9)
+            nan_phase = [list(row) for row in samples]
+            next(row for row in nan_phase if row[0] == 25118.9)[phase_column] = float("nan")
+            for label, rows, reason in (
+                ("missing phase", nan_phase, "invalid impedance sample at 25118.9 Hz"),
+                ("no covered gains", [row for row in samples if row[0] <= 10000], "does not bracket"),
+                ("partially covered gains", [row for row in samples if row[0] <= 100000], "does not bracket"),
+            ):
+                with self.subTest(label):
+                    bad = Path(tmp) / "bad-filter"
+                    bad.write_text("\n".join(" ".join(map(str, row)) for row in rows))
+                    target.raw_files["z.dat"] = RawFile("z.dat", bad)
+                    assert_incomplete("rtyp-mff-xss at 27 C, Vctrl", reason)
+            target.raw_files["z.dat"] = original
+
             target = next(r for r in results if r.point.axes["run"] == "d6s")
             for label, trace in (("no crossing", "100 5 -135\n110 4 -135\n"),
                                  ("missing phase", "100 2 nan\n110 0.5 -135\n"),
@@ -142,15 +171,7 @@ class LoopComparisonTests(unittest.TestCase):
                     bad = Path(tmp) / "bad-trace"
                     bad.write_text(trace)
                     target.raw_files["t.dat"] = RawFile("t.dat", bad)
-                    tables = cli.build_derived_tables(self.tb, results, [])
-                    table = next(t for t in tables if t.name == "dr042_cell_comparison")
-                    self.assertEqual(table.verdict, "incomplete")
-                    self.assertFalse(table.rows)
-                    self.assertIn("17/18", " ".join(table.notes))
-                    self.assertIn("loop_rss-mss-xss_T-40_F25_N6_L1", " ".join(table.notes))
-                    record = self.record(*tables)
-                    self.assertFalse(record["checks"]["passed"])
-                    self.assertEqual(record["status"], "error")
+                    assert_incomplete("17/18", "loop_rss-mss-xss_T-40_F25_N6_L1")
 
 
 class PassiveComparisonTests(unittest.TestCase):
