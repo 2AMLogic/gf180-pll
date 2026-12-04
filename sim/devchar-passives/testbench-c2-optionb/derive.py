@@ -74,6 +74,7 @@ def derive_point(point):
     window = [row for row in rows if 0.30 <= row[1] <= 3.30]
     if len(window) < 2:
         raise ValueError("insufficient samples for current extrema in the control window")
+    window.extend((samples[0], samples[-1]))
 
     measurements = {"t_v030": start, "t_v330": stop, "dvdt": dvdt}
     for col, device in ((2, "a"), (3, "b")):

@@ -257,6 +257,18 @@ class PassiveComparisonTests(unittest.TestCase):
         self.assertGreater(derived["c2_ratio_165"], self.tb.checks["c2_ratio_165"]["max"])
         self.assertLess(derived["c2_ratio_030"], self.tb.checks["c2_ratio_030"]["min"])
 
+    def test_interpolated_endpoints_contribute_to_both_devices_extrema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ramp.dat"
+            path.write_text("0 0.25 0.98 1.04\n1 0.35 1 1\n2 3.25 1 1\n3 3.35 1.06 0.96\n")
+            point = PointView("typical", "typical", 27, 3.3,
+                              raw_files={path.name: RawFile(path.name, path)})
+            derived = self.tb.derived.module().derive_point(point)
+        self.assertAlmostEqual(derived["imin_a"], 0.99)
+        self.assertAlmostEqual(derived["imax_a"], 1.03)
+        self.assertAlmostEqual(derived["imax_b"], 1.02)
+        self.assertAlmostEqual(derived["imin_b"], 0.98)
+
     @unittest.skipUnless(shutil.which("ngspice"), "ngspice is not on PATH")
     def test_ngspice_waveform_grades_coefficient_and_both_ratio_limits(self):
         ratios = {"c2_ratio_030", "c2_ratio_165", "c2_ratio"}
@@ -274,6 +286,7 @@ class PassiveComparisonTests(unittest.TestCase):
             typical = next(p for p in self.grid if p.corner.name == "typical" and p.temp_c == 27)
             for label, added, expected in (
                 ("control", "", set()),
+                ("upper-edge", "Cedge n_b 0 Q='1e-15*max(v(n_b)-3.299,0)^2'", {"vc_excess"}),
                 ("nonlinear", "Ctest n_b 0 Q='5e-19*v(n_b)^2'", {"vc_excess"}),
                 ("near-coefficient", "Ctest n_b 0 Q='1e-21*v(n_b)^2'", {"vc_excess"}),
                 ("above", "Cextra n_b 0 3.98413e-14", ratios),
