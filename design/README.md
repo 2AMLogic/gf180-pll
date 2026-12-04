@@ -1190,11 +1190,15 @@ for the exact figure at every corner, not a single nominal number.
 
 ## Regenerating and editing
 
-Same convention as every other block: edit `loop_filter.sch` in xschem, save,
-then `design/netlist.sh --top loop_filter` to refresh the committed
-`design/netlist/loop_filter.spice`, and re-run `sim/loop-dynamics/testbench/run.sh`
-to mint a fresh evidence record (records are append-only; the old one
-stands).
+Edit `loop_filter.sch` in xschem and save it. From the repository root, run
+`design/netlist.sh --top loop_filter` to refresh the committed
+`design/netlist/loop_filter.spice`. Follow the shared harness’s
+[batch instructions](../sim/harness/README.md#--backend-where-each-points-ngspice-runs)
+for `python3 sim/run_corners.py loop-dynamics` to append a record with the
+DR-042 per-cell comparison of options A and B. Include
+`--subset-reason 'The passive filter has no active MOS devices or supply node'`
+for the passive-corner and temperature grid specified in the
+[campaign manifest](../sim/loop-dynamics/testbench/tb.json).
 
 ---
 
