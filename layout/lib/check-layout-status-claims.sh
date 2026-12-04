@@ -1417,6 +1417,7 @@ ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:-+|=+)[ \t]*")
 SUMMARY_BREAK = "\x04"
 SECTION_BREAK = "\x05"
+LIST_END = "\x06"
 # Preserve code literals through HTML, strikethrough and reference processing.
 MASK_CODE = str.maketrans("<~[]", "\x00\x01\x02\x03")
 UNMASK_CODE = str.maketrans("\x00\x01\x02\x03", "<~[]")
@@ -1551,9 +1552,13 @@ def claim_passages(text):
         indent = len(part) - len(part.lstrip(" "))
         while items and indent < items[-1][0]:
             items.pop()
-        marker = LIST_ITEM_RE.match(part)
-        if marker:
-            items.append((marker.end(), block))
+        if part.strip() == LIST_END:
+            continue
+        # A line can open several items, e.g. a quoted list inside a bullet.
+        offset = 0
+        while marker := LIST_ITEM_RE.match(part, offset):
+            offset = marker.end()
+            items.append((offset, block))
         scope = (section, *(item for _, item in items))
         part = " ".join(part.split())
         if "|" in part:
@@ -1585,8 +1590,8 @@ def protect_code_markup(text):
 
     for line in text.expandtabs(4).splitlines(keepends=True):
         content = line
+        list_prefix = ""
         # A fence belongs to the list items and block quotes that opened it.
-        # Strip their continuation prefixes only for recognizing Markdown.
         for depth, prefix in enumerate(containers):
             if prefix == ">":
                 quote = QUOTE_PREFIX_RE.match(content)
@@ -1594,20 +1599,34 @@ def protect_code_markup(text):
                     content = content[quote.end():]
                     continue
             elif content.startswith(prefix) or not content.strip():
+                list_prefix += content[:len(prefix)]
                 content = content[len(prefix):]
                 continue
-            del containers[depth:]
             fence = ""
             yield flush_paragraph()
+            if prefix == ">" and any(p != ">" for p in containers[depth + 1:]):
+                # Closing a quote also closes its list, even if the next
+                # paragraph happens to be indented. Retain outer list items.
+                outer_indent = sum(len(p) for p in containers[:depth] if p != ">")
+                yield "\n\n" + " " * outer_indent + LIST_END + "\n\n"
+            del containers[depth:]
             break
         while not fence and not content.startswith("    "):
             marker = QUOTE_PREFIX_RE.match(content) or LIST_ITEM_RE.match(content)
             if not marker:
                 break
             yield flush_paragraph()
-            containers.append(">" if marker.re is QUOTE_PREFIX_RE else " " * marker.end())
+            if marker.re is QUOTE_PREFIX_RE:
+                containers.append(">")
+            else:
+                containers.append(" " * marker.end())
+                list_prefix += marker[0]
             content = content[marker.end():]
 
+        # Passage splitting and list scope use list-relative indentation.
+        # Keep the bullet or its hanging indent, including inside a quote.
+        if list_prefix:
+            line = list_prefix + content
         marker = FENCE_RE.match(content)
         if fence:
             yield line.translate(MASK_CODE)

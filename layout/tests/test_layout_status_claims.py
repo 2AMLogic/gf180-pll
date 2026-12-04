@@ -2158,6 +2158,66 @@ The earlier development run used `--no_offgrid`.""",
                 else:
                     self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
 
+    def test_quoted_list_binds_details_to_the_current_bullet(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        default = self.tree.root / "layout/evidence/vco-layout" / log
+        original = default.read_text()
+        self.assertIn("Offgrid enabled:  false", original)
+        proof = (
+            f"- Previous run: `{self.OFFGRID_LOG}`\n"
+            "- `vco_block` ran `--offgrid`.\n\n"
+            "  <details><summary>Output</summary>\n\n"
+            f"  The archived output follows.\n\n  `{log}`\n\n  </details>"
+        )
+        for prefix in ("> ", "> > "):
+            with self.subTest(prefix=prefix):
+                self.tree.add_proof("vco-layout", "\n".join(prefix + line for line in proof.splitlines()))
+                default.write_text(original)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+
+                default.write_text(original.replace("Offgrid enabled:  false", "Offgrid enabled:  true"))
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_details_in_a_quoted_sibling_belong_to_that_sibling(self):
+        self._commit_offgrid_log()
+        proof = (
+            "> - `vco_block` ran `--offgrid`.\n"
+            "> - Earlier default run:\n"
+            ">   <details><summary>Output</summary>\n>\n"
+            ">   The archived output follows.\n>\n"
+            ">   `drc-clean/drc.stdout.log`\n>\n"
+            ">   </details>"
+        )
+        for quoted_list in (proof, "- " + proof.replace("\n", "\n  ")):
+            with self.subTest(quoted_list=quoted_list):
+                self.tree.add_proof("vco-layout", quoted_list)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_ending_a_quote_closes_its_list(self):
+        self._commit_offgrid_log()
+        claim = "- `vco_block` ran `--offgrid`."
+        log = "drc-clean/drc.stdout.log"
+        block = f"  <details><summary>Previous run</summary>\n\n  `{log}`\n\n  </details>"
+        for proof, expected in (
+            (f"> {claim}\n>\n\n{block}", 0),
+            (f"{claim}\n  > - Run notes\n  >\n\n  - Captured output: `{log}`", 1),
+        ):
+            with self.subTest(proof=proof):
+                self.tree.add_proof("vco-layout", proof)
+                result = self.tree.run()
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                else:
+                    self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
     def test_details_in_a_new_section_belong_to_that_section(self):
         self._commit_offgrid_log(True)
         claim = "`vco_block` ran `--offgrid`."
