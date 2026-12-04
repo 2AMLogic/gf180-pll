@@ -66,7 +66,7 @@ TOL_XC_FC_PCT = 0.5       # same, for f_c (percent)
 # ---- DR-042 Decision 3.2(c), per cell, against the option-A baseline -------------
 DR042_PM_DROP_DEG = Decimal("0.5")   # option-B PM may not sit more than 0.5 deg below option A's
 DR042_FC_REL = Decimal("0.01")       # option-B f_c within +/- 1 % of option A's (each bound of its range)
-# The option-A batch control used ngspice-46 for all 99 jobs.
+# The November option-A control has per-job worker banners indexed by log SHA-256.
 DR042_CONTROL = "20261111-092132-343bafa"
 DR042_COLUMNS = ("f_ref_mhz", "n_div", "trim", "pm_a_deg", "pm_b_deg", "d_pm_deg",
                  "d_fc_min_pct", "d_fc_max_pct", "pm_fcratio_a", "pm_fcratio_b", "change", "verdict")
@@ -416,11 +416,13 @@ def _dr042_table(margins):
         control = BASELINE_DIR.parent / DR042_CONTROL / "loop_margins.csv"
         if control.exists():
             _, ctl = _dr042_cells(_read(control), margins)
-            notes += (f"Against option-A harness control {DR042_CONTROL} (ngspice-46): "
+            notes += (f"Against option-A harness control {DR042_CONTROL}: "
                       f"{ctl['outside']} cell(s) outside, largest PM drop "
                       f"{_delta_text(ctl['pm_drop'], DR042_PM_DROP_DEG, 3)} deg, largest f_c deviation "
-                      f"{_delta_text(100 * ctl['fc_dev'], 100 * DR042_FC_REL, 4)} %, pass-to-fail {ctl['regress']}. "
-                      "A cross-version delta includes device and simulator differences.",)
+                      f"{_delta_text(100 * ctl['fc_dev'], 100 * DR042_FC_REL, 4)} %, pass-to-fail {ctl['regress']}.",
+                      "All 99 control workers reported ngspice-46 (sim/loop-dynamics/corners/"
+                      f"{DR042_CONTROL}/executing-simulator-provenance.csv). Attributing a delta to C2 alone "
+                      "requires a matching executing simulator version for this run.")
         else:
             notes += (f"Control record {DR042_CONTROL} unavailable.",)
     return DerivedTable(
