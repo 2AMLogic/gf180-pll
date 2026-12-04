@@ -89,6 +89,12 @@ def legal_pairs():
 # 1. Measured filter impedance
 # --------------------------------------------------------------------------
 
+class UnusableFilter(ValueError):
+    def __init__(self, key, reason):
+        bundle, temp, bias = key
+        super().__init__(f"Filter {bundle} at {temp:g} C, Vctrl {bias:g} V: {reason}.")
+
+
 class ZCurve:
     """One measured Z(jw) curve, with the loop math it supports."""
 
@@ -97,11 +103,15 @@ class ZCurve:
         self.f = freqs                       # ascending Hz
         self.mag = mags                      # ohm
         self.ph = phases                     # deg
+        for f, m, p in zip(freqs, mags, phases):
+            if not (math.isfinite(f) and f > 0 and math.isfinite(m) and m > 0 and math.isfinite(p)):
+                raise UnusableFilter(key, f"invalid impedance sample at {f:g} Hz")
         self.lg = [math.log10(m / (2 * math.pi * f)) for f, m in zip(freqs, mags)]
         # |Z|/w is strictly decreasing for this network; assert it rather than
         # assume it, so a malformed sweep fails loudly instead of silently
         # producing a wrong crossover.
-        self.monotone = all(b < a for a, b in zip(self.lg, self.lg[1:]))
+        if not all(b < a for a, b in zip(self.lg, self.lg[1:])):
+            raise UnusableFilter(key, "|Z|/w must decrease strictly for a unique crossover")
         self.lgrev = self.lg[::-1]
         self.fit = self._fit()
 
@@ -112,6 +122,8 @@ class ZCurve:
         f1, m1 = self.f[-1], self.mag[-1]
         c2 = 1.0 / (2 * math.pi * f1 * m1)
         c1 = ctot - c2
+        if c1 <= 0:
+            raise UnusableFilter(self.key, "the measured asymptotes give a non-positive C1")
         # phase peak, parabolic interpolation on the sampled curve
         i = max(range(len(self.ph)), key=lambda k: self.ph[k])
         if 0 < i < len(self.ph) - 1:
@@ -138,10 +150,9 @@ class ZCurve:
     def crossover(self, a):
         """(f_c, PM) for open-loop gain constant A = Icp*Kvco/N."""
         target = math.log10(1.0 / a)
-        if target >= self.lg[0]:
-            return None                       # crossover below the swept band
-        if target <= self.lg[-1]:
-            return None                       # crossover above the swept band
+        if not self.lg[-1] < target < self.lg[0]:
+            raise UnusableFilter(self.key, f"the {self.f[0]:g} to {self.f[-1]:g} Hz sweep "
+                                 f"does not bracket the crossover at gain A={a:g}")
         j = len(self.lgrev) - bisect.bisect_left(self.lgrev, target)
         i = max(0, min(j - 1, len(self.lg) - 2))
         while i + 1 < len(self.lg) - 1 and self.lg[i + 1] > target:
@@ -150,7 +161,10 @@ class ZCurve:
         t = (target - l0) / (l1 - l0)
         lf = math.log10(self.f[i]) + t * (math.log10(self.f[i + 1]) - math.log10(self.f[i]))
         pm = 90.0 + self.ph[i] + t * (self.ph[i + 1] - self.ph[i])
-        return 10 ** lf, pm
+        fc = 10 ** lf
+        if not (math.isfinite(fc) and math.isfinite(pm)):
+            raise UnusableFilter(self.key, f"non-finite crossover at gain A={a:g}")
+        return fc, pm
 
     def settle_s(self, a, frac=SETTLE_FRAC):
         """1 % settling estimate from the fitted 3-element model."""
@@ -375,16 +389,18 @@ def main(argv=None):
         sys.stderr.write(__doc__)
         sys.exit(2)
     fz, lac, kv, cpdc, cpsw, outdir = argv
-    os.makedirs(outdir, exist_ok=True)
-
     curves = load_filter_z(fz)
+    analyze(curves, crosscheck(lac, curves), kv, cpdc, cpsw, outdir)
+
+
+def analyze(curves, xchecks, kv, cpdc, cpsw, outdir):
+    os.makedirs(outdir, exist_ok=True)
     kidx = load_kvco(kv)
     ktab = kappa_table(kidx)
     icp = load_icp(cpdc)
     charge = load_charge(cpsw)
 
     inband = {k: c for k, c in curves.items() if VCTRL_LO <= k[2] <= VCTRL_HI}
-    nonmono = [k for k, c in curves.items() if not c.monotone]
     worst_fit = max(c.fit['err'] for c in curves.values())
 
     # ---- realized component values ------------------------------------
@@ -419,7 +435,6 @@ def main(argv=None):
 
     # ---- per-(f_ref, N, code) worst case ------------------------------
     cells = {}
-    fails = []
     per_filter_worst = {k: (1e9, None) for k in inband}
     for (fr, n) in legal_pairs():
         rec = ktab[(fr, n)]
@@ -436,12 +451,7 @@ def main(argv=None):
             fc_lo, fc_hi = 1e30, 0.0
             for a in loglin(amin, amax, A_GRID):
                 for key, c in inband.items():
-                    got = c.crossover(a)
-                    if got is None:
-                        fails.append((fr, n, code, key, 'crossover outside the '
-                                      'swept 100 Hz - 100 MHz band'))
-                        continue
-                    fc, pm = got
+                    fc, pm = c.crossover(a)
                     fc_lo, fc_hi = min(fc_lo, fc), max(fc_hi, fc)
                     if pm < wpm:
                         wpm, wpm_at = pm, (key, a, fc)
@@ -469,8 +479,10 @@ def main(argv=None):
             d = cells[(fr, n, code)]
             at = d['pm_at']
             atk = '%s@%gC@%gV' % at[0] if at else 'n/a'
-            fh.write('%g,%d,%g,%d,%.5f,%.5f,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,'
-                     '%.5f,%.2f,%s,%.6g,%d,%d,%d\n' %
+            # DR-042 grades fc_lo, fc_hi and pm from this CSV. Serialize those
+            # floats at round-trip precision so a near miss stays measurable.
+            fh.write('%g,%d,%g,%d,%.5f,%.5f,%.6g,%.6g,%.6g,%.6g,%s,%s,'
+                     '%.5f,%s,%s,%.6g,%d,%d,%d\n' %
                      (fr, n, fr * n, code, d['kmin'], d['kmax'],
                       icp[code]['lo'], icp[code]['hi'], d['amin'], d['amax'],
                       d['fc_lo'], d['fc_hi'], d['ratio'], d['pm'], atk,
@@ -544,7 +556,6 @@ def main(argv=None):
             fh.write('%.4g,%d,%.6g,%.6g,%.6g,%.2f,%d\n' % row)
 
     # ---- independent loop-AC cross-check --------------------------------
-    xchecks = crosscheck(lac, curves)
     xc_path = os.path.join(outdir, 'loop_ac_crosscheck.csv')
     with open(xc_path, 'w') as fh:
         fh.write('tag,bundle,temp_c,vctrl_v,icp_a,kvco_hz_per_v,n_div,'
@@ -569,8 +580,8 @@ def main(argv=None):
 
     emit_markdown(curves, inband, cells, ktab, icp, charge, xchecks,
                   dict(r=(r_lo, r_hi), c1=(c1_lo, c1_hi), c2=(c2_lo, c2_hi),
-                       typ=typ, cv=cv_rows, c1_ref=c1_ref, nonmono=nonmono,
-                       worst_fit=worst_fit, fails=fails, outdir=outdir,
+                       typ=typ, cv=cv_rows, c1_ref=c1_ref,
+                       worst_fit=worst_fit, outdir=outdir,
                        dq_med=dq_med, dq_max=dq_max, dq_at=dq_at,
                        icp_at_max=icp_at_max, rp=rp_rows))
 
@@ -608,15 +619,14 @@ def crosscheck(path, curves):
         m = meta[tag]
         fc_sim = pm_sim = float('nan')
         for (f0, m0, p0), (f1, m1, p1) in zip(pts, pts[1:]):
-            if m0 >= 1.0 > m1:
+            if 0 < f0 < f1 and m0 >= 1.0 > m1 > 0:
                 t = (0 - math.log10(m0)) / (math.log10(m1) - math.log10(m0))
                 fc_sim = 10 ** (math.log10(f0) + t * (math.log10(f1) - math.log10(f0)))
                 pm_sim = 180 + p0 + t * (p1 - p0)
                 break
         key = (m['bundle'], float(m['temp_c']), float(m['vctrl_v']))
         a = float(m['icp_a']) * float(m['kvco_hz_per_v']) / float(m['n_div'])
-        got = curves[key].crossover(a)
-        fc_c, pm_c = got if got else (float('nan'), float('nan'))
+        fc_c, pm_c = curves[key].crossover(a)
         out.append((tag, key[0], key[1], key[2], float(m['icp_a']),
                     float(m['kvco_hz_per_v']), float(m['n_div']),
                     fc_sim, fc_c, 100 * (fc_c - fc_sim) / fc_sim,
@@ -863,10 +873,9 @@ def emit_markdown(curves, inband, cells, ktab, icp, charge, xchecks, ex):
     # --- self checks ---
     w("  ### 9. Sanity checks on the measurement itself\n\n")
     w("  - |Z|/w strictly decreasing (so the crossover is unique) on %d of %d\n"
-      "    measured curves.\n" % (len(curves) - len(ex['nonmono']), len(curves)))
+      "    measured curves.\n" % (len(curves), len(curves)))
     w("  - Crossover inside the swept 100 Hz - 100 MHz band at every evaluated\n"
-      "    point: %s.\n" % ("yes" if not ex['fails'] else
-                           "NO -- %d points fell outside" % len(ex['fails'])))
+      "    point: yes.\n")
     w("  - 3-element fit vs. measured |Z|, worst error over all curves and all\n"
       "    frequencies: %.2f %%.\n\n" % (100 * ex['worst_fit']))
 

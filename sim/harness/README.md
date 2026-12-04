@@ -1157,7 +1157,11 @@ def derive_tables(run):
   not-measured, for the same reason an `optional` `.measure` is.
 - Derived **tables** are written to `corners/<record-id>/<name>.csv` (append-only,
   like every other artefact there) and rendered into the record's **Result**
-  field ahead of the raw per-point table, with a link.
+  field ahead of the raw per-point table, with a link. A table can grade a
+  whole-run criterion through its optional `verdict`. Use `pass` when the
+  criterion holds, `fail` for a measured violation, and `incomplete` when the
+  required data are missing. A failure makes the record FAIL and an incomplete
+  comparison makes it ERROR. The runner returns the corresponding exit code.
 - Returning an **undeclared** name, or failing to return a **declared** table,
   is an error — a record that silently omits a declared derived quantity is
   weaker than the record it replaces, and a name the record has no column for
