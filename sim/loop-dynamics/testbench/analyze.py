@@ -665,12 +665,16 @@ def emit_markdown(curves, inband, cells, ktab, icp, charge, xchecks, ex):
       % (typ.fit['r'] / 1e3, ex['r'][0] / 1e3, ex['r'][1] / 1e3))
     w("  | C1 | 4 x `cap_nmos_03v3_b` | 87 x 87 um each (%d um^2) | %.4g pF | %.4g .. %.4g pF |\n"
       % (area_c1_um2, typ.fit['c1'] * 1e12, ex['c1'][0] * 1e12, ex['c1'][1] * 1e12))
-    w("  | C2 | 1 x `cap_mim_2f0_m2m3_noshield` | 31.4 x 31.4 um | %.4g pF | %.4g .. %.4g pF |\n"
+    w("  | C2 | 1 x MIM | 31.4 x 31.4 um | %.4g pF | %.4g .. %.4g pF |\n"
       % (typ.fit['c2'] * 1e12, ex['c2'][0] * 1e12, ex['c2'][1] * 1e12))
     w("\n  Derived, at the typical point: zero %.4g kHz, third pole %.4g MHz,\n"
       "  C1/C2 = %.0f, peak phase of Z %.1f deg.\n\n"
       % (typ.fit['fz'] / 1e3, typ.fit['fp3'] / 1e6, typ.fit['c1'] / typ.fit['c2'],
          typ.fit['phpk']))
+    w("  C2's MIM model is deliberately not named: the fit recovers a\n"
+      "  capacitance and cannot tell one metal pair from another, so the device\n"
+      "  is whichever model the netlist snapshot cited in this record's\n"
+      "  provenance instantiates.\n\n")
 
     w("  ### 2. C1 area against the 0.15 mm^2 budget\n\n")
     w("  C1 is %d um^2 of `cap_nmos_03v3_b` = **%.4f mm^2**, "
