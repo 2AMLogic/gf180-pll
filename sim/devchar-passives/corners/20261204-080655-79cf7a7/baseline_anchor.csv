@@ -1,0 +1,11 @@
+# This run's option-A branch against the recorded option-A baseline (20260731-041345-833292f, 30 x 30 um): C at 3.30 V divided by the typical / 27 C value, which is size-independent, at every mimcap section x temperature. The baseline CSV carries six significant figures, so 'within' means the two agree to better than 0.05 % relative. Density itself is NOT compared: the model's perimeter term makes it fall as the device grows (2.0218 fF/um^2 at 900 um^2, 2.0204 at 985.96 um^2 at typical / 27 C). The DR-042 verdict rests on the in-deck ratio, not on this cross-record, cross-size, cross-simulator comparison.
+corner,mimcap_section,temp_c,c330_a_f,this_run_ratio_to_typ_27c,baseline_ratio_to_typ_27c,delta_pct,agreement
+all-fast,ff,-40,1.79067e-12,0.898909,0.898909,-0.0000,within
+all-fast,ff,27,1.79284e-12,0.900000,0.899997,+0.0003,within
+all-fast,ff,125,1.79441e-12,0.900788,0.900789,-0.0000,within
+all-slow,ss,-40,2.1886e-12,1.098666,1.098667,-0.0001,within
+all-slow,ss,27,2.19125e-12,1.100000,1.099997,+0.0002,within
+all-slow,ss,125,2.19317e-12,1.100964,1.100964,-0.0001,within
+typical,typical,-40,1.98963e-12,0.998788,0.998785,+0.0002,within
+typical,typical,27,1.99205e-12,1.000000,1.000000,+0.0000,within
+typical,typical,125,1.99379e-12,1.000876,1.000874,+0.0002,within
