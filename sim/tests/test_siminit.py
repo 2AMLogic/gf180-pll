@@ -262,15 +262,16 @@ class BatchStagingTests(unittest.TestCase):
         backend._publish(plan, collected, rundir)
         self.assertEqual([p.name for p in rundir.iterdir()], ["data.raw"])
 
-    def _execute(self, plan, *, ambient_home_init=True, break_upload=False):
-        """Run the job command for real against a fake ngspice; return its dirs."""
+    def _execute(self, *, stage_init=True, ambient_home_init=True, break_upload=False):
+        """Stage the batch inputs and run the job command against a fake ngspice."""
+        backend = self._backend(stage_init=stage_init)
+        plan = backend.plan_deck(self.deck, 60)
         job = self.root / "job"
-        inputs, outputs = job / "in", job / "out"
-        inputs.mkdir(parents=True)
+        backend._upload(plan, job)
+        inputs, outputs = job / "inputs", job / "out"
+        if break_upload:
+            (inputs / siminit.UPLOAD_NAME).unlink()
         outputs.mkdir()
-        (inputs / plan.deck_name).write_text(plan.deck)
-        if plan.init and not break_upload:
-            (inputs / siminit.UPLOAD_NAME).write_text(plan.init)
         bindir = self.root / "bin"
         bindir.mkdir()
         _fake_ngspice(bindir)
@@ -290,30 +291,26 @@ class BatchStagingTests(unittest.TestCase):
         return outputs, home
 
     def test_the_job_command_runs_ngspice_with_the_init_present(self):
-        plan = self._backend().plan_deck(self.deck, 60)
-        outputs, home = self._execute(plan)
+        outputs, home = self._execute()
         log = (outputs / batch.LOG_NAME).read_text()
         self.assertIn("seen-at-start: * gf180-pll harness", log)
         self.assertEqual(siminit.init_of(log), f"sha256:{siminit.INIT_SHA256}")
         self.assertEqual((home / ".spiceinit").read_text(), "set wnflag=0\n")
 
     def test_the_executor_environment_file_records_the_init_identity(self):
-        plan = self._backend().plan_deck(self.deck, 60)
-        outputs, _ = self._execute(plan)
+        outputs, _ = self._execute()
         env_text = (outputs / batch.ENV_NAME).read_text()
         self.assertIn(siminit.INIT_SHA256, env_text)
         self.assertIn("set wnflag=1", env_text)
 
     def test_the_negative_control_job_runs_without_an_init(self):
-        plan = self._backend(stage_init=False).plan_deck(self.deck, 60)
-        outputs, _ = self._execute(plan)
+        outputs, _ = self._execute(stage_init=False)
         log = (outputs / batch.LOG_NAME).read_text()
         self.assertIn("seen-at-start: none", log)
         self.assertEqual(siminit.init_of(log), "")
 
     def test_a_failed_install_stops_before_ngspice_and_reports_the_failure(self):
-        plan = self._backend().plan_deck(self.deck, 60)
-        outputs, _ = self._execute(plan, break_upload=True)
+        outputs, _ = self._execute(break_upload=True)
         self.assertEqual((outputs / batch.RC_NAME).read_text(), "1")
         log = (outputs / batch.LOG_NAME).read_text()
         self.assertIn("init staging failed", log)
