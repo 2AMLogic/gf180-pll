@@ -1623,10 +1623,9 @@ def protect_code_markup(text):
                 list_prefix += marker[0]
             content = content[marker.end():]
 
-        # Passage splitting and list scope use list-relative indentation.
-        # Keep the bullet or its hanging indent, including inside a quote.
-        if list_prefix:
-            line = list_prefix + content
+        # Strip quote markers so quote-only lines separate paragraphs. Keep
+        # list markers and hanging indents so citations stay in their item.
+        line = list_prefix + content
         marker = FENCE_RE.match(content)
         if fence:
             yield line.translate(MASK_CODE)
@@ -1679,6 +1678,29 @@ def details_blocks(text):
     return sorted(blocks + [(opening, len(text)) for opening in stack])
 
 
+def evidence_passages(text):
+    """Split prose around inline evidence while preserving its full citation text."""
+    inline = []
+    fragments = []
+    start = 0
+    marker = "\x07"
+    while marker in text:
+        marker += "\x07"
+    for opening, closing in details_blocks(text):
+        block = text[opening:closing]
+        if opening < start or "\n" in block or CLAIM_RE.search(block):
+            continue
+        # A single-line block without a claim belongs to its surrounding
+        # statement. Its summary, pipes and punctuation cannot end that statement.
+        fragments.extend((text[start:opening], f"{marker}{len(inline)}{marker}"))
+        inline.append(" ".join(block.replace(SUMMARY_BREAK, "").split()))
+        start = closing
+    fragments.append(text[start:])
+    token = re.compile(rf"{marker}([0-9]+){marker}")
+    for passage in claim_passages("".join(fragments)):
+        yield passage._replace(text=token.sub(lambda m: inline[int(m[1])], passage.text))
+
+
 n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
 
 for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
@@ -1694,7 +1716,7 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     text = "".join(protect_code_markup(text))
     text = HTML_TOKEN_RE.sub(visible_html, text)
     text = expand_references(text)
-    parts = list(claim_passages(text))
+    parts = list(evidence_passages(text))
     flat = "\n".join(part.text for part in parts)
     blocks = details_blocks(flat)
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
@@ -1833,14 +1855,14 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # uncited verdict can also have a nearby prose caption, or a
         # <details> block of captured output. A separate row or claim has
         # its own evidence and cannot supply that caption.
-        # A soft wrap can put a block's first log in the claim's passage.
-        # The claim's own statement ends where its attached block begins.
-        block = first_block(m.end(), end)
+        # Table rows already contain their inline details in full. In prose
+        # a block opened in this statement can continue into later passages.
+        block = None if parts[i].table_row else first_block(m.end(), end)
         named = cited_logs(start, block[0] if block else end)
         if not named:
             # An uncited summary can describe its enclosing block. A direct
             # citation in that summary or its body has already taken precedence.
-            if not block:
+            if not block and not parts[i].table_row:
                 block = first_block(start, m.start(), after=m.start())
             for j in (i - 1, i + 1):
                 if not can_supply_caption(i, j):
@@ -1864,10 +1886,8 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
                 if caption and not block and can_supply_caption(i, j + 1):
                     opening = passages[j + 1].start()
                     block = first_block(opening, opening + 1)
-            if block:
-                named.extend(cited_logs(*block))
-        if block and block[1] < end:
-            named.extend(cited_logs(block[1], end))
+        if block:
+            named.extend(cited_logs(block[0], max(block[1], end)))
         named.extend(nested_logs.get(i, ()))
 
         unsupported = []

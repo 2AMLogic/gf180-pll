@@ -2259,6 +2259,50 @@ The earlier development run used `--no_offgrid`.""",
                     else:
                         self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
 
+    def _assert_cited_flag_controls_claim(self, proof, log):
+        self.tree.add_proof("vco-layout", proof)
+        for enabled in (False, True):
+            with self.subTest(proof=proof, enabled=enabled):
+                self.tree.add_deck_log(
+                    "vco-layout/" + log, klayout=PINNED_KLAYOUT, top="vco_block", offgrid=enabled
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 0 if enabled else 1, result.stdout + result.stderr)
+                if enabled:
+                    self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+                else:
+                    self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                    self.assertIn("1 claim(s) across 1 document(s): 0 attested", result.stdout)
+
+    def test_inline_details_and_direct_citations_are_graded_together(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        for outside, inside in ((self.OFFGRID_LOG, log), (log, self.OFFGRID_LOG)):
+            citations = f"`{outside}` <details><summary>Captured output</summary>`{inside}`</details>"
+            for proof in (
+                f"| Cell | Mode | Logs |\n| --- | --- | --- |\n| vco_block | `--offgrid` | {citations} |",
+                f"`vco_block` ran `--offgrid` as recorded in {citations}.",
+                f"<details><summary>`{inside}`</summary>Output</details> and `{outside}` "
+                "record that `vco_block` ran `--offgrid`.",
+                f"`vco_block` ran `--offgrid` in <details><summary>Run A. Raw output</summary>{outside}</details> "
+                f"and <details><summary>Run B</summary>{inside}</details>.",
+            ):
+                self._assert_cited_flag_controls_claim(proof, log)
+
+    def test_quoted_paragraphs_preserve_the_claims_details_citation(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        paragraphs = [
+            f"Previous run: `{self.OFFGRID_LOG}`",
+            "`vco_block` ran `--offgrid`.",
+            "<details><summary>Captured output</summary>",
+            f"`{log}`",
+            "</details>",
+        ]
+        for quote in (">", "> >"):
+            proof = f"\n{quote}\n".join(f"{quote} {paragraph}" for paragraph in paragraphs)
+            self._assert_cited_flag_controls_claim(proof, log)
+
     def test_caption_and_details_citations_must_both_attest_the_run(self):
         self._commit_offgrid_log()
         log = "drc-clean/drc.stdout.log"
