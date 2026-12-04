@@ -1897,6 +1897,12 @@ class RawFileParsingTests(unittest.TestCase):
         raw = self._raw("time v(clk)\n0 1\n1 2\n")
         self.assertEqual(raw.rows(), ((0.0, 1.0), (1.0, 2.0)))
 
+    def test_expected_columns_are_checked_even_after_a_permissive_read(self):
+        raw = self._raw("0 bad\n1 2\n")
+        self.assertEqual(raw.rows(), ((1.0, 2.0),))
+        with self.assertRaisesRegex(derived.DerivedError, "line 1"):
+            raw.rows(expected_columns=("time", "v(clk)"))
+
     def test_garbage_after_real_data_is_an_error_not_a_dropped_sample(self):
         raw = self._raw("0 1\n1 2\nError: timestep too small\n3 4\n")
         with self.assertRaises(derived.DerivedError) as ctx:

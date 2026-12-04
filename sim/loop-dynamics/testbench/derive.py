@@ -12,7 +12,8 @@ method the baseline record used and not by a re-implementation of it.
     derive_tables   the whole analysis (`analyze.py` -> the CSVs it always
                     wrote), plus `baseline_comparison`: every metric the pilot
                     go/no-go gate names, new value vs. the baseline record's,
-                    with the tolerance and a pass/fail.
+                    with the tolerance and a pass/fail. A complete grid also
+                    grades the DR-042 cell tolerances for the overall record.
 
 Tolerances are the ones ratified in the issue and are NOT loosened here; a row
 that misses is reported as FAIL and makes the gate NO-GO.
@@ -22,12 +23,14 @@ import contextlib
 import csv
 import importlib.util
 import io
+import math
 import re
 import tempfile
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 
-from harness.derived import DerivedTable, fmt_scalar
+from harness.derived import DerivedError, DerivedTable, fmt_scalar
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parents[1]
@@ -60,6 +63,14 @@ TOL_PM_DEG = 0.5          # worst-case phase margin
 TOL_REL_2PCT = 0.02       # f_c/f_ref and settling: 2 % relative
 TOL_XC_PM_DEG = 0.5       # cross-check agreement margin over the baseline's own
 TOL_XC_FC_PCT = 0.5       # same, for f_c (percent)
+# ---- DR-042 Decision 3.2(c), per cell, against the option-A baseline -------------
+DR042_PM_DROP_DEG = Decimal("0.5")   # option-B PM may not sit more than 0.5 deg below option A's
+DR042_FC_REL = Decimal("0.01")       # option-B f_c within +/- 1 % of option A's (each bound of its range)
+# The option-A batch control used ngspice-46 for all 99 jobs.
+DR042_CONTROL = "20261111-092132-343bafa"
+DR042_COLUMNS = ("f_ref_mhz", "n_div", "trim", "pm_a_deg", "pm_b_deg", "d_pm_deg",
+                 "d_fc_min_pct", "d_fc_max_pct", "pm_fcratio_a", "pm_fcratio_b", "change", "verdict")
+PILOT_COLUMNS = ("metric", "baseline", "new", "delta", "tolerance", "verdict")
 
 
 def _analyze():
@@ -80,8 +91,16 @@ def _z_curves(point):
     raw = point.raw("z.dat")
     if not raw.exists():
         return None
-    rows = [r for r in raw.rows() if r[0] >= 100.0 * (1 - 1e-9)]
-    if len(rows) < 10:
+    try:
+        samples = raw.rows()
+    except DerivedError:  # malformed or inconsistent row width
+        return None
+    if not samples or len(samples[0]) != 1 + 2 * len(VCTRLS):
+        return None
+    if not all(math.isfinite(r[0]) for r in samples):
+        return None
+    rows = [r for r in samples if r[0] >= 100.0 * (1 - 1e-9)]
+    if len(rows) < 10 or any(b[0] <= a[0] for a, b in zip(rows, rows[1:])):
         return None
     out = []
     for k, vctrl in enumerate(VCTRLS):
@@ -106,7 +125,10 @@ def derive_point(point):
     worst = 0.0
     typ = None
     for vctrl, f, m, p in curves:
-        c = an.ZCurve((point.corner, point.temp_c, vctrl), f, m, p)
+        try:
+            c = an.ZCurve((point.corner, point.temp_c, vctrl), f, m, p)
+        except an.UnusableFilter:
+            return {}  # The run-level coverage note identifies the unusable curve.
         worst = max(worst, c.fit["err"])
         if vctrl == 1.8:
             typ = c.fit
@@ -120,6 +142,7 @@ def derive_point(point):
 
 def _write_inputs(run, tmp):
     """The two CSVs `analyze.py` reads, rebuilt from the harness's raw files."""
+    filters, crosschecks = set(), set()
     fz_lines = [FZ_HEADER]
     lac_lines = [LAC_HEADER]
     for point in run.points:
@@ -128,16 +151,21 @@ def _write_inputs(run, tmp):
             curves = _z_curves(point)
             if curves is None:
                 continue
+            filters.add((point.corner, point.temp_c))
             res, mos, mim = _bundle_parts(point.corner)
             for vctrl, f, m, p in curves:
                 for fi, mi, pi in zip(f, m, p):
                     fz_lines.append(
-                        "%s,%s,%s,%s,%g,%s,%.8g,%.8g,%.6f"
+                        "%s,%s,%s,%s,%g,%s,%s,%s,%s"
                         % (point.corner, res, mos, mim, point.temp_c, vctrl, fi, mi, pi)
                     )
         elif kind:
             raw = point.raw("t.dat")
-            if not raw.exists():
+            try:
+                samples = raw.rows(expected_columns=("frequency", "tmag", "tph"))
+            except (DerivedError, UnicodeDecodeError):
+                continue
+            if len(samples) < 2 or not all(math.isfinite(v) for row in samples for v in row):
                 continue
             pr = point.params
             tag = "loop_%s_T%g_F%g_N%d_L%d" % (
@@ -148,17 +176,18 @@ def _write_inputs(run, tmp):
                 int(float(pr["legs"])),
             )
             tag = tag.replace(".", "p")
-            for r in raw.rows():
+            crosschecks.add(tag)
+            for freq, mag, phase in samples:
                 lac_lines.append(
-                    "%s,%s,%g,%s,%s,%s,%s,%.8g,%.8g,%.6f"
+                    "%s,%s,%g,%s,%s,%s,%s,%s,%s,%s"
                     % (tag, point.corner, point.temp_c, pr["vctrl"], pr["icp"],
-                       pr["kvco"], pr["ndiv"], r[0], r[1], r[2])
+                       pr["kvco"], pr["ndiv"], freq, mag, phase)
                 )
     fz = Path(tmp) / "filter_z_raw.csv"
     lac = Path(tmp) / "loop_ac_raw.csv"
     fz.write_text("\n".join(fz_lines) + "\n")
     lac.write_text("\n".join(lac_lines) + "\n")
-    return fz, lac
+    return fz, lac, filters, crosschecks
 
 
 def _read(path):
@@ -166,15 +195,28 @@ def _read(path):
     return list(csv.DictReader(lines))
 
 
-def _table_from_csv(name, path, description):
-    lines = [l for l in Path(path).read_text().splitlines() if l.strip() and not l.startswith("#")]
-    reader = list(csv.reader(lines))
-    return DerivedTable(
-        name=name,
-        description=description,
-        columns=tuple(reader[0]),
-        rows=tuple(tuple(r) for r in reader[1:]),
-    )
+def _input_coverage(filters, crosschecks):
+    """Compare distinct measured point identities with the required option-A grid."""
+    required_filters = {(r["bundle"], float(r["temp_c"])) for r in _read(BASELINE_DIR / "filter_rc.csv")}
+    required_checks = {r["tag"] for r in _read(BASELINE_DIR / "loop_ac_crosscheck.csv")}
+    if filters == required_filters and crosschecks == required_checks:
+        return None
+    missing = ", ".join(f"{bundle} at {temp:g} C" for bundle, temp in sorted(required_filters - filters))
+    missing_checks = ", ".join(sorted(required_checks - crosschecks))
+    return (f"Raw data cover {len(required_filters & filters)}/{len(required_filters)} required filter points "
+            f"and {len(required_checks & crosschecks)}/{len(required_checks)} required cross-checks "
+            f"({len(filters - required_filters)} extra filter points, "
+            f"{len(crosschecks - required_checks)} extra cross-checks)."
+            + (f" Missing usable filter data for {missing}." if missing else "")
+            + (f" Missing usable cross-check data for {missing_checks}." if missing_checks else ""))
+
+
+def _table_from_csv(name, path, description, *, header_only=False):
+    with path.open(newline="") as fp:
+        reader = csv.reader(line for line in fp if line.strip() and not line.startswith("#"))
+        columns = tuple(next(reader))
+        rows = () if header_only else tuple(tuple(r) for r in reader)
+    return DerivedTable(name=name, description=description, columns=columns, rows=rows)
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +273,52 @@ def _sets(rows):
         if int(r["pass_lock"]):
             lock.add(k)
     return star, lock
+
+
+def _delta_text(value, limit, places):
+    """Keep an out-of-tolerance delta distinguishable from the inclusive limit."""
+    short = f"{value:+.{places}f}"
+    if abs(value) > limit and abs(Decimal(short)) == limit:
+        return f"{value:+f}"
+    return short
+
+
+def _dr042_cells(base_m, new_m):
+    """Per (f_ref, N, trim) cell: option A vs option B under DR-042 Decision 3.2."""
+    def key(r):
+        return (float(r["f_ref_hz"]), int(float(r["n_div"])), int(float(r["trim_units"])))
+
+    def rated(r):
+        return int(r["pass_pm"]) and int(r["pass_fcratio"])
+
+    new_by = {key(r): r for r in new_m}
+    rows, stats = [], {"pm_drop": 0.0, "fc_dev": 0.0, "regress": 0, "gain": 0, "outside": 0, "missing": 0}
+    for b in base_m:
+        n = new_by.get(key(b))
+        label = ("%g" % (float(b["f_ref_hz"]) / 1e6), b["n_div"], b["trim_units"])
+        if n is None:
+            stats["missing"] += 1
+            rows.append(label + ("-",) * 8 + ("missing",))
+            continue
+        # Grade the decimal CSV values at the inclusive limits before rounding for display.
+        d_pm = Decimal(n["pm_min_deg"]) - Decimal(b["pm_min_deg"])
+        dev = [Decimal(n[c]) / Decimal(b[c]) - 1 for c in ("fc_min_hz", "fc_max_hz")]
+        was, is_ = bool(rated(b)), bool(rated(n))
+        reg, gain = was and not is_, (not was) and is_
+        outside = d_pm < -DR042_PM_DROP_DEG or max(abs(x) for x in dev) > DR042_FC_REL or reg
+        stats["pm_drop"] = min(stats["pm_drop"], d_pm)
+        stats["fc_dev"] = max(stats["fc_dev"], max(abs(x) for x in dev))
+        stats["regress"] += reg
+        stats["gain"] += gain
+        stats["outside"] += outside
+        rows.append(label + (
+            b["pm_min_deg"], n["pm_min_deg"], _delta_text(d_pm, DR042_PM_DROP_DEG, 3),
+            _delta_text(100 * dev[0], 100 * DR042_FC_REL, 4),
+            _delta_text(100 * dev[1], 100 * DR042_FC_REL, 4),
+            "yes" if was else "no", "yes" if is_ else "no",
+            "pass-to-fail" if reg else ("fail-to-pass" if gain else ""),
+            "FAIL" if outside else "pass"))
+    return rows, stats
 
 
 def _verdict_line(text):
@@ -312,17 +400,59 @@ def _comparison(new_dir, new_md):
     return rows
 
 
+def _dr042_table(margins):
+    rows, stats = _dr042_cells(_read(BASELINE_DIR / "loop_margins.csv"), margins)
+    if stats["missing"]:
+        verdict = "incomplete"
+        notes = (f"Missing {stats['missing']} required cell(s).",)
+    else:
+        verdict = "fail" if stats["outside"] else "pass"
+        notes = (
+            f"cells outside DR-042 Decision 3.2: {stats['outside']}",
+            f"largest PM drop: {_delta_text(stats['pm_drop'], DR042_PM_DROP_DEG, 3)} deg; largest f_c deviation: "
+            f"{_delta_text(100 * stats['fc_dev'], 100 * DR042_FC_REL, 4)} %",
+            f"pass-to-fail changes: {stats['regress']}; fail-to-pass changes: {stats['gain']}",
+        )
+        control = BASELINE_DIR.parent / DR042_CONTROL / "loop_margins.csv"
+        if control.exists():
+            _, ctl = _dr042_cells(_read(control), margins)
+            notes += (f"Against option-A harness control {DR042_CONTROL} (ngspice-46): "
+                      f"{ctl['outside']} cell(s) outside, largest PM drop "
+                      f"{_delta_text(ctl['pm_drop'], DR042_PM_DROP_DEG, 3)} deg, largest f_c deviation "
+                      f"{_delta_text(100 * ctl['fc_dev'], 100 * DR042_FC_REL, 4)} %, pass-to-fail {ctl['regress']}. "
+                      "A cross-version delta includes device and simulator differences.",)
+        else:
+            notes += (f"Control record {DR042_CONTROL} unavailable.",)
+    return DerivedTable(
+        name="dr042_cell_comparison", verdict=verdict, notes=notes, columns=DR042_COLUMNS, rows=tuple(rows),
+        description=f"DR-042 Decision 3.2 against option-A baseline {BASELINE}. A cell fails on a "
+                    f"PM drop greater than {DR042_PM_DROP_DEG} deg, a change greater than "
+                    f"{100 * DR042_FC_REL:g} % in either crossover bound, or a pass-to-fail change.",
+    )
+
+
 def derive_tables(run):
-    an = _analyze()
     with tempfile.TemporaryDirectory(prefix="loop-dynamics-") as tmp:
-        fz, lac = _write_inputs(run, tmp)
+        fz, lac, filters, crosschecks = _write_inputs(run, tmp)
+        coverage = _input_coverage(filters, crosschecks)
         outdir = Path(tmp) / "out"
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            an.main([str(fz), str(lac), str(KVCO_CSV), str(CPDC_CSV), str(CPSW_CSV), str(outdir)])
-        new_md = buf.getvalue()
-
-        tables = []
+        if coverage is None:
+            analyzer = _analyze()
+            try:
+                curves = analyzer.load_filter_z(fz)
+                checks = analyzer.crosscheck(lac, curves)
+                # Each row ends with simulated, calculated and error values for f_c and PM.
+                measured = {row[0] for row in checks if all(math.isfinite(v) for v in row[-6:])}
+                unusable = sorted(crosschecks - measured)
+                if unusable:
+                    coverage = (f"{len(measured)}/{len(crosschecks)} required cross-checks "
+                                f"have finite crossover comparisons. Unusable: {', '.join(unusable)}.")
+                else:
+                    with contextlib.redirect_stdout(buf):
+                        analyzer.analyze(curves, checks, KVCO_CSV, CPDC_CSV, CPSW_CSV, outdir)
+            except analyzer.UnusableFilter as exc:
+                coverage = str(exc)
         spec = (
             ("filter_rc", "measured R / C1 / C2 per (passive bundle, temperature, Vctrl) from a "
                           "3-element fit of each measured Z(jw) curve"),
@@ -334,8 +464,20 @@ def derive_tables(run):
             ("loop_ac_crosscheck", "whole-loop simulated T(jw) vs. the impedance-plus-algebra result"),
             ("filter_z", "decimated measured impedance curves"),
         )
-        for name, desc in spec:
-            tables.append(_table_from_csv(name, outdir / f"{name}.csv", desc))
+        if coverage:
+            # The analyzer assumes its required corners exist and can emit all 140
+            # margin rows even for one corner. Preserve the CSV schemas without grading.
+            tables = [_table_from_csv(name, BASELINE_DIR / f"{name}.csv", coverage, header_only=True)
+                      for name, _ in spec]
+            tables.append(DerivedTable(name="dr042_cell_comparison", columns=DR042_COLUMNS,
+                                       verdict="incomplete", notes=(coverage,)))
+            tables.append(DerivedTable(name="baseline_comparison", columns=PILOT_COLUMNS,
+                                       description="PILOT GATE = INCOMPLETE", notes=(coverage,)))
+            return tables
+
+        new_md = buf.getvalue()
+        tables = [_table_from_csv(name, outdir / f"{name}.csv", desc) for name, desc in spec]
+        tables.append(_dr042_table(_read(outdir / "loop_margins.csv")))
 
         comp = _comparison(outdir, new_md)
         failing = [r[0] for r in comp if r[-1] != "pass"]
@@ -353,7 +495,7 @@ def derive_tables(run):
                     "simulator and host",
                     "failing rows: " + ("none" if not failing else "; ".join(failing)),
                 ),
-                columns=("metric", "baseline", "new", "delta", "tolerance", "verdict"),
+                columns=PILOT_COLUMNS,
                 rows=tuple(comp),
             )
         )
