@@ -2259,6 +2259,72 @@ The earlier development run used `--no_offgrid`.""",
             (f"```text\n{log}\n```", 1),
             (f"~~~text\n~~{log}~~\n~~~", 1),
             (f"~~~text\n{self.OFFGRID_LOG}\n~~~\n\n~~`{log}`~~", 0),
+            (f"> ~~~text\n> {self.OFFGRID_LOG}\n\n~~`{log}`~~", 0),
+        ):
+            with self.subTest(output=output):
+                self.tree.add_proof(
+                    "vco-layout", f"`vco_block` ran `--offgrid`.\n\n<details>\n\n{output}\n\n</details>"
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn(f"has no off-grid evidence in {log}", result.stderr)
+                else:
+                    self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_quoted_fences_preserve_log_paths_and_literal_details_tags(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        default = self.tree.root / "layout/evidence/vco-layout" / log
+        original = default.read_text()
+        for fence in ("~~~", "```"):
+            for output in (
+                f"> {fence}text\n> {log}\n> {fence}",
+                f"> > {fence}html\n> > </details>\n> > {fence}\n\n{log}",
+                f"- > {fence}html\n  > </details>\n  > {fence}\n\n{log}",
+            ):
+                with self.subTest(output=output):
+                    self.tree.add_proof(
+                        "vco-layout", f"`vco_block` ran `--offgrid`.\n\n<details>\n\n{output}\n\n</details>"
+                    )
+                    default.write_text(original)
+                    rejected = self.tree.run()
+                    self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+                    self.assertIn(f"has no off-grid evidence in {log}", rejected.stderr)
+                    default.write_text(original.replace("Offgrid enabled:  false", "Offgrid enabled:  true"))
+                    accepted = self.tree.run()
+                    self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+                    self.assertIn("1 claim(s) across 1 document(s): 1 attested", accepted.stdout)
+
+    def test_a_claim_inside_details_keeps_its_explicit_citation(self):
+        self._commit_offgrid_log()
+        default = "drc-clean/drc.stdout.log"
+        for cited, history, expected in ((self.OFFGRID_LOG, default, 0), (default, self.OFFGRID_LOG, 1)):
+            claim = f"`vco_block` ran `--offgrid` in `{cited}`."
+            for content in (
+                f"<summary>Run history</summary>\n{claim}\n\n### Earlier run\n\n{history}",
+                f"<summary>{claim}</summary>\n\n### Earlier run\n\n{history}",
+                f"<summary>{claim}</summary>\nEarlier run: {history}",
+            ):
+                with self.subTest(content=content):
+                    self.tree.add_proof("vco-layout", f"<details>{content}\n\n</details>")
+                    result = self.tree.run()
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    if expected:
+                        self.assertIn(f"has no off-grid evidence in {cited}", result.stderr)
+                    else:
+                        self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_only_visible_comment_shaped_output_cites_a_log(self):
+        self._commit_offgrid_log()
+        log = "drc-clean/drc.stdout.log"
+        comment = f"<!-- Prior run:\n{log} -->"
+        for output, expected in (
+            (f"{comment}\n\n{self.OFFGRID_LOG}", 0),
+            (f"{self.OFFGRID_LOG}\n\n{comment}", 0),
+            (f"{self.OFFGRID_LOG}\n\n`<!-- {log} -->`", 1),
+            (f"{self.OFFGRID_LOG}\n\n> ~~~text\n> <!-- {log} -->\n> ~~~", 1),
+            (f"{self.OFFGRID_LOG}\n\n~~~text\n[old]: {log}\n~~~", 1),
         ):
             with self.subTest(output=output):
                 self.tree.add_proof(

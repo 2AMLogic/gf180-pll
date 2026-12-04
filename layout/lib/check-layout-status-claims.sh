@@ -1406,10 +1406,11 @@ HTML_TOKEN_RE = re.compile(
     re.X | re.S,
 )
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
-FENCE_RE = re.compile(r"(`{3,}|~{3,})([^\n]*)")
-# Preserve offsets while keeping code literals out of the HTML and strike scans.
-MASK_CODE = str.maketrans("<~", "\x00\x01")
-UNMASK_CODE = str.maketrans("\x00\x01", "<~")
+QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+# Preserve code literals through HTML, strikethrough and reference processing.
+MASK_CODE = str.maketrans("<~[]", "\x00\x01\x02\x03")
+UNMASK_CODE = str.maketrans("\x00\x01\x02\x03", "<~[]")
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1533,7 +1534,7 @@ def claim_passages(text):
 def protect_code_markup(text):
     """Mask markup inside code, including the delimiters of tilde fences."""
     paragraph = []
-    item_indents = []
+    containers = []
     fence = ""
 
     def flush_paragraph():
@@ -1542,18 +1543,31 @@ def protect_code_markup(text):
         return masked
 
     for line in text.expandtabs(4).splitlines(keepends=True):
-        content = line.lstrip(" ")
-        indent = len(line) - len(content)
-        if content.strip():
-            while item_indents and indent < item_indents[-1]:
-                item_indents.pop()
-                fence = ""  # A fence inside a list item ends with its container.
-        indented = indent >= (item_indents[-1] if item_indents else 0) + 4
-        item = LIST_ITEM_RE.match(line) if not (fence or indented) else None
-        if item:
-            item_indents.append(item.end())
-            content = line[item.end():]
-        marker = FENCE_RE.match(content) if not indented else None
+        content = line
+        # A fence belongs to the list items and block quotes that opened it.
+        # Strip their continuation prefixes only for recognizing Markdown.
+        for depth, prefix in enumerate(containers):
+            if prefix == ">":
+                quote = QUOTE_PREFIX_RE.match(content)
+                if quote:
+                    content = content[quote.end():]
+                    continue
+            elif content.startswith(prefix) or not content.strip():
+                content = content[len(prefix):]
+                continue
+            del containers[depth:]
+            fence = ""
+            yield flush_paragraph()
+            break
+        while not fence and not content.startswith("    "):
+            marker = QUOTE_PREFIX_RE.match(content) or LIST_ITEM_RE.match(content)
+            if not marker:
+                break
+            yield flush_paragraph()
+            containers.append(">" if marker.re is QUOTE_PREFIX_RE else " " * marker.end())
+            content = content[marker.end():]
+
+        marker = FENCE_RE.match(content)
         if fence:
             yield line.translate(MASK_CODE)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -1562,12 +1576,22 @@ def protect_code_markup(text):
         if marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker[1]
         # Indented code can start after a blank line, never on a soft wrap.
-        if not fence and line.strip() and (paragraph or not indented):
+        if not fence and content.strip() and (paragraph or not content.startswith("    ")):
             paragraph.append(line)
         else:
             yield flush_paragraph()
             yield line.translate(MASK_CODE)
     yield flush_paragraph()
+
+
+def visible_html(token):
+    # Markup inside code has already been masked, so its paths stay visible.
+    if token[0].startswith("<!--"):
+        return ""
+    if token["closing"] and token["name"].lower() == "summary":
+        # A summary is a distinct statement even with no blank line before the body.
+        return token[0] + "\n\n"
+    return token[0]
 
 
 def details_blocks(text):
@@ -1596,8 +1620,9 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         fail("cannot read %s: %s" % (rel, exc))
         continue
 
-    text = expand_references(text)
     text = "".join(protect_code_markup(text))
+    text = HTML_TOKEN_RE.sub(visible_html, text)
+    text = expand_references(text)
     parts = list(claim_passages(text))
     flat = "\n".join(statement for _, statement in parts)
     blocks = details_blocks(flat)
@@ -1736,9 +1761,13 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # its own evidence and cannot supply that caption.
         # A soft wrap can put a block's first log in the claim's passage.
         # The claim's own statement ends where its attached block begins.
-        block = first_block(start, end, after=m.start())
+        block = first_block(m.end(), end)
         named = cited_logs(start, block[0] if block else end)
         if not named:
+            # An uncited summary can describe its enclosing block. A direct
+            # citation in that summary or its body has already taken precedence.
+            if not block:
+                block = first_block(start, m.start(), after=m.start())
             for j in (i - 1, i + 1):
                 if not 0 <= j < len(parts) or parts[j][0] != parts[i][0]:
                     continue
