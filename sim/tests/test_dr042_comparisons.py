@@ -1,6 +1,7 @@
 """Replay the DR-042 gates against committed option-A and passive measurements."""
 
 import csv
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ SIM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM))
 from harness import cli, corners, report, testbench
 from harness.derived import PointView, RawFile
-from harness.runner import PointResult, replay_point
+from harness.runner import PointResult, parse_measurements, replay_point, run_point
 
 
 class LoopComparisonTests(unittest.TestCase):
@@ -224,28 +225,85 @@ class LoopComparisonTests(unittest.TestCase):
 
 
 class PassiveComparisonTests(unittest.TestCase):
-    def test_nine_committed_logs_pass_at_three_matching_biases(self):
-        tb = testbench.load(SIM / "devchar-passives/testbench-c2-optionb")
-        grid = corners.build_grid(corners.resolve_corners(tb.corners), tb.temperatures_c, [3.3])
-        logs = tb.experiment_dir / "corners/20261204-004749-3c1f60e"
+    @classmethod
+    def setUpClass(cls):
+        cls.tb = testbench.load(SIM / "devchar-passives/testbench-c2-optionb")
+        cls.grid = corners.build_grid(corners.resolve_corners(cls.tb.corners),
+                                      cls.tb.temperatures_c, [3.3])
+
+    def test_historical_logs_agree_at_printed_precision_only(self):
+        logs = self.tb.experiment_dir / "corners/20261204-004749-3c1f60e"
+        names = [f"{quantity}_{device}" for device in ("a", "b")
+                 for quantity in ("c030", "c165", "c330", "cvr")]
         with tempfile.TemporaryDirectory() as tmp:
-            results = [replay_point(tb, p, Path(tmp), logs) for p in grid]
-        self.assertEqual(len(results), 9)
-        for r in results:
-            self.assertEqual(r.status, "ok")
-            for name in ("c2_ratio_030", "c2_ratio_165", "c2_ratio"):
-                self.assertEqual(r.measurements[name], 1.0)
-        self.assertFalse(report.evaluate_checks(tb.checks, results, report.summarize(results, tb.measure_names)))
-        comparison, anchor = cli.build_derived_tables(tb, results, [])
-        self.assertEqual(len(comparison.rows), 9)
-        self.assertEqual(len(anchor.rows), 9)
+            for point in self.grid:
+                text = (logs / f"{point.corner_id}.log").read_text()
+                m = parse_measurements(text, names)
+                for bias in ("030", "165", "330"):
+                    self.assertEqual(m[f"c{bias}_b"] / m[f"c{bias}_a"], 1.0)
+                self.assertEqual((m["cvr_a"], m["cvr_b"]), (1.0, 1.0))
+                result = replay_point(self.tb, point, Path(tmp), logs)
+                self.assertEqual(result.status, "error")
+                self.assertIn("missing or non-finite ramp samples", result.message)
 
     def test_ratio_uses_matching_bias_even_for_equal_independent_extrema(self):
-        tb = testbench.load(SIM / "devchar-passives/testbench-c2-optionb")
-        measured = dict(c030_a=1.04, c030_b=1, c165_a=1, c165_b=1.04, c330_a=1, c330_b=1,
-                        dmin_a=1, dmin_b=1, dmax_a=1.04, dmax_b=1.04, cvr_a=1.04, cvr_b=1.04)
-        point = PointView("typical", "typical", 27, 3.3, measurements=measured)
-        derived = tb.derived.module().derive_point(point)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ramp.dat"
+            path.write_text("0 0 0 0\n1 0.30 1.04 1\n2 1.65 1 1.04\n3 3.30 1 1\n")
+            point = PointView("typical", "typical", 27, 3.3,
+                              raw_files={path.name: RawFile(path.name, path)})
+            derived = self.tb.derived.module().derive_point(point)
         self.assertEqual(derived["vc_excess"], 0)
-        self.assertGreater(derived["c2_ratio_165"], tb.checks["c2_ratio_165"]["max"])
-        self.assertLess(derived["c2_ratio_030"], tb.checks["c2_ratio_030"]["min"])
+        self.assertGreater(derived["c2_ratio_165"], self.tb.checks["c2_ratio_165"]["max"])
+        self.assertLess(derived["c2_ratio_030"], self.tb.checks["c2_ratio_030"]["min"])
+
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice is not on PATH")
+    def test_ngspice_waveform_grades_coefficient_and_both_ratio_limits(self):
+        ratios = {"c2_ratio_030", "c2_ratio_165", "c2_ratio"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdk = fake_pdk(root / "gf180mcuD")
+            # Exercise the real deck and harness with identical ideal capacitors
+            # at the typical model's capacitance. CI needs no installed PDK.
+            sections = sorted({s for p in self.grid for s in p.corner.sections})
+            pdk.model_lib.write_text("".join(f".lib {s}\n.endl {s}\n" for s in sections))
+            pdk.design_include.write_text("".join(
+                f".subckt cap_mim_2f0_{metal}_noshield p n c_width=1 c_length=1\n"
+                "Cdevice p n 1.992048604e-12\n.ends\n" for metal in ("m2m3", "m4m5")))
+            controls = [run_point(self.tb, pdk, p, root / "control") for p in self.grid]
+            typical = next(p for p in self.grid if p.corner.name == "typical" and p.temp_c == 27)
+            for label, added, expected in (
+                ("control", "", set()),
+                ("nonlinear", "Ctest n_b 0 Q='5e-19*v(n_b)^2'", {"vc_excess"}),
+                ("near-coefficient", "Ctest n_b 0 Q='1e-21*v(n_b)^2'", {"vc_excess"}),
+                ("above", "Cextra n_b 0 3.98413e-14", ratios),
+                ("below", "Cextra n_b 0 -3.98413e-14", ratios),
+            ):
+                with self.subTest(label):
+                    directory = root / label
+                    if added:
+                        fragment = root / f"{label}.spice"
+                        fragment.write_text(self.tb.netlist.read_text() + "\n" + added + "\n")
+                        bench = replace(self.tb, netlist=fragment)
+                        run_point(bench, pdk, typical, directory)
+                    point = replay_point(self.tb, typical, root, directory)
+                    self.assertIsNotNone(point)
+                    self.assertEqual(point.status, "ok", point.message)
+                    results = [point if r.point == typical else r for r in controls]
+                    tables = cli.build_derived_tables(self.tb, results, [])
+                    record = report.build_record(self.tb, pdk, self.grid, results, point.simulator,
+                                                 SIM.parent, "replay", "", 0, derived_tables=tables)
+                    failures = record["checks"]["failures"]
+                    self.assertEqual({f["measurement"] for f in failures}, expected)
+                    self.assertEqual(record["status"], "fail" if expected else "pass")
+                    if expected:
+                        comparison = next(t for t in tables if t.name == "c2_option_comparison")
+                        row = next(r for r in comparison.rows if r[:3] == ("typical", "typical", "27"))
+                        for failure in failures:
+                            if failure["measurement"] in ratios:
+                                self.assertLess(abs(failure["value"] - failure["limit"]), 1e-6)
+                            elif label == "near-coefficient":
+                                self.assertLess(failure["value"], 1e-8)
+                            self.assertEqual(failure["at"], typical.corner_id)
+                            self.assertEqual(float(row[comparison.columns.index(failure["measurement"])]),
+                                             failure["value"])

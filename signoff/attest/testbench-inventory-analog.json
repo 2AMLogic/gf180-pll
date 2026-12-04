@@ -115,11 +115,11 @@
           "path": "sim/devchar-passives/testbench/tb_res.sp"
         },
         {
-          "content_hash": "sha256:0787bcf70a32b89389980c6921e12fc8ecc4d2b0ede2ef55e76a2b859b8ab97d",
+          "content_hash": "sha256:40ebc7e2c524b5767bb8365bf9950ef180789ead14b788be2c62008179b99cd5",
           "path": "sim/devchar-passives/testbench-c2-optionb/derive.py"
         },
         {
-          "content_hash": "sha256:2c118526f371ef0f80c27159808db4c675b2f6147f378033b21cafc6824dbc4f",
+          "content_hash": "sha256:da7754a599c071493958823ca42e791d9970c3d4d86b95baaae059634238012f",
           "path": "sim/devchar-passives/testbench-c2-optionb/tb.json"
         },
         {

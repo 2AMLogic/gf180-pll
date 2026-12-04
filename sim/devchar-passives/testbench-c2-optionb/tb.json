@@ -4,11 +4,11 @@
   "claim": "#753 -> DR-042 Decision 3.1 (design-input claim, not a spec line): is the option-B MIM C2 (cap_mim_2f0_m4m5_noshield, Metal4/Metal5) within 1.00 +/- 0.02 of the option-A device it replaces (cap_mim_2f0_m2m3_noshield, Metal2/Metal3) at the drawn 31.4 x 31.4 um size, at every passive-corner bundle x temperature point of record 20260731-041345-833292f, with a voltage coefficient over 0.30 .. 3.30 V no worse than option A's?",
   "methodology": [
     "Both devices in ONE deck, each at 31.4 um x 31.4 um = 985.96 um^2 with m = 1 -- the XCF5 instance line of design/netlist/loop_filter.spice -- and each on its own 0 V ammeter off one shared ramp node. C2_B / C2_A is therefore taken between two branches of the same solved circuit, at the same corner section, temperature and time grid: the ratio carries no simulator, host or run-to-run difference at all.",
-    "C(V) = i / (dv/dt) with both read from the simulated waveform (dv/dt = 3.0 V over t_v330 - t_v030, measured, not assumed); c### is C at 0.30 / 1.65 / 3.30 V. The record's C2 figure is c330 (3.30 V, the top of the control window); c2_ratio_030 and c2_ratio_165 compare the branches at 0.30 and 1.65 V. The +/- 2 % ratio check covers these three sampled biases.",
+    "C(V) = i / (dv/dt) with both read from the simulated waveform (dv/dt = 3.0 V over t_v330 - t_v030, measured, not assumed); c### is C at 0.30 / 1.65 / 3.30 V. The reduction interpolates the two currents at each bias on the shared ramp and takes extrema over the samples in the window. The retained ramp.dat stores time, voltage and both currents at round-trip precision. The record's C2 figure is c330 (3.30 V, the top of the control window); c2_ratio_030 and c2_ratio_165 compare the branches at 0.30 and 1.65 V. The +/- 2 % ratio check covers these three sampled biases.",
     "Voltage coefficient: vc = cvr - 1 = (C_max - C_min) / C_min over the 0.30 .. 3.30 V control window, per device. DR-042 requires option B's to be no worse than option A's, i.e. vc_excess = vc_b - vc_a <= 0. The check's bound is 1e-9 in fractional capacitance, stated here before any option-B point exists: it is a double-precision floor for comparing two numbers that may be equal, not a physical allowance, and it is 6 orders of magnitude below the 2 % the C2 tolerance allows.",
     "Corner axis: the same nine points as baseline record 20260731-041345-833292f -- the harness bundles typical / all-fast / all-slow carry exactly (mimcap_typical + moscap_typical) / (ff + ff) / (ss + ss), the lockstep sweep that record ran. A MIM device depends only on the mimcap_* section, so this is its complete min/typ/max envelope. Supply is not an axis: the 0 .. 3.63 V ramp is the voltage sweep and already spans the control range at the top of the 3.3 V +/- 10 % supply range. Both omissions must be declared on the command line with --subset-reason.",
     "Baseline anchor: the option-A branch of this deck is the same device the baseline record measured at 30 x 30 um = 900 um^2, so baseline_anchor compares the corner and temperature scaling at 3.30 V. Each capacitance is divided by its own run's typical, 27 C capacitance. That anchors this run's option-A branch to the recorded baseline; the DR-042 verdict itself rests on the in-deck ratio.",
-    "Erratum for records/20261204-004749-3c1f60e.md and its c2_option_comparison.csv: the historical c2_ratio_min and c2_ratio_max divide each device's independent minimum and maximum densities. Only c2_ratio directly compared both devices at a named bias (3.30 V). The raw_measures.csv pairs c030, c165 and c330 give B/A = 1.000000 at all three sampled biases for all nine points. The window extrema support each device's voltage coefficient. For the baseline anchor, baseline_anchor.csv reports C/C(typical, 27 C) in each run.",
+    "Erratum for records/20261204-004749-3c1f60e.md and its c2_option_comparison.csv: the historical c2_ratio_min and c2_ratio_max divide each device's independent minimum and maximum densities. Only c2_ratio directly compared both devices at a named bias (3.30 V). The raw_measures.csv pairs c030, c165 and c330 give B/A = 1.000000 at all three sampled biases for all nine points. Both max/min ratios printed as 1.00000 in those six-significant-digit logs. Their precision cannot resolve the 1e-9 limit on the voltage-coefficient difference. For the baseline anchor, baseline_anchor.csv reports C/C(typical, 27 C) in each run.",
     "Solver: abstol=1e-18, reltol=1e-7, vntol=1e-9, gmin=1e-15 (the parent cap deck's .option card, verbatim). Statistical switches: sw_stat_global = sw_stat_mismatch = 0 (design.ngspice defaults).",
     "Limitation: schematic-level, model-card comparison only. Both cards in sm141064_mim.ngspice (open_pdks f6eeac7, sha256 9b85cd00...) are textually identical apart from the name, so a ratio of 1.00 is what the cards predict; the measurement records that prediction as a simulated result at the drawn size and says nothing about the Metal4/Metal5 layout's parasitics, which DR-042 lists as a separate open item."
   ],
@@ -26,7 +26,10 @@
     "all-slow"
   ],
   "analyses": [
-    "tran 1n 2u"
+    "tran 1n 2u",
+    "set numdgt=17",
+    "set wr_singlescale",
+    "wrdata ramp.dat v(r) i(vam_a) i(vam_b)"
   ],
   "options": [
     "abstol=1e-18",
@@ -34,119 +37,55 @@
     "vntol=1e-9",
     "gmin=1e-15"
   ],
+  "raw_files": {
+    "ramp.dat": {
+      "columns": [
+        "time",
+        "v_r",
+        "i_a",
+        "i_b"
+      ],
+      "retain": true
+    }
+  },
   "raw_measures": {
-    "t_v030": {
-      "analysis": "tran",
-      "expr": "when v(r)=0.30"
-    },
-    "t_v330": {
-      "analysis": "tran",
-      "expr": "when v(r)=3.30"
-    },
-    "dvdt": {
-      "analysis": "tran",
-      "expr": "param='3.0/(t_v330-t_v030)'"
-    },
-    "i030_a": {
-      "analysis": "tran",
-      "expr": "find i(vam_a) when v(r)=0.30"
-    },
-    "i165_a": {
-      "analysis": "tran",
-      "expr": "find i(vam_a) when v(r)=1.65"
-    },
-    "i330_a": {
-      "analysis": "tran",
-      "expr": "find i(vam_a) when v(r)=3.30"
-    },
-    "imin_a": {
-      "analysis": "tran",
-      "expr": "min i(vam_a) from=9.264462809917355e-08 to=9.19090909090909e-07"
-    },
-    "imax_a": {
-      "analysis": "tran",
-      "expr": "max i(vam_a) from=9.264462809917355e-08 to=9.19090909090909e-07"
-    },
     "leak_a": {
       "analysis": "tran",
       "expr": "find i(vam_a) at=2u"
     },
-    "c030_a": {
-      "analysis": "tran",
-      "expr": "param='i030_a/dvdt'"
-    },
-    "c165_a": {
-      "analysis": "tran",
-      "expr": "param='i165_a/dvdt'"
-    },
-    "c330_a": {
-      "analysis": "tran",
-      "expr": "param='i330_a/dvdt'"
-    },
-    "dmin_a": {
-      "analysis": "tran",
-      "expr": "param='imin_a/dvdt/985.96*1e15'"
-    },
-    "dmax_a": {
-      "analysis": "tran",
-      "expr": "param='imax_a/dvdt/985.96*1e15'"
-    },
-    "cvr_a": {
-      "analysis": "tran",
-      "expr": "param='imax_a/imin_a'"
-    },
-    "i030_b": {
-      "analysis": "tran",
-      "expr": "find i(vam_b) when v(r)=0.30"
-    },
-    "i165_b": {
-      "analysis": "tran",
-      "expr": "find i(vam_b) when v(r)=1.65"
-    },
-    "i330_b": {
-      "analysis": "tran",
-      "expr": "find i(vam_b) when v(r)=3.30"
-    },
-    "imin_b": {
-      "analysis": "tran",
-      "expr": "min i(vam_b) from=9.264462809917355e-08 to=9.19090909090909e-07"
-    },
-    "imax_b": {
-      "analysis": "tran",
-      "expr": "max i(vam_b) from=9.264462809917355e-08 to=9.19090909090909e-07"
-    },
     "leak_b": {
       "analysis": "tran",
       "expr": "find i(vam_b) at=2u"
-    },
-    "c030_b": {
-      "analysis": "tran",
-      "expr": "param='i030_b/dvdt'"
-    },
-    "c165_b": {
-      "analysis": "tran",
-      "expr": "param='i165_b/dvdt'"
-    },
-    "c330_b": {
-      "analysis": "tran",
-      "expr": "param='i330_b/dvdt'"
-    },
-    "dmin_b": {
-      "analysis": "tran",
-      "expr": "param='imin_b/dvdt/985.96*1e15'"
-    },
-    "dmax_b": {
-      "analysis": "tran",
-      "expr": "param='imax_b/dvdt/985.96*1e15'"
-    },
-    "cvr_b": {
-      "analysis": "tran",
-      "expr": "param='imax_b/imin_b'"
     }
   },
   "derived": {
     "module": "derive.py",
     "measures": [
+      "t_v030",
+      "t_v330",
+      "dvdt",
+      "i030_a",
+      "i165_a",
+      "i330_a",
+      "imin_a",
+      "imax_a",
+      "c030_a",
+      "c165_a",
+      "c330_a",
+      "dmin_a",
+      "dmax_a",
+      "cvr_a",
+      "i030_b",
+      "i165_b",
+      "i330_b",
+      "imin_b",
+      "imax_b",
+      "c030_b",
+      "c165_b",
+      "c330_b",
+      "dmin_b",
+      "dmax_b",
+      "cvr_b",
       "c2_ratio",
       "c2_ratio_030",
       "c2_ratio_165",
