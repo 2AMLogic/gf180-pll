@@ -160,8 +160,12 @@ def _write_inputs(run, tmp):
                         % (point.corner, res, mos, mim, point.temp_c, vctrl, fi, mi, pi)
                     )
         elif kind:
-            samples = point.raw("t.dat").rows()
-            if len(samples) < 2:
+            raw = point.raw("t.dat")
+            try:
+                samples = raw.rows(expected_columns=("frequency", "tmag", "tph"))
+            except (DerivedError, UnicodeDecodeError):
+                continue
+            if len(samples) < 2 or not all(math.isfinite(v) for row in samples for v in row):
                 continue
             pr = point.params
             tag = "loop_%s_T%g_F%g_N%d_L%d" % (
@@ -173,11 +177,11 @@ def _write_inputs(run, tmp):
             )
             tag = tag.replace(".", "p")
             crosschecks.add(tag)
-            for r in samples:
+            for freq, mag, phase in samples:
                 lac_lines.append(
                     "%s,%s,%g,%s,%s,%s,%s,%.8g,%.8g,%.6f"
                     % (tag, point.corner, point.temp_c, pr["vctrl"], pr["icp"],
-                       pr["kvco"], pr["ndiv"], r[0], r[1], r[2])
+                       pr["kvco"], pr["ndiv"], freq, mag, phase)
                 )
     fz = Path(tmp) / "filter_z_raw.csv"
     lac = Path(tmp) / "loop_ac_raw.csv"
@@ -198,11 +202,13 @@ def _input_coverage(filters, crosschecks):
     if filters == required_filters and crosschecks == required_checks:
         return None
     missing = ", ".join(f"{bundle} at {temp:g} C" for bundle, temp in sorted(required_filters - filters))
+    missing_checks = ", ".join(sorted(required_checks - crosschecks))
     return (f"Raw data cover {len(required_filters & filters)}/{len(required_filters)} required filter points "
             f"and {len(required_checks & crosschecks)}/{len(required_checks)} required cross-checks "
             f"({len(filters - required_filters)} extra filter points, "
             f"{len(crosschecks - required_checks)} extra cross-checks)."
-            + (f" Missing usable filter data for {missing}." if missing else ""))
+            + (f" Missing usable filter data for {missing}." if missing else "")
+            + (f" Missing usable cross-check data for {missing_checks}." if missing_checks else ""))
 
 
 def _table_from_csv(name, path, description, *, header_only=False):

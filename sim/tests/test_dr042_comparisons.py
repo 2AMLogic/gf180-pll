@@ -126,7 +126,8 @@ class LoopComparisonTests(unittest.TestCase):
                            f"_N{p.params['ndiv']}_L{p.params['legs']}")
                     fc = float(checks[tag]["fc_sim_hz"])
                     phase = float(checks[tag]["pm_sim_deg"]) - 180
-                    path.write_text(f"{fc / 2} 2 {phase}\n{fc * 2} 0.5 {phase}\n")
+                    header = "frequency tmag tph\n" if p.axes["run"] == "d6s" else ""
+                    path.write_text(f"{header}{fc / 2} 2 {phase}\n{fc * 2} 0.5 {phase}\n")
                 results.append(replace(result, raw_files={name: RawFile(name, path)}))
 
             tables = cli.build_derived_tables(self.tb, results, [])
@@ -144,6 +145,7 @@ class LoopComparisonTests(unittest.TestCase):
                 record = self.record(*tables)
                 self.assertFalse(record["checks"]["passed"])
                 self.assertEqual(record["status"], "error")
+                self.assertIn("**Overall: ERROR**", report.render_record(record, self.tb.experiment))
 
             target = next(r for r in results if r.point.corner_id == "rtyp-mff-xss_27c_3.30v_z")
             original = target.raw_files["z.dat"]
@@ -164,9 +166,17 @@ class LoopComparisonTests(unittest.TestCase):
             target.raw_files["z.dat"] = original
 
             target = next(r for r in results if r.point.axes["run"] == "d6s")
-            for label, trace in (("no crossing", "100 5 -135\n110 4 -135\n"),
-                                 ("missing phase", "100 2 nan\n110 0.5 -135\n"),
-                                 ("undefined log gain", "100 2 -135\n110 0 -135\n")):
+            for label, trace in (
+                ("no crossing", "100 5 -135\n110 4 -135\n"),
+                ("missing phase", "100 2 nan\n110 0.5 -135\n"),
+                ("undefined log gain", "100 2 -135\n110 0 -135\n"),
+                ("extra scale column", "152101.5 2 152101.5 -113.679\n608406 0.5 608406 -113.679\n"),
+                ("missing phase column", "100 2\n110 0.5\n"),
+                ("ragged trace", "100 2 -135\n110 0.5\n"),
+                ("nonnumeric phase", "100 2 -135\n110 0.5 invalid\n"),
+                ("malformed first sample", "90 3 invalid\n100 2 -135\n110 0.5 -135\n"),
+                ("nonfinite phase outside crossing", "90 3 nan\n100 2 -135\n110 0.5 -135\n"),
+            ):
                 with self.subTest(label):
                     bad = Path(tmp) / "bad-trace"
                     bad.write_text(trace)
