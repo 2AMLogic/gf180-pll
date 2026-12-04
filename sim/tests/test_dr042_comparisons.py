@@ -76,6 +76,10 @@ class LoopComparisonTests(unittest.TestCase):
                 with self.subTest(bound=bound, value=value):
                     rows, _ = self.loop._dr042_cells([base], [dict(base, **{bound: value})])
                     self.assertEqual(rows[0][-1], verdict)
+        for value, verdict in (("24.98", "pass"), ("24.979999999", "FAIL")):
+            rows, _ = self.loop._dr042_cells([dict(base, pm_min_deg="25.48")],
+                                             [dict(base, pm_min_deg=value)])
+            self.assertEqual(rows[0][-1], verdict)
         table = self.loop._dr042_table(self.baseline[1:])
         self.assertEqual(len(table.rows[0]), len(table.columns))
         self.assertEqual(table.rows[0][table.columns.index("verdict")], "missing")
@@ -104,32 +108,67 @@ class LoopComparisonTests(unittest.TestCase):
                     self.assertIn(coverage, " ".join(table.notes))
                     self.assertEqual(self.record(table)["status"], "error")
 
-    def test_raw_replay_requires_usable_filters_and_crosschecks(self):
+    def raw_replay(self, tmp, phase_shift=0.0, frequency_scale=1.0):
         control = self.loop.BASELINE_DIR.parent / self.loop.DR042_CONTROL
         impedance = self.loop._analyze().load_filter_z(control / "filter_z.csv")
         checks = {row["tag"]: row for row in self.loop._read(control / "loop_ac_crosscheck.csv")}
-        with tempfile.TemporaryDirectory() as tmp:
-            results = []
-            for result in self.results:
-                p = result.point
-                path = Path(tmp) / p.corner_id
-                if p.axes["run"] == "z":
-                    name = "z.dat"
-                    curves = [impedance[p.corner.name, p.temp_c, bias] for bias in self.loop.VCTRLS]
-                    columns = [curves[0].f]
-                    for curve in curves:
-                        columns.extend((curve.mag, curve.ph))
-                    path.write_text("\n".join(" ".join(map(str, row)) for row in zip(*columns)))
-                else:
-                    name = "t.dat"
-                    tag = (f"loop_{p.corner.name}_T{p.temp_c:g}_F{p.params['fref_mhz']}"
-                           f"_N{p.params['ndiv']}_L{p.params['legs']}")
-                    fc = float(checks[tag]["fc_sim_hz"])
-                    phase = float(checks[tag]["pm_sim_deg"]) - 180
-                    header = "frequency tmag tph\n" if p.axes["run"] == "d6s" else ""
-                    path.write_text(f"{header}{fc / 2} 2 {phase}\n{fc * 2} 0.5 {phase}\n")
-                results.append(replace(result, raw_files={name: RawFile(name, path)}))
+        results = []
+        for result in self.results:
+            p = result.point
+            path = Path(tmp) / p.corner_id
+            if p.axes["run"] == "z":
+                name = "z.dat"
+                curves = [impedance[p.corner.name, p.temp_c, bias] for bias in self.loop.VCTRLS]
+                columns = [[f * frequency_scale for f in curves[0].f]]
+                for curve in curves:
+                    columns.extend(([m * frequency_scale for m in curve.mag],
+                                    [ph + phase_shift for ph in curve.ph]))
+                path.write_text("\n".join(" ".join(map(str, row)) for row in zip(*columns)))
+            else:
+                name = "t.dat"
+                tag = (f"loop_{p.corner.name}_T{p.temp_c:g}_F{p.params['fref_mhz']}"
+                       f"_N{p.params['ndiv']}_L{p.params['legs']}")
+                fc = float(checks[tag]["fc_sim_hz"]) * frequency_scale
+                phase = float(checks[tag]["pm_sim_deg"]) - 180 + phase_shift
+                header = "frequency tmag tph\n" if p.axes["run"] == "d6s" else ""
+                path.write_text(f"{header}{fc / 2} 2 {phase}\n{fc * 2} 0.5 {phase}\n")
+            results.append(replace(result, raw_files={name: RawFile(name, path)}))
 
+        return results
+
+    def test_raw_replay_grades_unrounded_phase_margin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            results = self.raw_replay(tmp, phase_shift=-0.149353859)
+            tables = cli.build_derived_tables(self.tb, results, [])
+        table = next(t for t in tables if t.name == "dr042_cell_comparison")
+        cell = next(r for r in table.rows if r[:3] == ("4", "6", "4"))
+        self.assertEqual(cell[-1], "FAIL")
+        self.assertAlmostEqual(float(cell[4]), 69.696, places=5)
+        self.assertLess(float(cell[5]), -0.5)
+        self.assertEqual(self.record(*tables)["status"], "fail")
+
+    def test_raw_replay_grades_unrounded_crossover_bounds(self):
+        # Scaling both |Z| and frequency preserves |Z|/omega and scales f_c.
+        # These unscaled bounds come from the first cell of the pinned raw replay.
+        for bound, unscaled, candidate, sign in (
+            ("min", 10784.857941797594, 10857.905, 1),
+            ("max", 19835.374753267977, 19464.084, -1),
+        ):
+            with self.subTest(bound), tempfile.TemporaryDirectory() as tmp:
+                results = self.raw_replay(tmp, frequency_scale=candidate / unscaled)
+                tables = cli.build_derived_tables(self.tb, results, [])
+                margins = next(t for t in tables if t.name == "loop_margins")
+                comparison = next(t for t in tables if t.name == "dr042_cell_comparison")
+                cell = next(r for r in comparison.rows if r[:3] == ("1", "12", "1"))
+                self.assertAlmostEqual(float(margins.rows[0][margins.columns.index(f"fc_{bound}_hz")]),
+                                       candidate, places=7)
+                self.assertGreater(sign * float(cell[comparison.columns.index(f"d_fc_{bound}_pct")]), 1)
+                self.assertEqual(cell[-1], "FAIL")
+                self.assertEqual(self.record(*tables)["status"], "fail")
+
+    def test_raw_replay_requires_usable_filters_and_crosschecks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            results = self.raw_replay(tmp)
             tables = cli.build_derived_tables(self.tb, results, [])
             table = next(t for t in tables if t.name == "dr042_cell_comparison")
             self.assertEqual(len(table.rows), 140)

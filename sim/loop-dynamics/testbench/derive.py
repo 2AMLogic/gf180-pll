@@ -156,7 +156,7 @@ def _write_inputs(run, tmp):
             for vctrl, f, m, p in curves:
                 for fi, mi, pi in zip(f, m, p):
                     fz_lines.append(
-                        "%s,%s,%s,%s,%g,%s,%.8g,%.8g,%.6f"
+                        "%s,%s,%s,%s,%g,%s,%s,%s,%s"
                         % (point.corner, res, mos, mim, point.temp_c, vctrl, fi, mi, pi)
                     )
         elif kind:
@@ -179,7 +179,7 @@ def _write_inputs(run, tmp):
             crosschecks.add(tag)
             for freq, mag, phase in samples:
                 lac_lines.append(
-                    "%s,%s,%g,%s,%s,%s,%s,%.8g,%.8g,%.6f"
+                    "%s,%s,%g,%s,%s,%s,%s,%s,%s,%s"
                     % (tag, point.corner, point.temp_c, pr["vctrl"], pr["icp"],
                        pr["kvco"], pr["ndiv"], freq, mag, phase)
                 )
@@ -275,6 +275,14 @@ def _sets(rows):
     return star, lock
 
 
+def _delta_text(value, limit, places):
+    """Keep an out-of-tolerance delta distinguishable from the inclusive limit."""
+    short = f"{value:+.{places}f}"
+    if abs(value) > limit and abs(Decimal(short)) == limit:
+        return f"{value:+f}"
+    return short
+
+
 def _dr042_cells(base_m, new_m):
     """Per (f_ref, N, trim) cell: option A vs option B under DR-042 Decision 3.2."""
     def key(r):
@@ -304,8 +312,9 @@ def _dr042_cells(base_m, new_m):
         stats["gain"] += gain
         stats["outside"] += outside
         rows.append(label + (
-            b["pm_min_deg"], n["pm_min_deg"], "%+.3f" % d_pm,
-            "%+.4f" % (100 * dev[0]), "%+.4f" % (100 * dev[1]),
+            b["pm_min_deg"], n["pm_min_deg"], _delta_text(d_pm, DR042_PM_DROP_DEG, 3),
+            _delta_text(100 * dev[0], 100 * DR042_FC_REL, 4),
+            _delta_text(100 * dev[1], 100 * DR042_FC_REL, 4),
             "yes" if was else "no", "yes" if is_ else "no",
             "pass-to-fail" if reg else ("fail-to-pass" if gain else ""),
             "FAIL" if outside else "pass"))
@@ -400,16 +409,17 @@ def _dr042_table(margins):
         verdict = "fail" if stats["outside"] else "pass"
         notes = (
             f"cells outside DR-042 Decision 3.2: {stats['outside']}",
-            f"largest PM drop: {stats['pm_drop']:+.3f} deg; largest f_c deviation: "
-            f"{100 * stats['fc_dev']:.4f} %",
+            f"largest PM drop: {_delta_text(stats['pm_drop'], DR042_PM_DROP_DEG, 3)} deg; largest f_c deviation: "
+            f"{_delta_text(100 * stats['fc_dev'], 100 * DR042_FC_REL, 4)} %",
             f"pass-to-fail changes: {stats['regress']}; fail-to-pass changes: {stats['gain']}",
         )
         control = BASELINE_DIR.parent / DR042_CONTROL / "loop_margins.csv"
         if control.exists():
             _, ctl = _dr042_cells(_read(control), margins)
             notes += (f"Against option-A harness control {DR042_CONTROL} (ngspice-46): "
-                      f"{ctl['outside']} cell(s) outside, largest PM drop {ctl['pm_drop']:+.3f} deg, "
-                      f"largest f_c deviation {100 * ctl['fc_dev']:.4f} %, pass-to-fail {ctl['regress']}. "
+                      f"{ctl['outside']} cell(s) outside, largest PM drop "
+                      f"{_delta_text(ctl['pm_drop'], DR042_PM_DROP_DEG, 3)} deg, largest f_c deviation "
+                      f"{_delta_text(100 * ctl['fc_dev'], 100 * DR042_FC_REL, 4)} %, pass-to-fail {ctl['regress']}. "
                       "A cross-version delta includes device and simulator differences.",)
         else:
             notes += (f"Control record {DR042_CONTROL} unavailable.",)

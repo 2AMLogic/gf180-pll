@@ -479,8 +479,10 @@ def analyze(curves, xchecks, kv, cpdc, cpsw, outdir):
             d = cells[(fr, n, code)]
             at = d['pm_at']
             atk = '%s@%gC@%gV' % at[0] if at else 'n/a'
-            fh.write('%g,%d,%g,%d,%.5f,%.5f,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,'
-                     '%.5f,%.2f,%s,%.6g,%d,%d,%d\n' %
+            # DR-042 grades fc_lo, fc_hi and pm from this CSV. Serialize those
+            # floats at round-trip precision so a near miss stays measurable.
+            fh.write('%g,%d,%g,%d,%.5f,%.5f,%.6g,%.6g,%.6g,%.6g,%s,%s,'
+                     '%.5f,%s,%s,%.6g,%d,%d,%d\n' %
                      (fr, n, fr * n, code, d['kmin'], d['kmax'],
                       icp[code]['lo'], icp[code]['hi'], d['amin'], d['amax'],
                       d['fc_lo'], d['fc_hi'], d['ratio'], d['pm'], atk,
