@@ -302,7 +302,7 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     of \`sm141064.ngspice\`, swept together as all 27 combinations:
     \`res_{typical,ff,ss}\` (the series R, \`ppolyf_u\`) x
     \`moscap_{typical,ff,ss}\` (C1, \`cap_nmos_03v3_b\`) x
-    \`mimcap_{typical,ff,ss}\` (C2, \`cap_mim_2f0_m2m3_noshield\`).  Bundle
+    \`mimcap_{typical,ff,ss}\` (C2).  Bundle
     names are \`r<res>-m<moscap>-x<mimcap>\` with \`typ/ff/ss\` short forms,
     e.g. \`rtyp-mtyp-xtyp\` (all-typical), \`rss-mss-xss\` (the slow corner:
     largest R, largest C1, so the smallest \`f_c\`), \`rff-mff-xff\` (the fast
