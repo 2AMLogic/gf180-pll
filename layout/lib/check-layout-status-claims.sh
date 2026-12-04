@@ -1386,8 +1386,14 @@ REPORTED_STRUCK_RE = re.compile(
 # log sitting in the same table out of it -- those carry no `Offgrid enabled:`
 # line and never could.
 LOG_PATH = r"[A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log"
+REFERENCE_DEF_RE = re.compile(
+    r"(?m)^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:\n[ \t]*)?(?:<([^>\n]+)>|(\S+))[^\n]*$"
+)
+REFERENCE_LINK_RE = re.compile(r"\[(?P<label>[^\[\]\n]+)\](?!\()(?:\[(?P<ref>[^\]\n]*)\])?")
 NAMED_LOG_RE = re.compile(
-    rf"\[[^\]\n]*\]\(\s*<?(?P<link>{LOG_PATH})>?(?=[#?\s)])|`(?P<code>{LOG_PATH})`",
+    rf"\[[^\]\n]*\]\(\s*<?(?P<link>{LOG_PATH})>?(?=[#?\s)])"
+    r"|(?P<unresolved>\[[^\[\]\n]+\]\[[^\]\n]*\])"
+    rf"|(?<![\w./:-])(?P<path>{LOG_PATH})(?![\w/-]|\.\w)",
     re.I,
 )
 LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
@@ -1460,14 +1466,43 @@ def resolve_log(directory, name):
     return None
 
 
+def expand_references(text):
+    """Put each reference destination at its point of use, like an inline link."""
+    def label_key(label):
+        return " ".join(label.split()).casefold()
+
+    # Definitions can follow their uses. Markdown uses the first definition.
+    references = {}
+    for definition in REFERENCE_DEF_RE.finditer(text):
+        references.setdefault(label_key(definition[1]), definition[2] or definition[3])
+
+    def expand(link):
+        destination = references.get(label_key(link["ref"] or link["label"]))
+        if destination is None:
+            return link[0]
+        return f'[{link["label"]}](<{destination}>)'
+
+    return REFERENCE_LINK_RE.sub(expand, REFERENCE_DEF_RE.sub("", text))
+
+
 def claim_passages(text):
-    """Join soft wraps within a paragraph, list item or table row."""
-    for part in re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", text):
+    """Join soft wraps and retain the enclosing list items for each passage."""
+    items = []
+    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", text)
+    for block, part in enumerate(parts):
         if not part or not part.strip():
             continue
+        part = part.lstrip("\n").expandtabs(4)
+        indent = len(part) - len(part.lstrip(" "))
+        while items and indent < items[-1][0]:
+            items.pop()
+        marker = LIST_ITEM_RE.match(part)
+        if marker:
+            items.append((marker.end(), block))
+        scope = tuple(item for _, item in items)
         part = " ".join(part.split())
         if "|" in part:
-            yield part
+            yield scope, part
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", part):
             # A semicolon may introduce either another claim or its evidence.
@@ -1475,11 +1510,11 @@ def claim_passages(text):
             statement = clauses[0]
             for clause in clauses[1:]:
                 if CLAIM_RE.search(statement) and CLAIM_RE.search(clause):
-                    yield statement
+                    yield scope, statement
                     statement = clause
                 else:
                     statement += "; " + clause
-            yield statement
+            yield scope, statement
 
 
 n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
@@ -1489,10 +1524,13 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     rel = "layout/evidence/%s/%s" % (directory, os.path.basename(doc))
     try:
         with open(doc, encoding="utf-8") as fh:
-            flat = "\n".join(claim_passages(fh.read()))
+            text = fh.read()
     except OSError as exc:  # pragma: no cover - unreadable committed file
         fail("cannot read %s: %s" % (rel, exc))
         continue
+
+    parts = list(claim_passages(expand_references(text)))
+    flat = "\n".join(statement for _, statement in parts)
 
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
     first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
@@ -1504,8 +1542,8 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
     def cited_logs(start, end):
         return [
-            log["link"] or log["code"] for log in NAMED_LOG_RE.finditer(flat, start, end)
-            if not is_struck(log.start())
+            citation[citation.lastgroup] for citation in NAMED_LOG_RE.finditer(flat, start, end)
+            if not is_struck(citation.start())
         ]
 
     # The disclosure has to be live too -- striking it through is how a
@@ -1531,6 +1569,21 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     previous = None
 
     passages = list(re.finditer(r"[^\n]+", flat))
+    # Evidence bullets belong to the closest enclosing item with a claim.
+    # A sibling item has a different scope even if it has the same indentation.
+    list_claims = {}
+    nested_logs = {}
+    for i, (scope, statement) in enumerate(parts):
+        if not scope:
+            continue
+        if CLAIM_RE.search(statement):
+            list_claims[scope] = i
+        elif scope not in list_claims:
+            parent = scope[:-1]
+            while parent and parent not in list_claims:
+                parent = parent[:-1]
+            if parent:
+                nested_logs.setdefault(list_claims[parent], []).extend(cited_logs(*passages[i].span()))
     claims = (
         (i, claim) for i, passage in enumerate(passages)
         for claim in CLAIM_RE.finditer(flat, *passage.span())
@@ -1596,16 +1649,18 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         # row or claim has its own evidence and cannot supply that caption.
         named = cited_logs(start, end)
         if not named:
-            for caption in passages[max(0, i - 1):i + 2]:
+            for j in range(max(0, i - 1), min(i + 2, len(passages))):
+                caption = passages[j]
                 if "|" in caption[0] or CLAIM_RE.search(caption[0]):
                     continue
                 # A caption may continue this item, but cannot cross into a new one.
-                if LIST_ITEM_RE.match(flat, max(start, caption.start())):
+                if parts[i][0] != parts[j][0]:
                     continue
                 left = max(caption.start(), m.start() - NAMED_REACH)
                 right = min(caption.end(), m.end() + NAMED_REACH)
                 if cited_logs(left, right):
                     named.extend(cited_logs(*caption.span()))
+        named.extend(nested_logs.get(i, ()))
 
         unsupported = []
         for name in named:
@@ -1613,7 +1668,9 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             if resolved is not None and logs[resolved] == (cell, True):
                 continue
             unsupported.append(name)
-            if resolved is None:
+            if name.startswith("["):
+                fail("%s cannot resolve the Markdown log reference %s." % (rel, name))
+            elif resolved is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
                     "which is not committed under layout/evidence/. A claim "

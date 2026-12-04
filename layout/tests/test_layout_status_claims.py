@@ -1976,16 +1976,18 @@ class OffgridRuleTests(unittest.TestCase):
         self.tree.add_direct_drc(
             "vco-layout/" + log, "other_cell", DIRECT_OFFGRID + DIRECT_CLEAN, PINNED_KLAYOUT
         )
-        self.tree.add_proof(
-            "vco-layout",
-            "| Cell | Log | Mode |\n|---|---|---|\n"
-            f"| `vco_block` | `{log}` | `--offgrid` |\n",
-        )
-        result = self.tree.run()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(
-            f"top cell `vco_block`, but the claim has no off-grid evidence in {log}", result.stderr
-        )
+        for citation in (f"`{log}`", "[deck log][other_cell]"):
+            with self.subTest(citation=citation):
+                self.tree.add_proof(
+                    "vco-layout",
+                    "| Cell | Log | Mode |\n|---|---|---|\n"
+                    f"| `vco_block` | {citation} | `--offgrid` |\n\n[other_cell]: {log}\n",
+                )
+                result = self.tree.run()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(
+                    f"top cell `vco_block`, but the claim has no off-grid evidence in {log}", result.stderr
+                )
 
     def test_link_or_caption_must_attest_the_cited_run(self):
         run_b = "run-b/drc.stdout.log"
@@ -1994,8 +1996,9 @@ class OffgridRuleTests(unittest.TestCase):
         for proof in (
             f"`vco_block` ran `--offgrid` ([deck log]({run_b})).",
             f"[`vco_block`](./{run_b}) ran `--offgrid`.",
-            f"`vco_block` ran `--offgrid`. The output for this run is `{run_b}`.\n\n"
-            "The earlier development run used `--no_offgrid`.",
+            f"""`vco_block` ran `--offgrid`. The output for this run is `{run_b}`.
+
+The earlier development run used `--no_offgrid`.""",
         ):
             self.tree.add_proof("vco-layout", proof)
             for messages, expected_code in ((DIRECT_CLEAN, 1), (executed, 0)):
@@ -2009,17 +2012,55 @@ class OffgridRuleTests(unittest.TestCase):
                     else:
                         self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
 
+    def test_table_and_nested_citations_require_the_named_run(self):
+        self._commit_offgrid_log(True)
+        run_b = "run-b/drc.stdout.log"
+        table = "| Cell | Mode | Log |\n|---|---|---|\n| `vco_block` | `--offgrid` | "
+        for proof in (
+            table + run_b + " |",
+            table + f"[deck log][B] |\n\n[b]: {run_b}",
+            table + f"[deck log][] |\n\n[deck log]: <{run_b}>",
+            table + f"[deck log] |\n\n[deck log]: {run_b}",
+            f"- `vco_block` ran `--offgrid`.\n  - Captured output: `{run_b}`",
+            f"- `vco_block` ran `--offgrid`.\n  - `{self.OFFGRID_LOG}`\n  - `{run_b}`",
+            f"- `vco_block` ran `--offgrid` (`{self.OFFGRID_LOG}`).\n  - Captured output: `{run_b}`",
+        ):
+            self.tree.add_proof("vco-layout", proof)
+            for messages, expected_code in ((DIRECT_CLEAN, 1), (DIRECT_OFFGRID + DIRECT_CLEAN, 0)):
+                with self.subTest(proof=proof, messages=messages):
+                    self.tree.add_direct_drc("vco-layout/" + run_b, "vco_block", messages, PINNED_KLAYOUT)
+                    result = self.tree.run()
+                    self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                    if expected_code:
+                        self.assertIn(f"has no off-grid evidence in {run_b}", result.stderr)
+                    else:
+                        self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+    def test_unused_reference_is_not_a_citation_but_a_broken_log_reference_is(self):
+        self._commit_offgrid_log(True)
+        row = "| `vco_block` | `--offgrid` |"
+        definition = "\n\n[old]: drc-clean/drc.stdout.log\n"
+        self.tree.add_proof("vco-layout", row + definition)
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 claim(s) across 1 document(s): 1 attested", result.stdout)
+
+        self.tree.add_proof("vco-layout", row + " [deck log][missing] |" + definition)
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[deck log][missing]", result.stderr)
+
     def test_list_items_bind_each_cell_to_its_own_run(self):
         for run, cell in (("run-a", "vco_block"), ("run-b", "vco_ring")):
             self.tree.add_direct_drc(
                 f"vco-layout/{run}/drc.stdout.log", cell, DIRECT_OFFGRID + DIRECT_CLEAN, PINNED_KLAYOUT
             )
-        for punctuation in ("", "."):
-            with self.subTest(punctuation=punctuation):
+        for separator, ending in ((" ", ""), (" ", "."), (".\n  - Captured output: ", "")):
+            with self.subTest(separator=separator, ending=ending):
                 self.tree.add_proof(
                     "vco-layout",
-                    f"- `vco_block` ran `--offgrid` (`run-a/drc.stdout.log`){punctuation}\n"
-                    f"- `vco_ring` ran `--offgrid` (`run-b/drc.stdout.log`){punctuation}\n",
+                    f"- `vco_block` ran `--offgrid`{separator}(`run-a/drc.stdout.log`){ending}\n"
+                    f"- `vco_ring` ran `--offgrid`{separator}(`run-b/drc.stdout.log`){ending}\n",
                 )
                 result = self.tree.run()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
