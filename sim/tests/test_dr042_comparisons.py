@@ -4,6 +4,7 @@ import csv
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from _fixtures import fake_pdk
@@ -33,11 +34,11 @@ class LoopComparisonTests(unittest.TestCase):
             }) for p in cls.points
         ]
 
-    def record(self, table):
+    def record(self, *tables):
         with tempfile.TemporaryDirectory() as tmp:
             return report.build_record(self.tb, fake_pdk(Path(tmp) / "gf180mcuD"),
                                        self.points, self.results, "ngspice-46", SIM.parent,
-                                       "replay", "", 0, derived_tables=[table])
+                                       "replay", "", 0, derived_tables=tables)
 
     def test_complete_replay_and_isolated_cell_failure(self):
         control = self.loop._read(self.loop.BASELINE_DIR.parent / self.loop.DR042_CONTROL / "loop_margins.csv")
@@ -102,6 +103,54 @@ class LoopComparisonTests(unittest.TestCase):
                     self.assertFalse(table.rows)
                     self.assertIn(coverage, " ".join(table.notes))
                     self.assertEqual(self.record(table)["status"], "error")
+
+    def test_requires_a_measured_crossover_at_every_crosscheck(self):
+        control = self.loop.BASELINE_DIR.parent / self.loop.DR042_CONTROL
+        impedance = self.loop._analyze().load_filter_z(control / "filter_z.csv")
+        checks = {row["tag"]: row for row in self.loop._read(control / "loop_ac_crosscheck.csv")}
+        with tempfile.TemporaryDirectory() as tmp:
+            results = []
+            for result in self.results:
+                p = result.point
+                path = Path(tmp) / p.corner_id
+                if p.axes["run"] == "z":
+                    name = "z.dat"
+                    curves = [impedance[p.corner.name, p.temp_c, bias] for bias in self.loop.VCTRLS]
+                    columns = [curves[0].f]
+                    for curve in curves:
+                        columns.extend((curve.mag, curve.ph))
+                    path.write_text("\n".join(" ".join(map(str, row)) for row in zip(*columns)))
+                else:
+                    name = "t.dat"
+                    tag = (f"loop_{p.corner.name}_T{p.temp_c:g}_F{p.params['fref_mhz']}"
+                           f"_N{p.params['ndiv']}_L{p.params['legs']}")
+                    fc = float(checks[tag]["fc_sim_hz"])
+                    phase = float(checks[tag]["pm_sim_deg"]) - 180
+                    path.write_text(f"{fc / 2} 2 {phase}\n{fc * 2} 0.5 {phase}\n")
+                results.append(replace(result, raw_files={name: RawFile(name, path)}))
+
+            tables = cli.build_derived_tables(self.tb, results, [])
+            table = next(t for t in tables if t.name == "dr042_cell_comparison")
+            self.assertEqual(len(table.rows), 140)
+            self.assertEqual(self.record(*tables)["status"], "pass")
+
+            target = next(r for r in results if r.point.axes["run"] == "d6s")
+            for label, trace in (("no crossing", "100 5 -135\n110 4 -135\n"),
+                                 ("missing phase", "100 2 nan\n110 0.5 -135\n"),
+                                 ("undefined log gain", "100 2 -135\n110 0 -135\n")):
+                with self.subTest(label):
+                    bad = Path(tmp) / "bad-trace"
+                    bad.write_text(trace)
+                    target.raw_files["t.dat"] = RawFile("t.dat", bad)
+                    tables = cli.build_derived_tables(self.tb, results, [])
+                    table = next(t for t in tables if t.name == "dr042_cell_comparison")
+                    self.assertEqual(table.verdict, "incomplete")
+                    self.assertFalse(table.rows)
+                    self.assertIn("17/18", " ".join(table.notes))
+                    self.assertIn("loop_rss-mss-xss_T-40_F25_N6_L1", " ".join(table.notes))
+                    record = self.record(*tables)
+                    self.assertFalse(record["checks"]["passed"])
+                    self.assertEqual(record["status"], "error")
 
 
 class PassiveComparisonTests(unittest.TestCase):

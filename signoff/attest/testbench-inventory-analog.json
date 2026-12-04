@@ -115,6 +115,18 @@
           "path": "sim/devchar-passives/testbench/tb_res.sp"
         },
         {
+          "content_hash": "sha256:0787bcf70a32b89389980c6921e12fc8ecc4d2b0ede2ef55e76a2b859b8ab97d",
+          "path": "sim/devchar-passives/testbench-c2-optionb/derive.py"
+        },
+        {
+          "content_hash": "sha256:2c118526f371ef0f80c27159808db4c675b2f6147f378033b21cafc6824dbc4f",
+          "path": "sim/devchar-passives/testbench-c2-optionb/tb.json"
+        },
+        {
+          "content_hash": "sha256:5eb6d104962a101bb61de78a5bdc2d2b4ded6e4b99ac086689367e2726eb10d9",
+          "path": "sim/devchar-passives/testbench-c2-optionb/tb_c2_optionb.spice"
+        },
+        {
           "content_hash": "sha256:1ce0d948922146d7672e763d6060fd8324d4066d6f898def86c4e8332496b785",
           "path": "sim/devchar-passives/testbench-res/tb.json"
         },
@@ -153,11 +165,11 @@
       "experiment": "loop-dynamics",
       "testbenches": [
         {
-          "content_hash": "sha256:0c0882cfacfaff6eaafd6ea2830901168dfed55f2f33f9d8754111be3a54ef6e",
+          "content_hash": "sha256:59f3374987e9471daa9df98417c2b1706d5f430f7f2834238442e7c3e232f3f4",
           "path": "sim/loop-dynamics/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:9faa47334cd68050d25fc31b30cfa4d018a02bffd7c1a375da10be00936a83a3",
+          "content_hash": "sha256:ade19bb118b1c24ef059d122ecf2225c60f413b661996f2618e884a24a66c67c",
           "path": "sim/loop-dynamics/testbench/tb.json"
         },
         {

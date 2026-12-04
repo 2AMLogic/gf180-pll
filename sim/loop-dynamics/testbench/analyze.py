@@ -375,9 +375,12 @@ def main(argv=None):
         sys.stderr.write(__doc__)
         sys.exit(2)
     fz, lac, kv, cpdc, cpsw, outdir = argv
-    os.makedirs(outdir, exist_ok=True)
-
     curves = load_filter_z(fz)
+    analyze(curves, crosscheck(lac, curves), kv, cpdc, cpsw, outdir)
+
+
+def analyze(curves, xchecks, kv, cpdc, cpsw, outdir):
+    os.makedirs(outdir, exist_ok=True)
     kidx = load_kvco(kv)
     ktab = kappa_table(kidx)
     icp = load_icp(cpdc)
@@ -544,7 +547,6 @@ def main(argv=None):
             fh.write('%.4g,%d,%.6g,%.6g,%.6g,%.2f,%d\n' % row)
 
     # ---- independent loop-AC cross-check --------------------------------
-    xchecks = crosscheck(lac, curves)
     xc_path = os.path.join(outdir, 'loop_ac_crosscheck.csv')
     with open(xc_path, 'w') as fh:
         fh.write('tag,bundle,temp_c,vctrl_v,icp_a,kvco_hz_per_v,n_div,'
@@ -608,7 +610,7 @@ def crosscheck(path, curves):
         m = meta[tag]
         fc_sim = pm_sim = float('nan')
         for (f0, m0, p0), (f1, m1, p1) in zip(pts, pts[1:]):
-            if m0 >= 1.0 > m1:
+            if 0 < f0 < f1 and m0 >= 1.0 > m1 > 0:
                 t = (0 - math.log10(m0)) / (math.log10(m1) - math.log10(m0))
                 fc_sim = 10 ** (math.log10(f0) + t * (math.log10(f1) - math.log10(f0)))
                 pm_sim = 180 + p0 + t * (p1 - p0)

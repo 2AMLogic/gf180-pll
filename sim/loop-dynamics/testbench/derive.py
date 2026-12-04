@@ -23,6 +23,7 @@ import contextlib
 import csv
 import importlib.util
 import io
+import math
 import re
 import tempfile
 from collections import defaultdict
@@ -405,6 +406,16 @@ def derive_tables(run):
     with tempfile.TemporaryDirectory(prefix="loop-dynamics-") as tmp:
         fz, lac, filters, crosschecks = _write_inputs(run, tmp)
         coverage = _input_coverage(filters, crosschecks)
+        if coverage is None:
+            analyzer = _analyze()
+            curves = analyzer.load_filter_z(fz)
+            checks = analyzer.crosscheck(lac, curves)
+            # Each row ends with simulated, calculated and error values for f_c and PM.
+            measured = {row[0] for row in checks if all(math.isfinite(v) for v in row[-6:])}
+            unusable = sorted(crosschecks - measured)
+            if unusable:
+                coverage = (f"{len(measured)}/{len(crosschecks)} required cross-checks "
+                            f"have finite crossover comparisons. Unusable: {', '.join(unusable)}.")
         spec = (
             ("filter_rc", "measured R / C1 / C2 per (passive bundle, temperature, Vctrl) from a "
                           "3-element fit of each measured Z(jw) curve"),
@@ -430,7 +441,7 @@ def derive_tables(run):
         outdir = Path(tmp) / "out"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            _analyze().main([str(fz), str(lac), str(KVCO_CSV), str(CPDC_CSV), str(CPSW_CSV), str(outdir)])
+            analyzer.analyze(curves, checks, KVCO_CSV, CPDC_CSV, CPSW_CSV, outdir)
         new_md = buf.getvalue()
         tables = [_table_from_csv(name, outdir / f"{name}.csv", desc) for name, desc in spec]
         tables.append(_dr042_table(_read(outdir / "loop_margins.csv")))
