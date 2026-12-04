@@ -1,0 +1,132 @@
+"""Replay the DR-042 gates against committed option-A and passive measurements."""
+
+import csv
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from _fixtures import fake_pdk
+
+SIM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SIM))
+from harness import cli, corners, report, testbench
+from harness.derived import PointView, RawFile
+from harness.runner import PointResult, replay_point
+
+
+class LoopComparisonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tb = testbench.load(SIM / "loop-dynamics/testbench")
+        cls.loop = cls.tb.derived.module()
+        cls.baseline = cls.loop._read(cls.loop.BASELINE_DIR / "loop_margins.csv")
+        cls.points = corners.build_sweep_grid(
+            corners.resolve_corners(cls.tb.corners), cls.tb.temperatures_c, [3.3],
+            axes=cls.tb.sweeps, blocks=cls.tb.grid_blocks)
+        raw = cls.loop._read(cls.loop.BASELINE_DIR.parent / cls.loop.DR042_CONTROL / "raw_measures.csv")
+        by_id = {row["corner_id"]: row for row in raw}
+        cls.results = [
+            PointResult(point=p, status="ok", measurements={
+                k: float(by_id[p.corner_id][k]) for k in cls.tb.measure_names
+                if by_id[p.corner_id][k] != "not measured"
+            }) for p in cls.points
+        ]
+
+    def record(self, table):
+        with tempfile.TemporaryDirectory() as tmp:
+            return report.build_record(self.tb, fake_pdk(Path(tmp) / "gf180mcuD"),
+                                       self.points, self.results, "ngspice-46", SIM.parent,
+                                       "replay", "", 0, derived_tables=[table])
+
+    def test_complete_replay_and_isolated_cell_failure(self):
+        control = self.loop._read(self.loop.BASELINE_DIR.parent / self.loop.DR042_CONTROL / "loop_margins.csv")
+        for margins in (self.baseline, control):
+            table = self.loop._dr042_table(margins)
+            self.assertEqual(len(table.rows), 140)
+            self.assertEqual(self.record(table)["status"], "pass")
+        rows = [row.copy() for row in self.baseline]
+        cell = next(r for r in rows if (float(r["f_ref_hz"]), r["n_div"], r["trim_units"])
+                    == (1e6, "12", "4"))
+        cell["fc_min_hz"] = str(float(cell["fc_min_hz"]) * 1.015)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in ("filter_rc.csv", "loop_ac_crosscheck.csv"):
+                (out / name).symlink_to(self.loop.BASELINE_DIR / name)
+            with (out / "loop_margins.csv").open("w") as fp:
+                writer = csv.DictWriter(fp, fieldnames=rows[0])
+                writer.writeheader()
+                writer.writerows(rows)
+            pilot = self.loop._comparison(out, self.loop.BASELINE_RECORD.read_text())
+        self.assertEqual(len(pilot), 95)
+        self.assertTrue(all(r[-1] == "pass" for r in pilot))
+        table = self.loop._dr042_table(rows)
+        self.assertEqual(sum(r[-1] == "FAIL" for r in table.rows), 1)
+        record = self.record(table)
+        self.assertEqual(record["status"], "fail")
+        self.assertFalse(record["checks"]["passed"])
+        self.assertIn("**Overall: FAIL**", report.render_record(record, self.tb.experiment))
+
+    def test_inclusive_crossover_bounds_and_missing_cell_column(self):
+        base = dict(self.baseline[0], fc_min_hz="10000", fc_max_hz="10000")
+        for bound in ("fc_min_hz", "fc_max_hz"):
+            for value, verdict in (("9900", "pass"), ("10100", "pass"),
+                                   ("9899.999999", "FAIL"), ("10100.000001", "FAIL")):
+                with self.subTest(bound=bound, value=value):
+                    rows, _ = self.loop._dr042_cells([base], [dict(base, **{bound: value})])
+                    self.assertEqual(rows[0][-1], verdict)
+        table = self.loop._dr042_table(self.baseline[1:])
+        self.assertEqual(len(table.rows[0]), len(table.columns))
+        self.assertEqual(table.rows[0][table.columns.index("verdict")], "missing")
+        self.assertEqual(self.record(table)["status"], "error")
+
+    def test_requires_filter_and_crosscheck_raw_data_from_each_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            z, t = (RawFile(name, Path(tmp) / name) for name in ("z.dat", "t.dat"))
+            z.path.write_text("".join(f"{100 + i} " + "1 0 " * 6 + "\n" for i in range(10)))
+            t.path.write_text("10 2 0\n100 0.2 -90\n")
+            absent = RawFile("z.dat", Path(tmp) / "absent")
+            empty = RawFile("t.dat", Path(tmp) / "empty")
+            empty.path.touch()
+            for lost_kind, coverage in (("z", "80/81"), ("d6s", "17/18")):
+                with self.subTest(lost=lost_kind):
+                    results = [PointResult(point=p, status="ok", raw_files={"z.dat": z, "t.dat": t})
+                               for p in self.points]
+                    missing = next(r for r in results if r.point.axes["run"] == lost_kind)
+                    missing.raw_files = {"z.dat": absent, "t.dat": empty}
+                    # A duplicate of a different point cannot replace the missing identity.
+                    results.append(results[1])
+                    tables = cli.build_derived_tables(self.tb, results, [])
+                    table = next(t for t in tables if t.name == "dr042_cell_comparison")
+                    self.assertEqual(table.verdict, "incomplete")
+                    self.assertFalse(table.rows)
+                    self.assertIn(coverage, " ".join(table.notes))
+                    self.assertEqual(self.record(table)["status"], "error")
+
+
+class PassiveComparisonTests(unittest.TestCase):
+    def test_nine_committed_logs_pass_at_three_matching_biases(self):
+        tb = testbench.load(SIM / "devchar-passives/testbench-c2-optionb")
+        grid = corners.build_grid(corners.resolve_corners(tb.corners), tb.temperatures_c, [3.3])
+        logs = tb.experiment_dir / "corners/20261204-004749-3c1f60e"
+        with tempfile.TemporaryDirectory() as tmp:
+            results = [replay_point(tb, p, Path(tmp), logs) for p in grid]
+        self.assertEqual(len(results), 9)
+        for r in results:
+            self.assertEqual(r.status, "ok")
+            for name in ("c2_ratio_030", "c2_ratio_165", "c2_ratio"):
+                self.assertEqual(r.measurements[name], 1.0)
+        self.assertFalse(report.evaluate_checks(tb.checks, results, report.summarize(results, tb.measure_names)))
+        comparison, anchor = cli.build_derived_tables(tb, results, [])
+        self.assertEqual(len(comparison.rows), 9)
+        self.assertEqual(len(anchor.rows), 9)
+
+    def test_ratio_uses_matching_bias_even_for_equal_independent_extrema(self):
+        tb = testbench.load(SIM / "devchar-passives/testbench-c2-optionb")
+        measured = dict(c030_a=1.04, c030_b=1, c165_a=1, c165_b=1.04, c330_a=1, c330_b=1,
+                        dmin_a=1, dmin_b=1, dmax_a=1.04, dmax_b=1.04, cvr_a=1.04, cvr_b=1.04)
+        point = PointView("typical", "typical", 27, 3.3, measurements=measured)
+        derived = tb.derived.module().derive_point(point)
+        self.assertEqual(derived["vc_excess"], 0)
+        self.assertGreater(derived["c2_ratio_165"], tb.checks["c2_ratio_165"]["max"])
+        self.assertLess(derived["c2_ratio_030"], tb.checks["c2_ratio_030"]["min"])

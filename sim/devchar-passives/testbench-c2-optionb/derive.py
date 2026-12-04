@@ -3,12 +3,11 @@
 Both devices are measured in one deck (``tb_c2_optionb.spice``), so the
 per-point ratio is between two branches of the same solved circuit.
 
-    derive_point    C2_B / C2_A (at 3.30 V, and on the window's density
-                    extremes), each device's voltage coefficient over the
-                    0.30 .. 3.30 V window, and the leakage ratio
+    derive_point    C2_B / C2_A at 0.30, 1.65 and 3.30 V, each device's voltage
+                    coefficient over the 0.30 .. 3.30 V window, and the leakage ratio
     derive_tables   ``c2_option_comparison`` (one row per PVT point, the
                     DR-042 verdict per point) and ``baseline_anchor`` (this
-                    run's option-A branch by density against the recorded
+                    run's normalized option-A capacitance against the recorded
                     option-A baseline, 20260731-041345-833292f)
 
 Tolerances are DR-042 Decision 3.1's, fixed in the manifest's ``checks``
@@ -34,8 +33,7 @@ BASELINE_DEVICE = "cap_mim_2f0_m2m3_noshield"
 #: corner axis); the baseline CSV keys its rows by that section's short name.
 MIMCAP_SECTION = {"typical": "typical", "all-fast": "ff", "all-slow": "ss"}
 
-#: The baseline CSV carries four decimals of fF/um^2; a difference below one
-#: unit in the last place it wrote cannot be resolved against it.
+#: Cross-size check on normalized capacitance from the rounded baseline CSV.
 ANCHOR_TOL_REL = 5e-4
 
 
@@ -54,8 +52,8 @@ def derive_point(point):
     vc_a, vc_b = cvr_a - 1.0, cvr_b - 1.0
     return {
         "c2_ratio": c330_b / c330_a,
-        "c2_ratio_min": _ratio(m.get("dmin_b"), m.get("dmin_a")),
-        "c2_ratio_max": _ratio(m.get("dmax_b"), m.get("dmax_a")),
+        "c2_ratio_030": m["c030_b"] / m["c030_a"],
+        "c2_ratio_165": m["c165_b"] / m["c165_a"],
         "vc_a": vc_a,
         "vc_b": vc_b,
         "vc_excess": vc_b - vc_a,
@@ -81,15 +79,15 @@ def derive_tables(run):
         name="c2_option_comparison",
         description="DR-042 Decision 3.1 at every PVT point: option-B C2 (cap_mim_2f0_m4m5_noshield) "
                     "against option A (cap_mim_2f0_m2m3_noshield), both at 31.4 x 31.4 um in one deck. "
-                    "Tolerance: c2_ratio within 1.00 +/- 0.02 (checked at 3.30 V and on the 0.30 .. 3.30 V "
-                    "window's density extremes) and vc_excess <= 0 (option B's voltage coefficient no "
+                    "Tolerance: c2_ratio within 1.00 +/- 0.02 (checked at matching biases of "
+                    "0.30, 1.65 and 3.30 V) and vc_excess <= 0 (option B's voltage coefficient no "
                     "worse than option A's; the check's bound is a 1e-9 numerical floor).",
         columns=("corner", "mimcap_section", "temp_c", "c330_a_f", "c330_b_f", "c2_ratio",
-                 "c2_ratio_min", "c2_ratio_max", "cvr_a", "cvr_b", "vc_excess", "leak_a", "leak_b"),
+                 "c2_ratio_030", "c2_ratio_165", "cvr_a", "cvr_b", "vc_excess", "leak_a", "leak_b"),
         rows=tuple(
             (p.corner, MIMCAP_SECTION.get(p.corner, p.corner), "%g" % p.temp_c,
              "%.6g" % p.get("c330_a"), "%.6g" % p.get("c330_b"), "%.6f" % p.get("c2_ratio"),
-             "%.6f" % p.get("c2_ratio_min"), "%.6f" % p.get("c2_ratio_max"),
+             "%.6f" % p.get("c2_ratio_030"), "%.6f" % p.get("c2_ratio_165"),
              "%.6f" % p.get("cvr_a"), "%.6f" % p.get("cvr_b"), "%.3g" % p.get("vc_excess"),
              "%.6g" % p.get("leak_a"), "%.6g" % p.get("leak_b"))
             for p in points

@@ -95,12 +95,19 @@ class DerivedTable:
     rows: tuple[tuple, ...] = ()
     description: str = ""
     notes: tuple[str, ...] = ()
+    # Opt in when this reduction grades the campaign as a whole.
+    verdict: str | None = None
+
+    def __post_init__(self):
+        if self.verdict not in (None, "pass", "fail", "incomplete"):
+            raise DerivedError(f"{self.name}: invalid campaign verdict {self.verdict!r}")
 
     def as_dict(self) -> dict:
         return {
             "name": self.name,
             "description": self.description,
             "notes": list(self.notes),
+            **({"verdict": self.verdict} if self.verdict else {}),
             "columns": list(self.columns),
             "rows": [list(r) for r in self.rows],
         }
@@ -539,6 +546,8 @@ def write_derived_tables(tables: list[DerivedTable], out_dir: Path) -> list[Path
         buf = io.StringIO(newline="")
         if table.description:
             buf.write(f"# {table.description}\n")
+        if table.verdict:
+            buf.write(f"# Campaign verdict: {table.verdict.upper()}\n")
         for note in table.notes:
             buf.write(f"# {note}\n")
         writer = csv.writer(buf, lineterminator="\n")
