@@ -1353,6 +1353,7 @@ import glob
 import os
 import re
 import sys
+from typing import NamedTuple
 
 from checklib.layout import deck_logs, offgrid_enabled
 
@@ -1397,6 +1398,29 @@ NAMED_LOG_RE = re.compile(
     re.I,
 )
 LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
+# Consume Markdown escapes, HTML comments and whole tags in source order.
+# A <details> example inside a quoted attribute or comment is part of that token.
+HTML_TOKEN_RE = re.compile(
+    r"""\\[\\<] | <!-- .*? (?: --> | \Z )
+        | < (?P<closing>/?) (?P<name>[a-zA-Z][a-zA-Z0-9-]*) (?=[\s/>])
+          (?: [^<>"'] | "[^"]*" | '[^']*' )* >""",
+    re.X | re.S,
+)
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+# A real table starts with a header and alignment row, with optional outer pipes.
+ALIGNMENT_ROW = re.compile(
+    rf"(?:{QUOTE_PREFIX_RE.pattern})*[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?"
+)
+ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:-+|=+)[ \t]*")
+SUMMARY_BREAK = "\x04"
+SECTION_BREAK = "\x05"
+LIST_END = "\x06"
+# Preserve code literals through HTML, strikethrough and reference processing.
+MASK_CODE = str.maketrans("<~[]", "\x00\x01\x02\x03")
+UNMASK_CODE = str.maketrans("\x00\x01\x02\x03", "<~[]")
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1485,24 +1509,60 @@ def expand_references(text):
     return REFERENCE_LINK_RE.sub(expand, REFERENCE_DEF_RE.sub("", text))
 
 
+class Passage(NamedTuple):
+    scope: tuple
+    table_row: bool
+    text: str
+
+
+def prose_parts(section, lines):
+    prose = "".join(lines).replace(SUMMARY_BREAK, "\n\n")
+    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", prose)
+    for part in parts:
+        if part and part.strip():
+            yield section, False, part
+
+
+def passage_parts(text):
+    """Keep each physical table row intact, even when a summary ends inside a cell."""
+    for section, body in enumerate(text.split(SECTION_BREAK)):
+        lines = body.splitlines(keepends=True)
+        start = 0
+        in_table = False
+        for i, line in enumerate(lines):
+            if "|" not in line:
+                in_table = False
+                continue
+            if not in_table:
+                below = lines[i + 1].strip() if i + 1 < len(lines) else ""
+                if "|" not in below or not ALIGNMENT_ROW.fullmatch(below):
+                    continue
+                in_table = True
+            yield from prose_parts(section, lines[start:i])
+            yield section, True, line.replace(SUMMARY_BREAK, "")
+            start = i + 1
+        yield from prose_parts(section, lines[start:])
+
+
 def claim_passages(text):
-    """Join soft wraps and retain the enclosing list items for each passage."""
+    """Join soft wraps and retain the enclosing section and list items."""
     items = []
-    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", text)
-    for block, part in enumerate(parts):
-        if not part or not part.strip():
-            continue
+    for block, (section, row, part) in enumerate(passage_parts(text)):
         part = part.lstrip("\n").expandtabs(4)
         indent = len(part) - len(part.lstrip(" "))
         while items and indent < items[-1][0]:
             items.pop()
-        marker = LIST_ITEM_RE.match(part)
-        if marker:
-            items.append((marker.end(), block))
-        scope = tuple(item for _, item in items)
+        if part.strip() == LIST_END:
+            continue
+        # A line can open several items, e.g. a quoted list inside a bullet.
+        offset = 0
+        while marker := LIST_ITEM_RE.match(part, offset):
+            offset = marker.end()
+            items.append((offset, block))
+        scope = (section, *(item for _, item in items))
         part = " ".join(part.split())
         if "|" in part:
-            yield scope, part
+            yield Passage(scope, row, part)
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", part):
             # A semicolon may introduce either another claim or its evidence.
@@ -1510,11 +1570,135 @@ def claim_passages(text):
             statement = clauses[0]
             for clause in clauses[1:]:
                 if CLAIM_RE.search(statement) and CLAIM_RE.search(clause):
-                    yield scope, statement
+                    yield Passage(scope, row, statement)
                     statement = clause
                 else:
                     statement += "; " + clause
-            yield scope, statement
+            yield Passage(scope, row, statement)
+
+
+def protect_code_markup(text):
+    """Mask markup inside code, including the delimiters of tilde fences."""
+    paragraph = []
+    containers = []
+    fence = ""
+
+    def flush_paragraph():
+        masked = CODE_SPAN_RE.sub(lambda m: m[0].translate(MASK_CODE), "".join(paragraph))
+        paragraph.clear()
+        return masked
+
+    for line in text.expandtabs(4).splitlines(keepends=True):
+        content = line
+        list_prefix = ""
+        # A fence belongs to the list items and block quotes that opened it.
+        for depth, prefix in enumerate(containers):
+            if prefix == ">":
+                quote = QUOTE_PREFIX_RE.match(content)
+                if quote:
+                    content = content[quote.end():]
+                    continue
+            elif content.startswith(prefix) or not content.strip():
+                list_prefix += content[:len(prefix)]
+                content = content[len(prefix):]
+                continue
+            fence = ""
+            yield flush_paragraph()
+            if prefix == ">" and any(p != ">" for p in containers[depth + 1:]):
+                # Closing a quote also closes its list, even if the next
+                # paragraph happens to be indented. Retain outer list items.
+                outer_indent = sum(len(p) for p in containers[:depth] if p != ">")
+                yield "\n\n" + " " * outer_indent + LIST_END + "\n\n"
+            del containers[depth:]
+            break
+        while not fence and not content.startswith("    "):
+            marker = QUOTE_PREFIX_RE.match(content) or LIST_ITEM_RE.match(content)
+            if not marker:
+                break
+            yield flush_paragraph()
+            if marker.re is QUOTE_PREFIX_RE:
+                containers.append(">")
+            else:
+                containers.append(" " * marker.end())
+                list_prefix += marker[0]
+            content = content[marker.end():]
+
+        # Strip quote markers so quote-only lines separate paragraphs. Keep
+        # list markers and hanging indents so citations stay in their item.
+        line = list_prefix + content
+        marker = FENCE_RE.match(content)
+        if fence:
+            yield line.translate(MASK_CODE)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+        # Indented code can start after a blank line, never on a soft wrap.
+        if not fence and content.strip() and (paragraph or not content.startswith("    ")):
+            # Mark section starts while source lines and container prefixes are
+            # still available. A Setext underline belongs to the paragraph above.
+            if ATX_HEADING.match(content):
+                yield flush_paragraph()
+                yield SECTION_BREAK
+                paragraph.append(line)
+                yield flush_paragraph()
+            elif paragraph and SETEXT_UNDERLINE.fullmatch(content.rstrip("\n")):
+                yield SECTION_BREAK
+                yield flush_paragraph()
+            else:
+                paragraph.append(line)
+        else:
+            yield flush_paragraph()
+            yield line.translate(MASK_CODE)
+    yield flush_paragraph()
+
+
+def visible_html(token):
+    # Markup inside code has already been masked, so its paths stay visible.
+    if token[0].startswith("<!--"):
+        return ""
+    if token["closing"] and token["name"].lower() == "summary":
+        # A summary is a distinct statement even with no blank line before the body.
+        return token[0] + SUMMARY_BREAK
+    return token[0]
+
+
+def details_blocks(text):
+    """Pair real opening tags with their closes, including nested and unclosed blocks."""
+    stack = []
+    blocks = []
+    for tag in HTML_TOKEN_RE.finditer(text):
+        if (tag["name"] or "").lower() != "details":
+            continue
+        if not tag["closing"]:
+            stack.append(tag.start())
+        elif stack:
+            blocks.append((stack.pop(), tag.end()))
+    return sorted(blocks + [(opening, len(text)) for opening in stack])
+
+
+def evidence_passages(text):
+    """Split prose around inline evidence while preserving its full citation text."""
+    inline = []
+    fragments = []
+    start = 0
+    marker = "\x07"
+    while marker in text:
+        marker += "\x07"
+    for opening, closing in details_blocks(text):
+        block = text[opening:closing]
+        if opening < start or "\n" in block or CLAIM_RE.search(block):
+            continue
+        # A single-line block without a claim belongs to its surrounding
+        # statement. Its summary, pipes and punctuation cannot end that statement.
+        fragments.extend((text[start:opening], f"{marker}{len(inline)}{marker}"))
+        inline.append(" ".join(block.replace(SUMMARY_BREAK, "").split()))
+        start = closing
+    fragments.append(text[start:])
+    token = re.compile(rf"{marker}([0-9]+){marker}")
+    for passage in claim_passages("".join(fragments)):
+        yield passage._replace(text=token.sub(lambda m: inline[int(m[1])], passage.text))
 
 
 n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
@@ -1529,10 +1713,14 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         fail("cannot read %s: %s" % (rel, exc))
         continue
 
-    parts = list(claim_passages(expand_references(text)))
-    flat = "\n".join(statement for _, statement in parts)
-
+    text = "".join(protect_code_markup(text))
+    text = HTML_TOKEN_RE.sub(visible_html, text)
+    text = expand_references(text)
+    parts = list(evidence_passages(text))
+    flat = "\n".join(part.text for part in parts)
+    blocks = details_blocks(flat)
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
+    flat = flat.translate(UNMASK_CODE)
     first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
     if first_retraction is not None:
         struck.extend(m.span() for m in REPORTED_STRUCK_RE.finditer(flat, first_retraction))
@@ -1545,6 +1733,25 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
             citation[citation.lastgroup] for citation in NAMED_LOG_RE.finditer(flat, start, end)
             if not is_struck(citation.start())
         ]
+
+    def first_block(left, right, after=0):
+        for opening, closing in blocks:
+            if left <= opening < right and after < closing:
+                return opening, closing
+        return None
+
+    def prose(left, right):
+        return "|" not in flat[left:right] and not CLAIM_RE.search(flat, left, right)
+
+    def can_supply_caption(i, j):
+        return 0 <= j < len(parts) and parts[i].scope == parts[j].scope and not parts[j].table_row
+
+    def caption_logs(left, right, claim):
+        near_left = max(left, claim.start() - NAMED_REACH)
+        near_right = min(right, claim.end() + NAMED_REACH)
+        if prose(left, right) and cited_logs(near_left, near_right):
+            return cited_logs(left, right)
+        return []
 
     # The disclosure has to be live too -- striking it through is how a
     # correction is *withdrawn*, and a withdrawn disclosure excuses nothing.
@@ -1573,8 +1780,8 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     # A sibling item has a different scope even if it has the same indentation.
     list_claims = {}
     nested_logs = {}
-    for i, (scope, statement) in enumerate(parts):
-        if not scope:
+    for i, (scope, _, statement) in enumerate(parts):
+        if len(scope) == 1:  # Outside a list item.
             continue
         if CLAIM_RE.search(statement):
             list_claims[scope] = i
@@ -1645,25 +1852,46 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         graded_here += 1
 
         # Grade every citation in the claim's own row or statement. An
-        # uncited verdict can also have a nearby prose caption. A separate
-        # row or claim has its own evidence and cannot supply that caption.
-        named = cited_logs(start, end)
+        # uncited verdict can also have a nearby prose caption, or a
+        # <details> block of captured output. A separate row or claim has
+        # its own evidence and cannot supply that caption.
+        # Table rows already contain their inline details in full. In prose
+        # a block opened in this statement can continue into later passages.
+        block = None if parts[i].table_row else first_block(m.end(), end)
+        named = cited_logs(start, block[0] if block else end)
         if not named:
-            for j in range(max(0, i - 1), min(i + 2, len(passages))):
-                caption = passages[j]
-                if "|" in caption[0] or CLAIM_RE.search(caption[0]):
+            # An uncited summary can describe its enclosing block. A direct
+            # citation in that summary or its body has already taken precedence.
+            if not block and not parts[i].table_row:
+                block = first_block(start, m.start(), after=m.start())
+            for j in (i - 1, i + 1):
+                if not can_supply_caption(i, j):
                     continue
-                # A caption may continue this item, but cannot cross into a new one.
-                if parts[i][0] != parts[j][0]:
+                left, right = passages[j].span()
+                if j < i or block:
+                    named.extend(caption_logs(left, right, m))
                     continue
-                left = max(caption.start(), m.start() - NAMED_REACH)
-                right = min(caption.end(), m.end() + NAMED_REACH)
-                if cited_logs(left, right):
-                    named.extend(cited_logs(*caption.span()))
+
+                # A claim before the opener owns the block. A claim inside
+                # the summary or body can describe the same evidence.
+                following = first_block(left, right)
+                if following and prose(left, following[0]):
+                    block = following
+                    named.extend(caption_logs(left, block[0], m))
+                    left = min(block[1], right)
+                caption = caption_logs(left, right, m)
+                named.extend(caption)
+                # A cited caption can end with a period or be followed by a
+                # pipe in the summary. Either puts the opener in a new passage.
+                if caption and not block and can_supply_caption(i, j + 1):
+                    opening = passages[j + 1].start()
+                    block = first_block(opening, opening + 1)
+        if block:
+            named.extend(cited_logs(block[0], max(block[1], end)))
         named.extend(nested_logs.get(i, ()))
 
         unsupported = []
-        for name in named:
+        for name in dict.fromkeys(named):
             resolved = resolve_log(directory, name)
             if resolved is not None and logs[resolved] == (cell, True):
                 continue
