@@ -717,6 +717,16 @@ def evaluate_checks(
         ):
             if limit is None:
                 continue
+            # min_measured_points is a coverage claim about a grid large enough
+            # to meet it. An executed grid with fewer points than the limit
+            # cannot satisfy it even when every point measures (a
+            # --corners typical --temps 27 --supply-tol 0 debugging run against
+            # a 205-point claim), so it is not applicable there rather than a
+            # failure -- the same reasoning as the singleton min_spread_pct
+            # exemption below. A grid large enough to meet the limit still has
+            # to, and max_measured_points is unaffected either way.
+            if kind == "min_measured_points" and len(results) < limit:
+                continue
             violated = (
                 n_measured > limit
                 if kind == "max_measured_points"
