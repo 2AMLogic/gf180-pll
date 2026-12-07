@@ -103,8 +103,12 @@ from .corners import (
     DEFAULT_TEMPERATURES_C,
     SUPPLY_ALIASES,
     GridBlock,
+    PvtPoint,
     SweepAxis,
     SweepPoint,
+    build_sweep_grid,
+    resolve_corners,
+    supply_points,
 )
 from .derived import DerivedSpec
 
@@ -522,6 +526,27 @@ class Testbench:
     def is_optional(self, name: str) -> bool:
         """Is an absent value for ``name`` data rather than an error?"""
         return name in self.optional_measures or name in self.derived_measure_names
+
+    def declared_grid(self) -> list[PvtPoint]:
+        """Every point this manifest declares: the grid with no CLI narrowing.
+
+        The same resolution ``cli.run`` performs when no ``--corners`` /
+        ``--temps`` / ``--supply`` / ``--supply-tol`` / ``--axis`` override is
+        given: the manifest's corner names (a set name expands, a repeated
+        corner resolves once), its temperatures, its nominal supply and
+        tolerance, and its ``sweeps`` / ``grid`` blocks -- with an overlapping
+        block's shared points counted once. That is the grid a complete
+        campaign executes, so it is the size a ``min_measured_points`` claim
+        has to be reachable on; the loader compares the two
+        (:func:`_reject_unreachable_minimums`).
+        """
+        return build_sweep_grid(
+            resolve_corners(list(self.corners)),
+            list(self.temperatures_c),
+            supply_points(self.nominal_supply_v, self.supply_tolerance),
+            axes=self.sweeps,
+            blocks=self.grid_blocks,
+        )
 
     @property
     def measure_groups(self) -> tuple[TopologyGroup, ...]:
@@ -1606,6 +1631,39 @@ def _load_checks(manifest: dict, path: Path, known: list[str]) -> dict[str, dict
     return dict(raw)
 
 
+def _reject_unreachable_minimums(tb: Testbench, path: Path) -> None:
+    """Refuse a ``min_measured_points`` the manifest's own grid can never meet.
+
+    ``report.evaluate_checks`` treats ``min_measured_points`` as not
+    applicable to an executed grid with fewer points than the limit (#1193).
+    That is right for a ``--corners typical`` debugging run, but the predicate
+    is the *executed* size, so a manifest whose minimum exceeds the grid it is
+    declared on runs its complete campaign, publishes ``PASS``, and the
+    coverage check is never applied (#1194) -- an authoring error no record
+    can then reveal. It is refused here instead: the limit is compared against
+    :meth:`Testbench.declared_grid`, the full grid with no CLI narrowing, and
+    a larger one is an error in the same terms as the shape errors
+    :func:`_load_checks` raises. A limit at or below the declared grid is
+    untouched: it can then be inapplicable only to a subset run, which is
+    exactly what #1193 intended.
+    """
+    minimums = [
+        (name, spec["min_measured_points"])
+        for name, spec in tb.checks.items()
+        if spec.get("min_measured_points") is not None
+    ]
+    if not minimums:
+        return
+    grid_size = len(tb.declared_grid())
+    for name, limit in minimums:
+        if limit > grid_size:
+            raise ValueError(
+                f"{path}: checks[{name!r}] is unsatisfiable: min_measured_points="
+                f"{limit!r} exceeds the {grid_size} point(s) of this manifest's "
+                "declared grid -- lower the minimum or widen the grid"
+            )
+
+
 def load(directory: str | Path) -> Testbench:
     """Load a testbench manifest into a :class:`Testbench`.
 
@@ -1720,6 +1778,7 @@ def load(directory: str | Path) -> Testbench:
         phases=phases,
     )
     validate_netlist(tb)
+    _reject_unreachable_minimums(tb, manifest_path)
     return tb
 
 

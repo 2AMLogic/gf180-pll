@@ -593,10 +593,12 @@ key: a measurement not declared in `measure`, `raw_measures`, a phase or
 `derived.measures`; a limit key other than the six above; an entry that is not
 an object; an entry with no limit (empty or all `null`); a non-numeric,
 boolean or non-finite threshold; a coverage limit that is not a non-negative
-integer; and contradictory bounds (`min` > `max`, and likewise for the
-coverage and spread pairs). Negative `min`/`max` are allowed. An `optional`
-measurement is an ordinary check target; its absence at run time and the
-singleton-grid `min_spread_pct` exemption are unchanged.
+integer; contradictory bounds (`min` > `max`, and likewise for the
+coverage and spread pairs); a `min_measured_points` larger than the manifest's
+own declared grid (see the coverage note under `optional`). Negative
+`min`/`max` are allowed. An `optional` measurement is an ordinary check target;
+its absence at run time and the singleton-grid `min_spread_pct` exemption are
+unchanged.
 
 `min_spread_pct` is a harness-integrity check: if `.temp` or a `.lib` section
 silently failed to apply, a strongly PVT-sensitive measurement would come back
@@ -995,6 +997,17 @@ points, which cannot meet it even when every point measures — a
 `--corners typical --temps 27 --supply-tol 0` debugging run against a 205-point
 claim reads `PASS`, not `CHECK FAIL`. It is still enforced on any grid with N
 or more points, and `max_measured_points` applies to every grid.
+
+Because that exemption keys on the *executed* grid, a minimum larger than the
+grid the manifest itself declares would be inapplicable to every run — the
+complete campaign included — and could publish `PASS` with the coverage check
+never applied. The loader therefore refuses it, with the same status as any
+other malformed `checks` entry: each `min_measured_points` is compared against
+the full declared grid (the manifest's `corners`, `temperatures_c`, supplies,
+`sweeps` and `grid` blocks, with an overlapping block's shared points counted
+once), and a larger limit is rejected naming the measurement, the limit and the
+grid size. A limit at or below the declared grid can then only be inapplicable
+to a narrowed run, which is what the exemption is for.
 
 ### The deck's own waveform: `raw_files` (optional)
 
