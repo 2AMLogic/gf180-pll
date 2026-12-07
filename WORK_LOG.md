@@ -11,7 +11,18 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-07
 
+- **PR #1189**: refactor(sim): replace the tightband1 reduction copies with a loader
+- **PR #1188**: chore: retire the stale CI-mirror scripts from package.json
+- **PR #1187**: chore: un-ignore layout evidence logs with one family rule
+- **PR #970**: tests: derive the mandated 45-point PVT matrix from harness.corners
+- **PR #1185**: fix(output-range): stop the divergence probe reading the live pin at import
 - **PR #1181**: test(output-range): probe one row's baseline divergence
+- **Issue #1179** (closed): Replace the two byte-identical reduction copies in vco-tuning-range/testbench-tightband1 with a loader (revisits the #1075 ruling)
+- **Issue #1177** (closed): Remove the stale CI mirror scripts from package.json: check:ci runs 1 of the checks job's 29 check commands
+- **Issue #1182** (closed): Replace the 21 per-directory layout/evidence log negations in .gitignore with one rule: the list already missed loop-filter-layout's 8 logs
+- **Issue #947** (closed): sim/tests: the mandated 45-point PVT matrix has four definitions, two of them hand-copied beside a comment naming the authority
+- **Issue #1176** (closed): Investigate the non-nominal divergence in record 20261111-184929-73837b9 (simulator build / PDK pin deltas)
+- **Issue #1184** (closed): sim: keep output-range divergence evidence readable after an open_pdks re-pin
 
 ### 2026-12-06
 
