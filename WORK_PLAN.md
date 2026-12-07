@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-07T00:03:03Z (snapshot; compare against live labels)_
+_Generated: 2026-12-07T14:20:38Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -42,14 +42,13 @@ _None._
 - **#237**: [Epic #542] 3A — gf180-pll maturation + Challenge #5 brief — open PR #981 (held)
 - **#680**: sim: realign the batch job image to the ngspice-46 pin — it cannot converge sim/reference-input-contract's edge-rate variant, so #499's grid is unobtainable off-host — open PR #739 (held)
 - **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) — open PR #1074 (held)
-- **#947**: sim/tests: the mandated 45-point PVT matrix has four definitions, two of them hand-copied beside a comment naming the authority — open PR #970 (held)
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
 - **#1015**: ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone
-- **#1176**: Investigate the non-nominal divergence in record 20261111-184929-73837b9 (simulator build / PDK pin deltas)
+- **#1183**: Remove sim/run-all.sh's loop over the SUPERSEDED divider-ratio / lock-detector runners: it mints records the harness records superseded, and names closed #44 as its fix
 
 ## PRs Awaiting Review
 
@@ -77,12 +76,10 @@ Issues carrying `loom:curated`.
 - **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) *(curated)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
 - **#1015**: ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone *(curated)*
-- **#1176**: Investigate the non-nominal divergence in record 20261111-184929-73837b9 (simulator build / PDK pin deltas) *(curated)*
 
 ## Proposed (Architect / Hermit)
 
 - **#237**: [Epic #542] 3A — gf180-pll maturation + Challenge #5 brief *(architect)*
-- **#1177**: Remove the stale CI mirror scripts from package.json: check:ci runs 1 of the checks job's 29 check commands *(hermit)* *(held)*
 
 ## Epics
 
@@ -97,10 +94,10 @@ Issues carrying `loom:curated`.
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 2 |
-| Held, no other bucket | 13 |
+| Held, no other bucket | 14 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 11 |
-| Architect / Hermit proposals | 2 |
+| Curated | 10 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 1 |
 <!-- guide:plan-body:end -->
