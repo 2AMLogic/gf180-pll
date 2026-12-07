@@ -1,0 +1,45 @@
+# Work Log Archive — 2026-10
+
+Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
+
+### 2026-10-07
+
+- **PR #708**: Add CONTRIBUTING/SECURITY, fix issue templates and package metadata
+- **Issue #704** (closed): Add an outsider on-ramp: CONTRIBUTING, SECURITY, correct issue-template contact link, repo metadata
+- **PR #706**: harness: fail a point when the execution layer reports a terminal failure
+- **PR #705**: Normalise host paths in layout evidence + CI guard (#701)
+- **Issue #702** (closed): sim: preserve failed and interrupted backend outcomes when measurements are complete
+- **Issue #701** (closed): CI guard + capture-time normalization: layout evidence bundles still embed host-absolute paths (58/270 files)
+- **Issue #696** (closed): Remove four duplicate pdk_models() helpers: harness Pdk.ngspice_dir already provides this
+- **PR #694**: refactor(sim): resolve PDK models via find_pdk() in period-jitter runners
+- **Issue #692** (closed): Replace four copies of pdk_models() in period-jitter run.py with harness find_pdk()
+
+### 2026-10-03
+
+- **PR #691**: Consolidate Metal2 track packing and nwell_over into _canvas.py
+- **PR #689**: docs: state #525 as closed in challenge-5 supply-sensitivity row
+- **PR #688**: sim/harness: name the executing ngspice in --no-write summaries; #503 pilot mismatch confirmed executor-side (0/45 recorded)
+- **Issue #690** (closed): Consolidate duplicated Metal2 track-packing and nwell_over helpers into _canvas.py
+- **Issue #687** (closed): docs: challenge-5-proposal.md:1508 hands work to closed #542 -- check-issue-reference-state.sh fails on main
+
+### 2026-10-02
+
+- **PR #686**: spec: Budget 2 governs the full rail range, re-derived as 1.2 V (DR-037)
+- **PR #685**: spec: derate Output band to the static-code ceiling, DR-038 proposed (#534)
+- **PR #684**: spec: band-selection rule is evaluated over the measured 0.9-2.7 V window (DR-036)
+- **PR #683**: spec: re-stamp decision records ratified through #1; document Status convention (#446)
+- **PR #682**: Consolidate duplicate mosfet()/MosfetPorts into _canvas.py
+- **PR #681**: sim: the REF input contract's grid is blocked by the job image's ngspice-42, not by compute — batch ceiling-abort fixed, cross-version divergence measured (DR-035, issue #499)
+- **Issue #542** (closed): spec/pll.md band-selection rule does not name the control window "reaches f" is evaluated over, and the two candidate windows select different bands
+- **Issue #534** (closed): spec/pll.md Output band: at 200 MHz no single STATIC band code covers the ratified temp/supply box at four of the five MOS bundles
+- **Issue #525** (closed): Budget 2 prices a ±0.33 V rail excursion but row 12 specifies the 0.66 V full range — 9 of 15 measured cells exceed 0.6 V under the row's own reading
+- **Issue #446** (closed): spec: decision-record Status fields still read "proposed" after #1 ratified spec/pll.md
+- **Issue #444** (closed): Consolidate pfd_cp/devgen.py and divider_chain/devgen.py's duplicate mosfet()/MosfetPorts into _canvas.py
+
+### 2026-10-01
+
+- **Issue #640** (closed): loom-daemon: issue #127 re-dispatched 4-5x in ~10 minutes despite unchanged repo state and noop-cooldown
+- **Issue #442** (closed): Layout: the drawn blocks are ~2.0x over the 0.15 mm2 area target -- close it or amend the target
+- **Issue #407** (closed): Lower-spread lock-detector delay reference: meet DR-013's 1.65x observable-window spread target
+- **Issue #294** (closed): Layout: real transistor-level layout for the PFD + charge-pump block (incl. dump buffer)
+
