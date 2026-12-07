@@ -492,7 +492,7 @@
           "path": "sim/vco-tuning-range/testbench-supply/tb_vco_supply_jitter.spice"
         },
         {
-          "content_hash": "sha256:ee22f61b1c01fb78d5a1f3b034b88a0fbf746803dc92f4d8279c2a44fe2e0f8f",
+          "content_hash": "sha256:c378167fe0693cb343d8ee1fd12f07cc143b1b372ed9f053fe11296e84c60611",
           "path": "sim/vco-tuning-range/testbench-tightband1/derive.py"
         },
         {

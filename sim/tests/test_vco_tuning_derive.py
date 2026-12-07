@@ -36,7 +36,6 @@ ngspice, no network.
 from __future__ import annotations
 
 import csv
-import hashlib
 import subprocess
 import sys
 import tempfile
@@ -45,15 +44,17 @@ from pathlib import Path
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 TESTBENCH = SIM_DIR / "vco-tuning-range" / "testbench"
-#: Deliberate byte-identical copy of `testbench/`'s derive code: the harness
-#: confines a manifest's `derived.module` to its own directory and `derive.py`
-#: loads `_numeric.py` from next to itself, so tightband1 cannot share files.
+#: The one-curve control bench's testbench directory. The harness confines a
+#: manifest's `derived.module` to its own directory, so its `derive.py` is a
+#: loader for `testbench/`'s reduction rather than a copy of it --
+#: `VcoTuningTightband1ReductionProvenance` pins that.
 TIGHTBAND1 = SIM_DIR / "vco-tuning-range" / "testbench-tightband1"
 #: The chain-head record this migration supersedes, and its committed sweep CSV.
 SUPERSEDED_RECORD = "20260731-175947-0a12e6c"
 SWEEP_CSV = SIM_DIR / "vco-tuning-range" / "corners" / SUPERSEDED_RECORD / "vco_tuning.csv"
 
 sys.path.insert(0, str(SIM_DIR))
+from harness import testbench  # noqa: E402
 from harness.derived import PointView, RunView, load_module  # noqa: E402
 
 
@@ -687,37 +688,30 @@ class VcoTuningCheck4aSelectsTheLowestBracketingBand(unittest.TestCase):
         self.assertIn("Failing check(s): Kvco ceiling at the selected band (4a).", notes)
 
 
-class VcoTuningTightband1CopyParity(unittest.TestCase):
-    """`testbench-tightband1/` must reuse `testbench/`'s derive code verbatim.
+class VcoTuningTightband1ReductionProvenance(unittest.TestCase):
+    """`testbench-tightband1/` must reduce with `testbench/`'s derive code.
 
-    `testbench-tightband1/` carries copies of `derive.py` and `_numeric.py`
-    rather than sharing them, because the harness resolves a manifest's
-    `derived.module` inside its own testbench directory and `derive.py` loads
-    `_numeric.py` from `Path(__file__).resolve().parent`. That layout is
-    deliberate -- the copy is content-hashed in the attested inventory -- but
-    it means a fix applied to one directory can silently miss the other. This
-    test makes that drift loud instead: any byte, encoding or line-ending
-    difference between the paired files fails here.
+    The control bench's manifest names a `derive.py` in its own directory --
+    the harness confines `derived.module` there -- and that file is a loader
+    which imports `testbench/derive.py` by path and re-exports the two hooks
+    the harness calls. The invariant the byte-for-byte parity test used to
+    enforce, that a fix to the campaign's reduction cannot miss the control,
+    now holds by construction; what is left to pin is the construction, the
+    same way `sim/tests/test_period_jitter_band_top_grid.py` and
+    `sim/tests/test_reference_spur_band_top_grid.py` pin their own loaders.
+    The hooks are loaded the way a run loads them, through the manifest, and
+    each must be defined in the campaign's file: `load_module` re-executes a
+    file, so identity of the module object is not the invariant -- provenance
+    of the code is. That is also what makes this file's
+    `VcoTuningDerivedTableParity` coverage apply to the control bench.
     """
 
-    FILES = ("derive.py", "_numeric.py")
-
-    def test_copies_match_testbench_byte_for_byte(self):
-        for name in self.FILES:
-            with self.subTest(file=name):
-                canonical = TESTBENCH / name
-                copy = TIGHTBAND1 / name
-                self.assertTrue(canonical.is_file(), f"missing {canonical}")
-                self.assertTrue(copy.is_file(), f"missing {copy}")
-                canonical_sha = hashlib.sha256(canonical.read_bytes()).hexdigest()
-                copy_sha = hashlib.sha256(copy.read_bytes()).hexdigest()
-                self.assertEqual(
-                    copy_sha,
-                    canonical_sha,
-                    "%s drifted from %s (sha256 %s != %s); the two "
-                    "testbench directories must stay byte-identical"
-                    % (copy, canonical, copy_sha, canonical_sha),
-                )
+    def test_both_hooks_are_defined_in_the_campaigns_derive_module(self):
+        tb = testbench.load(TIGHTBAND1)
+        campaign = (TESTBENCH / "derive.py").resolve()
+        for hook in (tb.derived.point_hook(), tb.derived.tables_hook()):
+            self.assertIsNotNone(hook)
+            self.assertEqual(Path(hook.__code__.co_filename).resolve(), campaign)
 
 
 if __name__ == "__main__":
