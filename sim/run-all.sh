@@ -10,9 +10,9 @@
 # This is NOT every campaign under sim/. The script predates sim/harness and
 # still covers only the campaigns listed below; the rest are run through
 # `python3 sim/run_corners.py <slug-or-manifest-path>` (see
-# sim/harness/README.md) or through their own testbench/run.sh. Retiring this
-# script alongside sim/lib/simenv.sh, once every campaign has moved onto
-# sim/harness, is #44.
+# sim/harness/README.md) or through their own testbench/run.sh. Why this
+# script and sim/lib/simenv.sh are kept rather than retired is recorded in
+# sim/README.md, "sim/lib/simenv.sh / sim/run-all.sh retention".
 #
 # See README.md for the environment pin and the corner conventions.
 
@@ -68,25 +68,33 @@ run_harness "${HERE}/devchar-passives/testbench-res" --subset-reason "${RES_SUBS
 echo
 
 # Campaign order matters only in that a campaign must not depend on a later
-# one's output; today none do. Each campaign mints its own append-only
-# record(s).
-#
-# NOTE: these two invocations are the campaigns' PRE-migration runners. #41 has
-# since moved both onto sim/harness -- divider-ratio by splitting into the
-# sibling slugs divider-ratio-dff / -cell / -chain, lock-detector in place --
-# so the citable evidence for either claim is now a harness-minted record, and
-# these run.sh scripts are kept only because they are the only thing that can
-# regenerate the extra CSV artifacts their own older records cite (see
-# sim/README.md, "Migration state"). Repointing this loop at the harness is
-# part of #44.
-for campaign in divider-ratio lock-detector; do
-  echo "=== ${campaign} ==="
-  if [ -n "${MODE}" ]; then
-    "${HERE}/${campaign}/testbench/run.sh" "${MODE}"
-  else
-    "${HERE}/${campaign}/testbench/run.sh"
-  fi
-  echo
+# one's output; each campaign mints its own append-only record(s). One does
+# depend on an earlier one: the chain's retiming-margin reduction joins the
+# dff record's setup/hold table, so divider-ratio-dff runs before
+# divider-ratio-chain.
+echo "=== divider-ratio-dff ==="
+run_harness divider-ratio-dff
+echo
+echo "=== divider-ratio-cell ==="
+run_harness divider-ratio-cell
+echo
+# A committed manifest cannot name the record id a run joins against, so the
+# chain's join is passed here: the newest divider-ratio-dff record, which is
+# the one minted just above in full mode and the newest committed one under
+# --check.
+DFF_JOIN=""
+for csv in "${HERE}"/divider-ratio-dff/corners/*/dff_setup_hold.csv; do
+  if [ -e "${csv}" ]; then DFF_JOIN="${csv}"; fi
 done
+if [ -z "${DFF_JOIN}" ]; then
+  echo "run-all.sh: no divider-ratio-dff record under sim/divider-ratio-dff/corners/ for the chain to join" >&2
+  exit 1
+fi
+echo "=== divider-ratio-chain ==="
+run_harness divider-ratio-chain --join "dff=${DFF_JOIN}"
+echo
+echo "=== lock-detector ==="
+run_harness lock-detector
+echo
 
 echo "All campaigns wired into this script are complete."
