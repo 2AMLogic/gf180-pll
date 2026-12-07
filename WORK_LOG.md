@@ -2,8 +2,335 @@
 
 Chronological record of merged pull requests and closed issues. Maintained by the Loom Guide role.
 
+## Archives
+
+- [2026-10](work_log/WORK_LOG_2026-10.md)
+- [2026-09](work_log/WORK_LOG_2026-09.md)
+
+## Entries
+
+### 2026-12-06
+
+- **Issue #878** (closed): sim: migrate output-range shell campaign to a harness manifest (after loop-dynamics pilot #741)
+
+### 2026-12-05
+
+- **PR #1175**: Bump Repo Skills 0.27.4 -> 0.27.8
+- **PR #1172**: fix(layout): grade off-grid log citations inside a following details block
+- **Issue #1171** (closed): Layout evidence checker credits a default DRC run cited inside a Markdown details block
+
+### 2026-12-04
+
+- **PR #1174**: docs: point loop-filter reruns to the shared batch harness
+- **PR #1170**: sim: record option-B C2 passive and loop-dynamics comparisons
+- **PR #1169**: Bump Repo Skills 0.27.3 -> 0.27.4
+- **PR #1168**: fix(sim): omit the C2 MIM model identifier from loop-dynamics reports
+- **PR #1167**: fix(layout): verify off-grid and KLayout pin claims from direct DRC runs
+- **PR #1165**: test(sim): run batch init checks on uploaded inputs
+- **PR #1163**: sim: measure the option-B MIM C2 against option A (DR-042 Decision 3.1) and point loop-dynamics at the option-B export
+- **PR #1067**: spec: hold the −55 dBc reference-spur bound and record the provisional 200 MHz FAIL (DR-044)
+- **Issue #1173** (closed): Remove the superseded loop-filter rerun instruction from the design guide
+- **Issue #1166** (closed): Correct the C2 model name in the standalone loop-dynamics report
+- **Issue #1164** (closed): sim/tests: reuse staged batch inputs in the simulator-init shell tests
+- **Issue #1156** (closed): layout/lib: the off-grid and KLayout-pin rules cannot read the pinned deck's DRC logs
+- **Issue #1061** (closed): Reference spur at the 200 MHz binding point: re-run under open_pdks f6eeac7 leaves the nominal corner 1.55 dB over the -55 dBc bound
+
+### 2026-12-03
+
+- **PR #1162**: fix(layout): count only Git-tracked GDS in the reproducibility registry check
+- **PR #1160**: fix(sim): compare staged .spiceinit bytes so disk matches checksum
+- **PR #1158**: fix(ci): skip every CI job on label events other than ci:full
+- **PR #1157**: fix(layout): loop-filter LVS reference names the extractor's MIM class
+- **Issue #1161** (closed): Layout reproducibility test counts ignored scratch GDS files as committed evidence
+- **Issue #1159** (closed): sim: compare staged .spiceinit bytes directly so the recorded checksum matches disk
+- **Issue #1155** (closed): CI re-runs on every label change, so each Judge claim restarts CI and the PR is never judged
+
+### 2026-12-02
+
+- **PR #1154**: refactor(layout): single-source the gf180mcuD GDS layer table into _layers.py
+- **PR #1153**: refactor(sim): share row unpacking and section 5 lookup across grading tables
+- **PR #1151**: refactor: delegate vco supply scripts to derive_supply.py
+- **PR #1148**: fix(sim): close the CSV handle in the vco-tuning-range row reader
+- **PR #1146**: refactor(sim): delegate analyze_stages.py reduction to derive_stages.py
+- **PR #1144**: refactor(layout): bind the 13 hand-copied via-size literals to _drc.VIA_SIZE_UM
+- **PR #1143**: fix(sim): make VCO check 4a select the lowest band that reaches the target
+- **PR #1142**: refactor(layout): consolidate horizontal-flow mosfet() into _canvas
+- **PR #1137**: refactor(layout): share vertical MOSFET drawing with the VCO
+- **PR #1135**: fix: archive steady-state supply logs using each row’s timing
+- **PR #1133**: refactor(layout): share CLI reporting and connectivity checks for PFD/CP generators
+- **PR #1132**: refactor(sim): share the VCO tuning grid reduction with the CSV analyzer
+- **PR #1129**: Bump Repo Skills 0.26.1 -> 0.27.3
+- **Issue #1152** (closed): Retire the unused record ID preview helper in the simulation harness
+- **Issue #1150** (closed): Share section 5.1 row unpacking and presence validation across the three provenance grading loops
+- **Issue #1149** (closed): Consolidate the 11 hand-copied gf180mcuD GDS layer tables in layout/pll_top/* into _layers.py
+- **Issue #1147** (closed): Reuse derive_supply.py in sim/vco-tuning-range/testbench/analyze_supply.py and jitter_extract.py
+- **Issue #1145** (closed): read_csv_rows in _numeric.py leaks an unclosed file handle
+- **Issue #1141** (closed): Reuse derive_stages.py in sim/vco-tuning-range/testbench/analyze_stages.py
+- **Issue #1140** (closed): Collapse the 13 hand-copied V1.1/V2.1 via-size literals in layout/pll_top/* into _drc.py
+- **Issue #1139** (closed): Simplify VCO check 4a to select the first band that reaches the target
+- **Issue #1138** (closed): Consolidate lock_detector/primitives.py and pfd_cp/rowgen.py's duplicate horizontal-flow mosfet() into _canvas.py
+- **Issue #1136** (closed): Consolidate vco/primitives.py's duplicate mosfet()/MosfetPorts into _canvas.py
+- **Issue #1134** (closed): Share the steady-state work tag so supply-sensitivity archives the matching log
+- **Issue #1131** (closed): layout/pll_top/pfd_cp: five main() CLIs repeat the same --outdir/--no-netcheck/netcheck.check_gds() harness
+- **Issue #1130** (closed): Reuse derive.reduce_grid() in sim/vco-tuning-range/testbench/analyze.py
+
+### 2026-12-01
+
+- **PR #1128**: refactor(sim): share the phase-to-point reduction between replay_point and run_point
+- **PR #1126**: chore: drop dangling worktree:return script from package.json
+- **PR #1124**: refactor(sim): move the fixed-band check_config.sh body into pll_top_dut.sh
+- **Issue #1127** (closed): Share phase provenance and PointResult reduction between replay_point and run_point in sim/harness/runner.py
+- **Issue #1125** (closed): Remove dangling worktree:return script from package.json
+- **Issue #1123** (closed): Consolidate fixed-band check_config.sh scripts into sim/lib/pll_top_dut.sh
+
+### 2026-11-29
+
+- **PR #1122**: test: run the 45-point 200 MHz period-jitter campaign on batch (45/45 inside 1.0 % RMS)
+- **PR #1121**: chore: resync installed Loom surfaces
+- **Issue #503** (closed): sim/period-jitter-band-top: run the 45-point campaign on the batch backend (operator-authorized spend)
+
+### 2026-11-26
+
+- **Issue #479** (closed): README: embed the fleet burndown chart (one line)
+
+### 2026-11-24
+
+- **PR #1120**: test(sim): scope each re-pin regeneration check to its own document section
+- **PR #1119**: refactor(sim): share the range/precision/scale grading preamble across the three provenance rules
+- **PR #1118**: sim: port the lock-time campaign to a batch manifest
+- **PR #1116**: spec tests: make the corner_id decoy summary's figures disagree at written precision
+- **PR #1114**: docs: record measured supply_not_continuous for pll_top/pfd_cp item-11 ERC
+- **PR #1100**: fix: anchor rule 7's record lookup to the spur_dbc column, not table order
+- **PR #1097**: test(sim): re-qualify the frozen period-jitter 45-point grid on open_pdks f6eeac7
+- **PR #1095**: layout(erc): grade every drawn Nwell tie on pfd_cp and pll_top with the 0.9.2 box selectors
+- **Issue #1117** (closed): Share quoted-number validation across the three provenance grading loops
+- **Issue #1115** (closed): spec tests: no test pins rule 7's corner-id/corner_id discriminator, so the derived-summary guard could be loosened unnoticed
+- **Issue #1113** (closed): signoff/README.md:522 hands the supply-spec marker gap to #1085, which has closed — main is red on check-issue-reference-state.sh
+- **Issue #1107** (closed): Share the re-pin table check and verify each command’s own output
+- **Issue #1099** (closed): check-spur-derivation-arithmetic.sh rule 7 finds spur_dbc by table order, not by column name
+- **Issue #1085** (closed): ERC: grade every drawn Nwell tie on pll_top and pfd_cp with the pinned klt selectors
+
+### 2026-11-23
+
+- **PR #1112**: docs(signoff): mark klayout-tools#6974/#7019 closed upstream, scoped to pinned 0.9.2
+- **PR #1110**: docs: record retained FAIL disposition in closed-loop re-pin ledger
+- **PR #1109**: signoff: correct four stale README verdict claims against the committed tier report
+- **PR #1105**: test: assert testbench-tightband1 derive/_numeric copies stay byte-identical
+- **PR #1104**: sim: migrate remaining divider-ratio-chain slices to klt sim; clear item 5 timing-margin gap
+- **PR #1103**: layout: update stale ImportError-shim comments in pll_top after #567
+- **PR #1102**: docs: mark issue #533 closed in challenge-5-proposal reference-spur row
+- **PR #1098**: test: run the 45-point 200 MHz reference-spur campaign on batch (34/45 pass, 11 miss -55 dBc)
+- **PR #1096**: Strike the stale all-22-rows no_evidence opener in the signoff overview
+- **PR #1093**: signoff: derive klt yield evidence for T1 item 6 from the committed MC campaigns
+- **PR #1091**: sim: cite the first klt sim envelope for T1 item 5 (divider-ratio-chain f200n33, 45 corners)
+- **PR #1088**: layout(erc): grade the antenna half of klt erc on all five cells with the gf180mcu table
+- **Issue #943** (closed): layout/pll_top: update stale ImportError-shim comments across 10 modules after #567
+- **Issue #533** (closed): sim/reference-spur-band-top: run the 45-point 200 MHz campaign on the batch backend (operator-authorized spend)
+- **Issue #1111** (closed): signoff/README.md: two klayout-tools friction references went stale during #1093's review cycle
+- **Issue #1108** (closed): signoff/README.md: three more live claims contradict the committed tier-report (all-22 rows, `cites nothing`, `timing_margin_missing`)
+- **Issue #1106** (closed): ci: a Loom lifecycle label re-triggers the full checks run, stalling Judge passes
+- **Issue #1101** (closed): ci: main is red — challenge-5-proposal.md:534 still says #533 is open after PR #1098 closed it
+- **Issue #1090** (closed): sim: migrate the remaining divider-ratio-chain slices to klt sim (N sweep incl. N=64 retiming margins, 10 MHz checks)
+- **Issue #1089** (closed): signoff/README.md still says all 22 T1 rows are `no_evidence` after 8 became met
+- **Issue #1083** (closed): T1 item 5: pilot one ratified spec row's 45-point campaign through klt sim --backend batch and cite the envelope
+- **Issue #1082** (closed): T1 item 11 (power delivery): re-run klt erc with the gf180mcu antenna table on pll_top and the four blocks (every ERC envelope reads not_checked)
+- **Issue #1081** (closed): T1 item 6 (Monte Carlo): derive klt yield sample sets from the committed MC campaigns (klt yield-csv) and cite the envelopes
+- **Issue #1077** (closed): Record the DR-027 disposition for the ngspice-47 reference-phase-transfer FAIL at ff and sf
+- **Issue #1075** (closed): sim/vco-tuning-range: assert testbench-tightband1 derive.py and _numeric.py stay byte-identical to testbench/
+
+### 2026-11-21
+
+- **PR #1094**: Build the phase outcome once in _run_phase after parsing measurements
+- **PR #1087**: signoff: cite a klt-attested T1 item-2 layout envelope on both partitions
+- **Issue #1086** (closed): Build the simulation phase result once after parsing measurements
+- **Issue #1080** (closed): T1 item 2 (layout): attest the committed pll_top GDS with klt signoff --attest 2 and cite it on both partitions
+
+### 2026-11-20
+
+- **PR #1084**: ci: bump the klt pin to 0.9.2 and install the yield extra
+- **PR #1078**: test(sim): re-qualify the frozen reference-phase-transfer grid on open_pdks f6eeac7
+- **PR #1076**: test(sim): attribute the loop-dynamics re-pin grid to ngspice-46 via the fleet job archive
+- **PR #1071**: test(sim): re-qualify the frozen PLL smoke bench on open_pdks f6eeac7
+- **Issue #1079** (closed): ci: move the klt pin from 0.8.0 to 0.9.2 and install the yield extra so T1 items 2, 6, 8 and 11 become reachable
+- **Issue #1072** (closed): ci: main is red because a merge aged a present-tense issue reference (#1059) out of date in sim/CHARACTERIZATION.md
+
+### 2026-11-19
+
+- **PR #1070**: refactor(sim): declare supply-sensitivity settings once in settings.sh
+- **PR #1068**: sim: re-run the all-fast band-1 tuning curve at half the transient timestep; mint its successor record
+- **PR #1066**: test(sim): pin closed-loop disposition table and derived prose figures
+- **Issue #1069** (closed): Load supply-sensitivity settings directly in the runner, reporter and re-examiner
+- **Issue #1065** (closed): sim: pin the closed-loop re-pin delta document's hand-maintained disposition table and derived prose figures
+- **Issue #1059** (closed): Re-run the all-fast/27 °C/3.30 V band-1 VCO tuning curve with a smaller batch timestep
+
+### 2026-11-18
+
+- **PR #1064**: test(sim): assert the closed-loop re-pin delta document against its records
+- **PR #1062**: sim: re-qualify reference-spur under open_pdks f6eeac7 (Part of #828)
+- **PR #1060**: sim: re-qualify the vco-tuning-range grid and supply benches under open_pdks f6eeac7
+- **Issue #1063** (closed): sim: REPIN-DELTAS-f6eeac7-closed-loop.md has no regeneration/flip assertion test, unlike the other three re-pin delta documents
+
+### 2026-11-17
+
+- **PR #994**: sim harness: --resume re-adopts an interrupted record and replays its completed points
+- **PR #992**: docs: rename signoff section heading to count-free partial-met form
+- **PR #990**: fix(sim/output-driver): pair trise/tfall from independent threshold crossings
+- **PR #989**: docs: strike stale no-klt-drc/lvs-envelope claims in signoff and layout READMEs
+- **PR #982**: docs: exempt ROADMAP.md from the reference-state checker and correct its stale claims
+- **PR #978**: evidence: record curated-deck klt lvs envelope for pfd_cp
+- **PR #957**: refactor(sim): extract the quoted-value-provenance heredoc into a sibling module
+- **PR #934**: sim: print the PVT point binding the derated Output band ceiling
+- **PR #925**: sim: run the local/batch equivalence pilot and record the active solver
+- **PR #1058**: docs(batch): cite CONTRACT_OUTPUT_NAMES instead of restating three output names
+- **PR #1056**: docs: drop restated contract-file counts from BatchBackend._publish docstring
+- **PR #1055**: sim: re-qualify the lock-window-trim code map under open_pdks f6eeac7
+- **PR #1053**: docs: mark the batch/local pilot's build-identity rows as run-time-observed, not re-derivable
+- **PR #1052**: docs(sim): quote the re-qualified lock-window-proxy figures and correct the clk_fb outlier attribution
+- **PR #1051**: sim: re-qualify the output-range records under open_pdks f6eeac7
+- **PR #1050**: sim: re-qualify the vco-bias-current record under open_pdks f6eeac7
+- **PR #1049**: feat(sim): bank each completed point's raw logs in the artifact store and let any host adopt them
+- **PR #1046**: sim: re-qualify the charge-pump and PFD records under open_pdks f6eeac7
+- **PR #1045**: fix: ignore the (replayed) provenance marker when comparing per-corner verdicts
+- **PR #1041**: docs: drop superseded "nested nonlinear" framing from ngspice-pin test header
+- **PR #1040**: fix: assert on exact phase tokens, not bare substrings, in phased-deck test
+- **PR #1039**: sim harness: replay polish from the #994 review cycles -- dead local, raw-file predicate, replayed-FAIL marker, lock contention tests, attribution docs
+- **PR #1037**: test: assert uncovered_literal_names bites on unlisted annotated literals
+- **PR #1036**: docs: align sim/README moscap wording with simenv.sh's corrected clause
+- **PR #1035**: sim(output-driver): document the trise/tfall print quantum in manifest methodology
+- **PR #1034**: docs: drop hand-maintained sibling count from invocability test docstring
+- **PR #1030**: sim/output-driver: supersede 3be016c with the #969 edge-rate fix re-run (90/90 points)
+- **PR #1029**: Name the Summary-table section in the row-per-campaign FAIL message
+- **PR #1026**: test: fail when _drc.py binds a numeric literal no RULE_NAMES entry watches
+- **PR #1025**: fix: pin declared reduction modules in the T1 item-9 testbench inventory
+- **PR #1023**: fix(sim): print the local-grid guard's reroute only for resolvable slugs
+- **PR #1020**: test: guard all shared DRC rule constants, not just CO.1
+- **PR #1018**: docs(DR-022): extend Amendment A1 to the Alternatives bullet's restated figures at lines 294-295
+- **PR #1017**: ci: point the 18th claim-checker step at the script header and inventory
+- **PR #1016**: fix(sim): scope the row-per-campaign rule's match to the Summary table section
+- **PR #1014**: refactor(sim): consolidate rising-crossing and linfit copies into sim/harness/numeric.py
+- **PR #1012**: feat: LVS harness passes --combine; block-level LVS matches re-recorded on the f6eeac7 runset (DR-043)
+- **PR #1011**: docs: pin claim-checker inventory size columns to a stated snapshot
+- **PR #1008**: docs: refresh spec/pll.md's trim-execution figures under appended DR-022 Amendment A1
+- **PR #1006**: refactor(layout): bind CO.7/CO.8/NP.5a minima to shared _drc
+- **Issue #996** (closed): sim: simenv_guard_local_grid's refusal prints a reroute command that cannot be run (unquoted campaign label, unresolvable slug)
+- **Issue #985** (closed): Dedup rising-crossing and linfit helpers across sim extractors into sim/harness
+- **Issue #980** (closed): layout: block-level LVS evidence predates the open_pdks f6eeac7 runset's SIMPLIFY=false default (folded devices no longer merge)
+- **Issue #977** (closed): check-characterization-coverage.sh's row-per-campaign rule accepts a first-column row outside the Summary table
+- **Issue #976** (closed): Rule minima still live as literals in loop_filter test assertions and three VCO moscap comments (extends #937)
+- **Issue #974** (closed): ci.yml: the 18th claim-checker step still restates its script header (17/18 converted after #944)
+- **Issue #973** (closed): sim harness: a --supersedes grid whose execution floor exceeds one agent step cannot be completed — completed points persist but no flag reuses them
+- **Issue #969** (closed): sim/output-driver: five of 90 points report a negative trise/tfall, contradicting the record's own methodology paragraph
+- **Issue #968** (closed): test_check_script_invocability.py's docstring still carries a hand-maintained sibling count ("all fourteen of its siblings")
+- **Issue #965** (closed): spec/pll.md's trim-execution subsection quotes four superseded lock-window-proxy figures, one of which now reads the opposite of the measurement
+- **Issue #964** (closed): sim: the batch/local pilot's build-identity table is not re-derivable from committed evidence (ngspice.env is never published)
+- **Issue #956** (closed): docs/ROADMAP.md makes 39 forge-state claims but is not graded by check-issue-reference-state.sh
+- **Issue #951** (closed): lock-window-proxy: the f6eeac7 re-pin flips CLK→FB out of band and brings CLK→DIVOUT inside DR-022's Tier A bound
+- **Issue #950** (closed): Extract check-quoted-value-provenance.sh's 2,824-line Python heredoc into a module: 9 of its 3,563 lines are shell
+- **Issue #949** (closed): signoff/README.md heading still says "Why every row is `unmet`" while six rows are met
+- **Issue #945** (closed): Record a curated-deck klt lvs envelope for pfd_cp, applying the #930 carry-over rule
+- **Issue #931** (closed): Remove best_static() from static_band_coverage.py: a second, ungraded derivation of the ratified 166 MHz ceiling
+- **Issue #929** (closed): signoff/README.md and layout/README.md say no klt drc/lvs envelope exists; three are committed
+- **Issue #827** (closed): Re-qualify lock-detector, lock-window and divider records under open_pdks f6eeac7 (child of #790)
+- **Issue #755** (closed): sim harness: stage a simulator init file (wnflag) so local and batch backends run the same configuration
+- **Issue #1057** (closed): sim/harness/batch.py: module and _collect docstrings enumerate the job contract's output names as three, omitting ngspice.env
+- **Issue #1054** (closed): sim/harness/batch.py: _collect docstring says "three fixed contract names" but CONTRACT_OUTPUT_NAMES holds four
+- **Issue #1048** (closed): sim harness: a long grid's completed points cannot be reused across hosts or steps — a campaign that outlives one agent step has no owner
+- **Issue #1042** (closed): record_delta: strip the (replayed) marker before comparing per-corner verdicts
+- **Issue #1038** (closed): sim/lib/test_simenv_ngspice_pin.sh:9-10 keeps the pre-#926 "nested nonlinear" moscap framing (line-wrapped, so grep-based checks miss it)
+- **Issue #1032** (closed): sim/output-driver: record trise/tfall at a precision the crossing-difference estimator actually carries
+- **Issue #1028** (closed): test_drc_shared_constants.py: the annotated-assignment case in test_unwatched_scanner_bites_on_synthetic_literals passes either way
+- **Issue #1024** (closed): test_drc_shared_constants.py: RULE_NAMES does not grow with _drc.py, so the next rule added there is unguarded again
+- **Issue #1022** (closed): sim harness: non-blocking polish carried over from three --resume review cycles (#973)
+- **Issue #1021** (closed): signoff T1 testbench inventory does not pin a campaign's derive.py reduction module
+- **Issue #1019** (closed): check-characterization-coverage.sh: row-rule FAIL text still says "no row whose first cell is their name" when such a row exists outside the Summary table
+- **Issue #1013** (closed): test_drc_shared_constants.py guards only CO.1: the three new CO.7/CO.8/NP.5a aliases can revert to literals undetected
+- **Issue #1010** (closed): DR-022's Alternatives section restates the inverted +4 claim, and Amendment A1's body-site enumeration does not cover it
+- **Issue #1009** (closed): Flaky test: PhasedDeckTests asserts a short substring absent from a deck containing a random temp-dir name
+- **Issue #1004** (closed): sim/README.md:1222 still frames the ngspice-47 moscap defect as nesting-specific
+- **Issue #1000** (closed): docs/claim-checker-inventory.md: the table's Lines and Commits columns are defined as re-derived but nothing re-derives them (13/18 and 14/18 stale)
+
+### 2026-11-16
+
+- **PR #999**: refactor: bind the six hand-copied CO.1 contact-size constants to one shared _drc.py definition
+- **PR #998**: docs: resolve the checker family from the git index like the invocability test
+- **PR #995**: docs: record operator-ruling acceptance of duty-cycle flips instead of handing them to closed #966
+- **PR #993**: docs: replace stale zero-verdict claims in integrator rung field and ROADMAP
+- **PR #983**: sim: consult simenv_guard_local_grid from the control-evidence chokepoint
+- **PR #979**: refactor: rename moscap_probe.nested_moscap_loads to nonlinear_moscap_loads
+- **PR #972**: refactor(sim): collapse the four forked .subckt body walks into one shared helper
+- **PR #971**: check(sim): grade CHARACTERIZATION.md's row-per-campaign promise
+- **PR #967**: sim: re-qualify the output-driver record under open_pdks f6eeac7
+- **PR #963**: refactor: hoist TreeTestCase and the assertPasses/assertFails pair into lib/testtree.py
+- **PR #961**: layout(vco): assert generator margins against their DRC minima, delete 6 unread constants
+- **PR #955**: vco: collapse the six repeated main() CLI prologues into primitives.build_cli
+- **PR #954**: ci: replace per-checker rationale restatements with pointers to script headers and the inventory
+- **PR #948**: refactor(layout): route cell placement through Canvas._u() via place_cell()
+- **PR #935**: refactor: share the area-audit and KLayout-pin extractors via lib/checklib
+- **PR #1007**: docs: cite the flips table and 2026-11-15 ruling instead of closed #966
+- **PR #1005**: test(layout): guard the CO.1 contact size against re-typed literals
+- **PR #1003**: docs(sim): correct the ngspice-47 moscap guidance to the m= trigger
+- **PR #1002**: refactor: drop assertFails overrides byte-identical to TreeTestCase
+- **Issue #997** (closed): sim/REPIN-DELTAS-f6eeac7-vco-output-cp-pfd.md:77 still hands the duty-cycle flips to closed #966 (outside the checker's allowlist)
+- **Issue #991** (closed): Stale zero-verdict claims: integrator.json rung field and docs/ROADMAP.md items 4-5
+- **Issue #988** (closed): check-issue-reference-state.sh fails on main: two 'filed as #966' ownership phrases outlived #966's closure
+- **Issue #984** (closed): main CI is red: challenge-5-proposal.md:543 and sim/CHARACTERIZATION.md:116 still hand work to #966, which closed 2026-11-16
+- **Issue #975** (closed): Two assertFails overrides are now byte-identical to the inherited TreeTestCase method
+- **Issue #966** (closed): output-driver: the f6eeac7 re-run flips four fs/lo duty-cycle rows across the 45 % floor (all simulator-attributed)
+- **Issue #962** (closed): sim harness: rename moscap_probe.nested_moscap_loads — 'nested' is the mechanism the probe's own measurement ruled out
+- **Issue #959** (closed): sim: the --control entry points bypass simenv_guard_local_grid's local-grid refusal (#740)
+- **Issue #958** (closed): sim/CHARACTERIZATION.md: reference-spur-band-top has records but no section 5 campaign row, and the coverage check cannot see that
+- **Issue #946** (closed): The two claim-checker-family guards use the same pathspec string with different matching semantics
+- **Issue #944** (closed): ci.yml: 568 comment lines restate the checkers' own WHY headers, and the four copies of the sibling count all disagree
+- **Issue #940** (closed): layout/pll_top: five copies of the cell-placement idiom re-derive dbu_per_um and bypass Canvas._u()
+- **Issue #939** (closed): sim/period-jitter: the `.subckt <name>` body walk is forked four ways beside the shared _join_continuations it already imports
+- **Issue #938** (closed): layout/pll_top/vco: six main() CLI entry points repeat one argparse+footprint prologue, four of them byte-identical
+- **Issue #937** (closed): layout/pll_top/vco: 17 DRC_* constants nothing reads, with the same minima restated in primitives.py comments
+- **Issue #936** (closed): Hoist TreeTestCase and the assertPasses/assertFails pair into lib/testtree.py: 8 byte-identical copies left behind by #871
+- **Issue #932** (closed): ngspice-47 reports ~1 nA of leakage on a flat, top-level moscap instantiation, where the #153 guidance says values are unaffected
+- **Issue #924** (closed): Deduplicate the area-audit and KLayout-pin extractors in layout/lib/ into checklib
+- **Issue #922** (closed): Collapse the six hand-copied CO.1 contact-size literals in layout/pll_top/* to one definition
+- **Issue #1001** (closed): Guard the consolidated CO.1 contact-size constant against a re-typed literal
+
+### 2026-11-15
+
+- **PR #960**: refactor(sim): hoist emit_control_evidence/recheck_control into sim/lib/simenv.sh
+- **PR #953**: sim: decide the moscap advisory from a capability probe, not the version token
+- **PR #952**: sim: re-qualify six of the lock-detector, lock-window and divider records under open_pdks f6eeac7
+- **PR #917**: docs+ci: re-derive the claim-checker counts the inventory and the proposal state by hand
+- **Issue #926** (closed): sim harness: the ngspice-47 moscap warning fires on patched builds too, because a version string cannot tell them apart
+- **Issue #923** (closed): Hoist emit_control_evidence/recheck_control into sim/lib/simenv.sh: the last copy-pasted half of the #602 control contract
+
+### 2026-11-14
+
+- **PR #942**: fix(sim): correct the README's T1 met count and grade it against the report
+- **PR #941**: layout(lock-detector): record a curated-deck klt lvs envelope, status match
+- **PR #933**: sim: re-qualify the device-characterization records under open_pdks f6eeac7
+- **PR #927**: docs: roadmap as of 2026-11-13
+- **PR #921**: refactor: move read, normalize and the last two table splitters into lib/checklib
+- **PR #920**: layout: re-export the last four copied geometry helpers instead of duplicating them
+- **PR #919**: test: share the band-top grid invariants between the two 200 MHz campaigns
+- **Issue #930** (closed): Record a klt lvs envelope for lock_detector, following the vco_block recipe
+- **Issue #928** (closed): README states "0 of 22 rows met" while signoff/tier-report.json reads 6: correct it and grade the count in CI
+- **Issue #918** (closed): Finish the checklib consolidation: read(), normalize() and two more Markdown table splitters are still pasted per check script
+- **Issue #916** (closed): Dedup the band-top grid tests: period-jitter and reference-spur test files share 272 lines
+- **Issue #915** (closed): Dedup the last four verbatim layout helper copies (_tap_strip, _stub, _escape, _channel_hop) in pfd_cp and vco
+- **Issue #825** (closed): Re-qualify device-characterization records under open_pdks f6eeac7 (child of #790)
+
+### 2026-11-13
+
+- **PR #914**: layout: the census rule reported "klayout.db was not needed" in the one run where it was needed
+- **PR #913**: docs+sim: grade the band-edge row against its superseding record, and catch the lag that hid it
+- **Issue #726** (closed): Auditor Capability Request: Python 3 unavailable on audit host
+- **Issue #383** (closed): Champion: Merge-Risk Hold Digest
+- **Issue #242** (closed): Live wall-clock confirmation of #241's ngspice-OMP-pin fix on an idle host
+
+### 2026-11-12
+
+- **PR #912**: Bump Repo Skills 0.25.10 -> 0.26.1
+
 ### 2026-11-11
 
+- **PR #909**: sim(output-range): record full 90-row batch grid vs baseline (83/90 measured, NO-GO)
 - **PR #906**: sim(output-range): harness-form manifest, deck and baseline-comparison reduction
 - **PR #908**: feat(sim): wait out vCPU and pool capacity refusals; no record on aborted supersede
 - **Issue #905** (closed): sim harness: wait with backoff on batch capacity / vCPU-budget refusals instead of aborting the grid
@@ -183,499 +510,3 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **Issue #707** (closed): Consolidate duplicated devgen helpers (_connect_pads, well_tap, Device) into _canvas.py
 - **Issue #703** (closed): README: cut the 1,200-word Status wall to a scannable summary; move campaign narrative under sim/
 
-### 2026-10-07
-
-- **PR #708**: Add CONTRIBUTING/SECURITY, fix issue templates and package metadata
-- **Issue #704** (closed): Add an outsider on-ramp: CONTRIBUTING, SECURITY, correct issue-template contact link, repo metadata
-- **PR #706**: harness: fail a point when the execution layer reports a terminal failure
-- **PR #705**: Normalise host paths in layout evidence + CI guard (#701)
-- **Issue #702** (closed): sim: preserve failed and interrupted backend outcomes when measurements are complete
-- **Issue #701** (closed): CI guard + capture-time normalization: layout evidence bundles still embed host-absolute paths (58/270 files)
-- **Issue #696** (closed): Remove four duplicate pdk_models() helpers: harness Pdk.ngspice_dir already provides this
-- **PR #694**: refactor(sim): resolve PDK models via find_pdk() in period-jitter runners
-- **Issue #692** (closed): Replace four copies of pdk_models() in period-jitter run.py with harness find_pdk()
-
-### 2026-10-03
-
-- **PR #691**: Consolidate Metal2 track packing and nwell_over into _canvas.py
-- **PR #689**: docs: state #525 as closed in challenge-5 supply-sensitivity row
-- **PR #688**: sim/harness: name the executing ngspice in --no-write summaries; #503 pilot mismatch confirmed executor-side (0/45 recorded)
-- **Issue #690** (closed): Consolidate duplicated Metal2 track-packing and nwell_over helpers into _canvas.py
-- **Issue #687** (closed): docs: challenge-5-proposal.md:1508 hands work to closed #542 -- check-issue-reference-state.sh fails on main
-
-### 2026-10-02
-
-- **PR #686**: spec: Budget 2 governs the full rail range, re-derived as 1.2 V (DR-037)
-- **PR #685**: spec: derate Output band to the static-code ceiling, DR-038 proposed (#534)
-- **PR #684**: spec: band-selection rule is evaluated over the measured 0.9-2.7 V window (DR-036)
-- **PR #683**: spec: re-stamp decision records ratified through #1; document Status convention (#446)
-- **PR #682**: Consolidate duplicate mosfet()/MosfetPorts into _canvas.py
-- **PR #681**: sim: the REF input contract's grid is blocked by the job image's ngspice-42, not by compute — batch ceiling-abort fixed, cross-version divergence measured (DR-035, issue #499)
-- **Issue #542** (closed): spec/pll.md band-selection rule does not name the control window "reaches f" is evaluated over, and the two candidate windows select different bands
-- **Issue #534** (closed): spec/pll.md Output band: at 200 MHz no single STATIC band code covers the ratified temp/supply box at four of the five MOS bundles
-- **Issue #525** (closed): Budget 2 prices a ±0.33 V rail excursion but row 12 specifies the 0.66 V full range — 9 of 15 measured cells exceed 0.6 V under the row's own reading
-- **Issue #446** (closed): spec: decision-record Status fields still read "proposed" after #1 ratified spec/pll.md
-- **Issue #444** (closed): Consolidate pfd_cp/devgen.py and divider_chain/devgen.py's duplicate mosfet()/MosfetPorts into _canvas.py
-
-### 2026-10-01
-
-- **Issue #640** (closed): loom-daemon: issue #127 re-dispatched 4-5x in ~10 minutes despite unchanged repo state and noop-cooldown
-- **Issue #442** (closed): Layout: the drawn blocks are ~2.0x over the 0.15 mm2 area target -- close it or amend the target
-- **Issue #407** (closed): Lower-spread lock-detector delay reference: meet DR-013's 1.65x observable-window spread target
-- **Issue #294** (closed): Layout: real transistor-level layout for the PFD + charge-pump block (incl. dump buffer)
-
-### 2026-09-30
-
-- **PR #679**: layout/evidence: commit on-pin --offgrid DRC bundles for nine cells
-- **PR #678**: refactor(tests): share the throwaway-tree write() via a TreeWriter mixin in signoff/ and docs/
-- **PR #676**: docs(evidence): strike unattested --offgrid DRC claims and grade them
-- **PR #674**: refactor(tests): dedup spec/design tests' identical _Tree.write() into a TreeWriter mixin
-- **PR #672**: feat(layout-check): grade the KLayout pin per top cell, and re-derive the five VCO sub-cell verdicts on it
-- **PR #668**: feat(layout-check): grade every PROOF-*.md layer_indexes() census against the GDS it names
-- **PR #238**: fix(ratification): remove unwrapped private-repo reference from market-key/SKILL.md
-- **Issue #677** (closed): Dedup signoff/docs tests' identical _Tree.write() into a TreeWriter mixin
-- **Issue #675** (closed): layout/evidence: commit on-pin `--offgrid` DRC bundles for the nine cells whose off-grid claims #671 could only disclose
-- **Issue #673** (closed): Dedup spec/design tests' identical _Tree.write() into the TreeWriter mixin sim/tests already has
-- **Issue #671** (closed): layout/evidence: seven VCO PROOF documents claim a `--offgrid` signoff DRC run whose own committed log records `Offgrid enabled: false`
-- **Issue #670** (closed): Dedup pfd_cp/cp_dumpbuf.py's _riser() into cp_array.py's (already aliased elsewhere)
-- **Issue #663** (closed): check-layout-status-claims.sh cannot grade a layer_indexes() census against the GDS it names
-
-### 2026-09-29
-
-- **PR #669**: refactor: share cp_array/cp_dumpbuf riser plumbing via _canvas
-- **PR #667**: docs(evidence): correct PROOF-erc.md supply-text digest
-- **PR #665**: fix(vco-layout): correct metal2 layer census in erc-supply-spec.json, regen erc-report.json
-- **PR #664**: docs(evidence): correct PROOF-erc.md's vco_block layer census to 15 layers
-- **PR #659**: refactor: remove dead K_B/T0_K/kelvin in rb_deck.py and sid_deck.py
-- **PR #657**: refactor: import read_wrdata from rb_extract in isf_extract
-- **PR #656**: docs(signoff): correct case 1 klt-envelope claim (#654)
-- **PR #653**: refactor: consolidate sid_extract helpers into rb_extract
-- **PR #652**: sim: use load_module in test_lock_window_proxy_derive
-- **PR #651**: refactor: share sim/tests _Tree write and _TreeTest setUp via _fixtures
-- **PR #647**: sim: consolidate four duplicated _join_continuations into isf_deck
-- **PR #646**: sim: consolidate duplicated _geomean into harness/derived.py
-- **Issue #666** (closed): Consolidate cp_dumpbuf.py/cp_array.py's duplicate _riser()/_rect_extra()/_EXTRA_LAYER
-- **Issue #662** (closed): PROOF-erc.md's 43-supply-text bullet cites the superseded vco_block.gds digest (b1798bf8) as 'the hash pinned under Provenance'
-- **Issue #661** (closed): erc-supply-spec.json's metal2 _comment repeats the same wrong 14-layer census #660 corrects in PROOF-erc.md
-- **Issue #660** (closed): PROOF-erc.md's layer_indexes() census of vco_block.gds lists 14 layers; the file has 15 (the (0,0) decap marker layer is omitted)
-- **Issue #658** (closed): Remove dead K_B/T0_K/kelvin definitions in rb_deck.py and sid_deck.py
-- **Issue #655** (closed): Remove isf_extract.py's duplicate read_wrdata(): import from rb_extract
-- **Issue #654** (closed): signoff/README.md falsely states no klt --format json envelope is committed anywhere (four klt erc reports have been in-tree since 2026-09-26)
-- **Issue #650** (closed): Remove duplicate K_B/T0_K/kelvin/read_wrdata: consolidate sid_extract.py into rb_extract.py
-- **Issue #649** (closed): Remove duplicate module-loader in test_lock_window_proxy_derive.py: use harness.derived.load_module
-- **Issue #648** (closed): Dedup sim/tests _TreeTest.setUp / write() boilerplate into _fixtures.py
-- **Issue #645** (closed): Consolidate duplicate _join_continuations() in period-jitter deck builders
-- **Issue #644** (closed): Consolidate duplicate _geomean() in lock-window-proxy/lock-window-trim derive.py into harness/derived.py
-
-### 2026-09-28
-
-- **PR #643**: sim: consolidate duplicated derive.py helpers into harness/derived.py
-- **PR #642**: layout: consolidate pfd_cp/divider_chain devgen.py's duplicate LeafCell into _canvas.py
-- **PR #638**: sim: drop the unused _si() SI-prefix formatter from isf-bringup summarize.py
-- **PR #637**: refactor: remove the dead count_cells() from the in-band-bound deck builder
-- **PR #635**: fix(signoff): require klt to be the pinned release, not merely present
-- **PR #633**: docs+ci: name the engine behind section 6's DRC/LVS verdicts, and grade every document that states the KLayout pin
-- **PR #632**: ci: grade section 5.1's narration of this check's own OK-line counts
-- **PR #631**: docs(§8): the EDA-flow bullet deferred layout to the future three pages after §6 recorded four drawn blocks
-- **PR #629**: layout: re-derive every block-level DRC/LVS verdict on the pinned KLayout (#127 part 28)
-- **PR #628**: layout: re-run all four klt erc reports on the pinned release, and make the version rule exact
-- **PR #627**: docs: grade the Output band row's adjacent-band overlap under device mismatch
-- **Issue #641** (closed): Consolidate duplicated derive.py helpers into sim/harness/derived.py
-- **Issue #639** (closed): Consolidate pfd_cp/devgen.py and divider_chain/devgen.py's duplicate LeafCell dataclass into _canvas.py
-- **Issue #636** (closed): Remove dead _si() helper in sim/period-jitter/isf-bringup/summarize.py
-- **Issue #634** (closed): Remove dead count_cells() in sim/period-jitter/in-band-bound/ib_deck.py
-- **Issue #630** (closed): signoff/run-signoff.sh --check reports a false 'stale' when klt on PATH is a source build rather than the pinned release
-- **Issue #626** (closed): docs(§5.1): the proposal's narration of CI's own OK-line counts is ungraded, and drifted
-
-### 2026-09-27
-
-- **PR #625**: sim/vco-tuning-range: widen the band-pair mismatch draw to an 11-point grid covering all five MOS bundles
-- **PR #624**: layout: gate the committed LVS reference netlists on their own generators
-- **PR #623**: docs: grade "tracked as #N" as an ownership claim, and fix the stale owner it hid
-- **PR #621**: layout: dedup reference_netlist() comment boilerplate across 8 leaf cells
-- **PR #619**: sim: flag an unquoted sw_stat_mismatch=1 override in the switches-note guard, and pin simenv_provenance's default
-- **PR #618**: docs: reprice term-4 mismatch bullet to the 21-point corner axis
-- **PR #616**: spec: re-price DR-018's reference-spur charge stack at the widened 21-point corner axis (DR-034)
-- **PR #615**: docs(sim): scope the recorded-seed reproducibility claim to one host/build
-- **PR #613**: docs: drop stale #580 references now that DR-033 superseded it
-- **PR #612**: sim+docs: grade DR-033's in-band jitter bound and assert its 45-point coverage
-- **PR #609**: sim: close T1 item 6's corner-combination gap by widening both Monte Carlo axes (#597)
-- **PR #608**: sim: give both Monte Carlo campaigns a committed negative control (item 6(c))
-- **PR #607**: sim: give simenv_provenance() the switches-note override simenv_env_block() already had (issue #601)
-- **PR #604**: sim: bound the in-band generators' random period jitter DR-032 left as an argument
-- **PR #603**: sim+docs: the last §5 figure excused by a guard had the guard's own "work owed" note attached (issue #237)
-- **PR #600**: docs: name the reason when check-issue-reference-state.sh's forge lookup fails
-- **PR #599**: sim+docs: grade the period-jitter margin whose obstacle was the operand order, not the evidence (issue #237)
-- **PR #598**: signoff: name and record T1 item 6's klt yield gap
-- **PR #596**: sim+docs: the last §5 row excused as "not a record" had 45 points of committed evidence (issue #237)
-- **PR #593**: sim: restore the execute bit its own "# Usage:" line promises, and grade the whole check family for it
-- **Issue #622** (closed): sim/vco-tuning-range: the band-select mirror Monte Carlo samples 2 of 45 PVT points — the last T1 item 6(d) gap after #597
-- **Issue #620** (closed): Remove duplicated reference_netlist() comment boilerplate across 8 leaf-cell files
-- **Issue #617** (closed): docs(design): the term-4 bullet in the mismatch-budget section still quotes the superseded 3-point axis (0.864 / 0.871 / 1.39 ns), contradicting the comparison table 37 lines above it
-- **Issue #614** (closed): sim: the new switches-note guard misses an unquoted `sw_stat_mismatch=1` shell override, and does not pin `simenv_provenance`'s default at all
-- **Issue #611** (closed): sim: the recorded-seed reproducibility claim is host-scoped — the same rndseed draws a different Monte Carlo sample on a different host, and nothing says so
-- **Issue #610** (closed): spec: re-price DR-018's reference-spur charge stack — term 3's statistical residual is 5.57 fC at the widened corner axis, not the 4.25 fC the derivation assumes
-- **Issue #606** (closed): sim: DR-033's in-band period-jitter bound is quoted in a graded §5 row but absent from the value-provenance manifest — its figures are ungated where DR-032's are
-- **Issue #605** (closed): docs: main CI is red — challenge-5-proposal §5 still annotates `#580 (open)` after DR-033 closed it, and random-bound/README.md still calls it the owner
-- **Issue #602** (closed): sim: T1 item 6 also fails sub-criterion (c) — the negative control is prose-only for mc-cp-mismatch and absent for vco-tuning-range, and #597 scopes only (d)
-- **Issue #601** (closed): sim: every Monte Carlo CSV says "sw_stat_mismatch=0 -> no Monte Carlo" — simenv_provenance never got the override simenv_env_block has
-- **Issue #597** (closed): sim: T1 item 6 fails on corner combination and is unowned — the 3-of-45 Monte Carlo subset has no ratified justification, and #482 closed on the samples-per-corner half
-- **Issue #595** (closed): docs: check-issue-reference-state.sh's honest SKIP reports the reason as "{" — and its own stub gh is the one shape where that expression works
-- **Issue #594** (closed): signoff/: T1 item 6's machine-checkable evidence (a `klt yield` JSON report) is absent, unrecorded, and unreachable from the pinned klt install
-- **Issue #580** (closed): sim/period-jitter: bound the random jitter of the in-band generators (charge pump, PFD, divider, lock detector) the VCO-side bound does not inject
-
-### 2026-09-26
-
-- **PR #592**: sim: the noise-referral gap's owner closed on a bound, so the row narrates it as history instead of naming it open (issue #237)
-- **PR #591**: sim+spec: bound the random period jitter at all 45 corners -- at most 0.338 % RMS, 1.48x inside its 0.50 % allocation (DR-032)
-- **PR #590**: signoff: re-derive item 11's paragraph against PR #587's 4-of-4 ERC evidence
-- **PR #589**: sim+docs: grade the last two §5 figures whose only obstacle was the grading language — a magnitude bound and a ratio of two measurements (issue #237)
-- **PR #587**: layout: extend klt erc supply evidence to 4 of 4 blocks, on the pinned klt, and gate it
-- **PR #586**: spec+docs: re-derive the reference-spur charge totals' last three ingredients (Icp, T_ov, systematic asymmetry) from their own campaigns (issue #573)
-- **PR #585**: sim: fail a reduction that names a column its evidence does not have, instead of silently matching zero rows
-- **PR #584**: sim+docs: grade the reference spur's two cold corners as distances from the ratified line, which meant §5 writing a range as two figures (issue #237)
-- **PR #583**: sim+docs: fail adjacent-overlap on a gapped axis run, and write down the unit-spacing it requires (issue #566)
-- **PR #582**: sim+docs: grade the two §5 figures that are a measurement over a ratified line, and refuse a range as a figure (issue #237)
-- **PR #581**: sim+docs: grade the Supply sensitivity — DC row's own UNMET verdict and every figure its three findings rest on (issue #237)
-- **PR #578**: sim+docs: three §5 rows were ungraded because "no CSV" was read as "no evidence" — grade them against the per-point tables the records committed all along (issue #237)
-- **PR #577**: signoff: grade against klt 0.6.0's bundled checklist and correct the stale README (issue #564)
-- **PR #576**: layout: extract shared metal-connectivity l2n setup into vco/primitives.py
-- **PR #575**: sim+docs: grade the one §5 figure that is a statistic, not an extremum — term 1's signed |mean|+3σ (issue #237)
-- **PR #574**: spec: grade the reference-spur charge totals against sim/mc-cp-mismatch's own raw samples (issue #237)
-- **PR #572**: docs+spec: make section 5's unmet roll call the table's UNMET set, and machine-check it (issue #237)
-- **PR #571**: test: dedup layout/tests' sys.path/klayout-availability boilerplate into _env.py
-- **PR #569**: sim: build the ISF route's other two ingredients and measure the stationary-approximation bound #520's option (B) was refused for want of (DR-031)
-- **PR #568**: spec+docs: grade the derived spur figures too — the reference-spur hand derivation now reproduces itself in CI (issue #237)
-- **PR #563**: sim+docs: grade the two Output band figures that are curve properties, and make the ungraded-figure list an artefact CI maintains (issue #237)
-- **PR #562**: spec+sim: reference-phase-transfer ran the lock detector at effective code 0, and a CI check now grades records against their own netlist snapshots
-- **PR #561**: spec: re-point the Lock detector owed cell off #527's closure — route 1 is measured and does not work, route 2 is the only candidate left and is unowned (issue #558)
-- **PR #560**: sim+docs: grade the measured value itself — re-derive every quoted §5 figure from the cited record's committed CSV (issue #237)
-- **PR #559**: sim: bring up the ISF route's Γ ingredient and show it converges — #520's load-bearing risk is retired, the gap moves to the other two ingredients (DR-030)
-- **PR #556**: docs: close out the REF phase-step bisection with DR-029's negative result instead of owing it to closed #527
-- **PR #535**: sim: measure the 20·log₁₀(N) reference-to-output phase transfer the source-quality exclusion asserts, and fix three batch-backend defects it exposed (DR-027)
-- **Issue #588** (closed): signoff/README.md item 11 cites the now-closed #565 as its open owner, failing check-issue-reference-state.sh on every PR
-- **Issue #579** (closed): check-quoted-value-provenance.sh: a reduction naming a nonexistent column silently matches zero rows instead of failing
-- **Issue #573** (closed): Re-derive the reference-spur charge totals' last three ingredients (Icp, T_ov, systematic asymmetry) from their own campaigns
-- **Issue #570** (closed): Extract shared metal-connectivity l2n setup from block.py and mirror.py
-- **Issue #567** (closed): Dedup layout/tests' sys.path.insert + klayout.db-availability boilerplate into a shared helper
-- **Issue #566** (closed): check-quoted-value-provenance: adjacent-overlap skips a gapped axis step instead of failing, and its unit-spacing requirement is undocumented
-- **Issue #565** (closed): T1 item 11 (power delivery): no open owner, 1 of 4 blocks ERC-checked, and the committed spec's rationale cites a fixed upstream bug
-- **Issue #564** (closed): signoff/: the vendored T1 checklist and its README have both gone stale against the klt 0.6.0 CI pins
-- **Issue #558** (closed): spec/pll.md: the Lock detector owed-table cell still names closed #527 as a live route and owner after DR-029 closed it negative
-- **Issue #557** (closed): sim/reference-phase-transfer: all three records ran the lock detector at code 0 (pre-DR-026 netlist), not the programmed code 8 -- the 'lock does not assert' remark is about the wrong code
-- **Issue #554** (closed): docs: check-issue-reference-state.sh is red on main — challenge-5-proposal.md:320 owes work to closed #527
-- **Issue #520** (closed): sim/period-jitter: measure the random (noise-driven) component, or record that this toolchain cannot — the calibration input exists, the cyclostationary bridge does not
-- **Issue #509** (closed): sim: the reference-source-quality exclusion has no measured transfer and no owner — no testbench perturbs the REF edge in time
-
-### 2026-09-25
-
-- **PR #555**: fix: collect each batch job's outputs into its own per-job directory
-- **PR #553**: sim: correct the stale vco-tuning-range band-0 verdict and grade the aggregation's reverse direction
-- **PR #552**: sim+spec: the REF phase-step bisection measures the wrong quantity — DR-022 route 1 closed with a negative result (DR-029)
-- **PR #551**: sim: correct stale "32-port" to "36-port" in testbench header comments (issue #539)
-- **PR #550**: spec: ratify the batch image's ngspice-42 divergence from the ngspice-46 pin (DR-028)
-- **PR #548**: docs: re-point the Chipalooza proposal's #510 reference off its closure (issue #237)
-- **PR #547**: design: connect the lock-detector trim MSB at pll_top, and correct what the ff cell measured (DR-026)
-- **PR #545**: docs: re-point the Chipalooza proposal's #511 references off its closure (issue #237)
-- **PR #543**: sim: grade the non-MOS-axis and non-rectangular-sample grid claims (issue #516)
-- **PR #541**: spec: eliminate band selection as the Lock-criterion resolution, on measurement (DR-025)
-- **PR #538**: docs: grade the sim/ reports' issue owners too, and re-point three stale ones off closed #505 (issue #237)
-- **PR #537**: feat: declare the 200 MHz reference-spur campaign and re-point its owed spec row
-- **PR #532**: sim: grade what the proposal says about how the bias pins are driven, and the Limitations it quotes (issue #237)
-- **PR #531**: docs: grade the Challenge slot budget's totals against the pad table's own rows (issue #237)
-- **PR #530**: layout: grade spec/pll.md's own Area section against the footprint audit (issue #237)
-- **PR #529**: spec: measure whether the pads can execute the lock-detector trim rule, and record that they cannot (DR-022)
-- **PR #526**: sim: grade supply-sensitivity's three FAILing criteria against the ratified spec lines, and give each an open owner (issue #506)
-- **PR #524**: sim: grade the reproduction commands a document offers as its own proof (issue #237)
-- **PR #523**: sim: grade that a row claiming the whole mandated PVT grid cites evidence covering it
-- **PR #522**: spec: give the random period-jitter component a live owner, and locate the gap that kept it unmeasured (DR-020, issue #505)
-- **PR #521**: spec: give the random half of the period-jitter row an owner and a written-down reason it has no number (DR-020, issue #505)
-- **PR #519**: sim/harness: stop handing subprocess.run the same keyword twice on batch launch (issue #512)
-- **PR #518**: sim: measure the REF input contract instead of budgeting it — campaign declared, batch submission path repaired, spec row re-pointed off a closed issue (issue #499)
-- **PR #517**: sim: grade the grid a row's evidence sits on, not just the grid its quoted corner sits on (issue #237)
-- **PR #514**: sim: grade which PVT grid a quoted corner belongs to, and name the superset four proposal rows were measured on (issue #237)
-- **PR #513**: spec: grade that the proposal carries the decision records each spec row rests on, and report three it did not
-- **PR #508**: docs: grade the proposal's issue references against the forge, and re-point four dead owners
-- **PR #504**: sim/harness: an off-host execution backend, so a 45-point closed-loop grid can be run at all (#496)
-- **PR #502**: docs: grade the proposal's I/O list against the exported port list, and give the bench plan the two pins it never named (issue #237)
-- **PR #500**: spec: grade the proposal's spec table for row coverage, and report the omitted Reference input row
-- **Issue #546** (closed): docs: multiple '#511' citations still say (open) after #541 closed it, breaking check-issue-reference-state.sh on main
-- **Issue #544** (closed): sim/CHARACTERIZATION.md still reports band 0's mismatch finding as open two days after the record that closed it landed — and nothing grades the aggregation's reverse direction
-- **Issue #539** (closed): sim: two closed-loop spur decks claim a "32-port instance line" where cloop_instance produces 36
-- **Issue #536** (closed): sim: the batch job image runs ngspice-42 while this repository pins ngspice-46 — batch-executed records are not comparable with the rest of sim/
-- **Issue #528** (closed): docs: check-issue-reference-state.sh is red on main — the proposal names #505 and #506 as owners, both closed today
-- **Issue #527** (closed): sim: characterize the symmetric REF phase-step bisection — the one pad-referred route to the lock-detector trim rule that needs no design change
-- **Issue #516** (closed): sim: grade the two grid-shape claims the PVT coverage check still takes on trust (non-MOS corner axes, non-rectangular cross-products)
-- **Issue #515** (closed): pll_top leaves the lock-detector trim MSB (LDT3) unconnected — only 8 of the rule's 16 codes are reachable
-- **Issue #512** (closed): sim/harness batch backend: every real submission dies with `TypeError: subprocess.run() got multiple values for keyword argument 'capture_output'`
-- **Issue #511** (closed): design: the loop misses the ratified <= 1 ns Lock criterion at 2 of 45 corners (DR-012) and no issue owns the design resolution
-- **Issue #510** (closed): sim/reference-spur: the 200 MHz binding point and 40 of 45 PVT points have no owner — spec names the closed #145, and DR-018 left 1.6 dB of margin
-- **Issue #507** (closed): sim/harness: BatchBackend can misattribute logs/rc/host across concurrent points sharing a rundir
-- **Issue #506** (closed): sim/supply-sensitivity: the three FAILing criteria are routed to #9/#10/#11, all closed — the findings have no open owner
-- **Issue #505** (closed): sim/period-jitter: the random/noise-driven component has no open owner — #13 closed and three documents still name it
-- **Issue #501** (closed): Lock-detector window trim rule has no stated route to execution on silicon (its measurand is an internal node)
-- **Issue #496** (closed): sim/period-jitter-band-top: 0 of 45 points measured — the harness has no batch/remote backend to run it on fleet hardware
-
-### 2026-09-24
-
-- **PR #498**: sim: grade cited evidence against the supersession graph, and re-point four stale citations
-- **PR #497**: docs(status): grade the aggregation report's own record count, not its rows alone
-- **PR #495**: docs(status): grade every occurrence of a drawn/LVS count, not just its first
-- **PR #494**: ci(signoff): bump klt pin to 0.6.0 and re-render the tier report
-- **PR #492**: docs(status): grade the stated block footprints against the area audit, not memory
-- **PR #445**: docs(status): grade every absence-of-layout claim, not three remembered sentences
-- **Issue #493** (closed): signoff/run-signoff.sh --check fails locally on klt 0.6.0: bump the CI pin and re-render the tier report deliberately
-
-### 2026-09-23
-
-- **PR #491**: spec(DR-018 A1): reference-spur "measured" term-1 row follows the signed statistic (17.4798 %, ≈ −57.0 dBc)
-- **PR #489**: sim(mc-cp-mismatch): report term 1 as a real 3σ, not a fold-then-tail (13.22 % → 17.48 %) (issue #487)
-- **PR #488**: spec(DR-018): derive charge-pump term 1's mismatch budget from the −55 dBc spur line, ±12 % → ±20 % (issue #483)
-- **PR #486**: layout: give the nine leaf cells' duplicated CLI main() one shared home (issue #485)
-- **PR #484**: sim(mc): raise Monte Carlo n per corner — term 1's 2.3% budget margin was sampling noise and does not survive (13.22% vs ±12%)
-- **PR #481**: spec: refresh the area row's measured table to the committed GDS and hold the row at 0.30 mm² (DR-017, issue #476)
-- **PR #480**: layout: consolidate the four duplicate pad_center() copies into _canvas.py
-- **PR #478**: layout(pfd_cp): interleave cp_output_stage's glue inverters with the switches they drive — 26,406 → 25,630 µm² (−2.9 %) (issue #473)
-- **Issue #490** (closed): spec(pll): the reference-spur table's "term 1 at its measured 13.2172 %" row quotes the statistic #487 replaced (17.4798 % signed → ≈ −57.0 dBc)
-- **Issue #487** (closed): sim(mc-cp-mismatch): term 1's `mean(|x|) + 3·sd(|x|)` on folded samples is not the 3σ the budget table's header claims (13.22 % folded vs 17.48 % signed)
-- **Issue #485** (closed): Consolidate duplicated leaf-cell CLI main() boilerplate
-- **Issue #483** (closed): spec: charge-pump term 1 exceeds its stated ±12 % mismatch budget at adequate sample size (13.22 % worst corner, 4.4σ out) — needs a decision record
-- **Issue #482** (closed): sim: Monte Carlo campaigns are not corner-combined enough to score T1 item 6 (3-of-45 corners at n=2, and the VCO band-0 record is nominal-only)
-- **Issue #476** (closed): Spec: refresh spec/pll.md#area's measured table after #458 (0.2733 -> 0.2267 mm2), via a DR-016 successor record
-- **Issue #475** (closed): Consolidate duplicated pad_center() into _canvas.py
-- **Issue #473** (closed): Layout: interleave cp_output_stage's glue inverters with the switches they drive (the placement half of the glue band's 13-track clique)
-
-### 2026-09-22
-
-- **PR #477**: layout(divider_chain): route both levels' Metal2 tracks into the plane over the device rows — 92,618 → 55,329 µm² (−40.3 %)
-- **PR #474**: layout(pfd_cp): pack cp_output_stage's glue-bus track band — 26,665 → 26,406 µm² (issue #469)
-- **PR #472**: spec: amend the area row to 0.30 mm² on the measured post-lever total (DR-016)
-- **PR #471**: layout(lock_detector): pin the block LVS verdict with a test, re-derived on a second KLayout (issue #440)
-- **PR #470**: layout(pfd_cp): fold pfd into cp's own empty band and pack the trunk band — 35,281 → 26,665 µm² (−24.4 %)
-- **PR #468**: spec: add a Consumers section and a structured integrator manifest
-- **PR #466**: layout(lock_detector): draw DR-014's trim network, block now LVS-matched
-- **Issue #469** (closed): Layout: pack cp_output_stage's glue-bus track band (the 9,744 um^2 #455 left below pfd_cp's own level)
-- **Issue #465** (closed): 2am: reuse rule 9 — this block's consumers are not in its spec; gf180-tmds-tx needs ≥270 MHz against a 10–200 MHz band
-- **Issue #458** (closed): Layout: route the divider chain's remaining Metal2 tracks over its device rows (-54 % area ceiling)
-- **Issue #456** (closed): Spec: amend or close spec/pll.md#area once the measured post-lever floor exists
-- **Issue #455** (closed): Layout: fold pfd_cp and route its track band over its own cells (-58 % area ceiling)
-- **Issue #449** (closed): Layout: lock_detector's delaywin has no DR-014 trim network — LDT0-3 missing entirely, blocks LVS-clean
-- **Issue #440** (closed): Layout: block-level LVS for pfd_cp and lock_detector (the two blocks with no LVS claim)
-
-### 2026-09-21
-
-- **PR #464**: layout(floorplan): regenerate the skeleton artifact and register it against its generator (issue #461)
-- **PR #462**: layout(lock_detector): make the riser router a DRC model, and guard every committed GDS against its generator (issue #451)
-- **PR #460**: layout: extend #452's inherited-label guard to divider_chain, and to Metal2 pin purposes
-- **PR #459**: layout(divider_chain): pack the div23_cell macro's own track band — 2.03x to 1.70x (issue #454)
-- **PR #457**: layout: measure where every drawn block's area goes, and size each remaining area lever
-- **PR #452**: layout(pfd_cp): root-cause the block LVS mismatch to stray net labels — now matched
-- **PR #450**: layout: block-level LVS attempt for pfd_cp and lock_detector
-- **PR #447**: docs(spec): expose the lock-detector window trim in the Challenge #5 pad table
-- **PR #443**: docs(status): make the README/proposal layout claims match the tree, and CI-check them
-- **Issue #463** (closed): Rebase PR #459 (issue #454 div23_cell track-packing) onto main past PR #460's divider_chain relabeling — regenerate GDS/DRC/LVS, not a text merge
-- **Issue #461** (closed): Layout: floorplan-skeleton's committed GDS does not reproduce from skeleton.py — the plan moved three times without it
-- **Issue #454** (closed): Layout: route the divider chain's Metal2 track bands over its device rows, not above them (-45 % area ceiling)
-- **Issue #453** (closed): Layout: extend #452's inherited-label guard to divider_chain, and to Metal2 pin purposes
-- **Issue #451** (closed): Layout: lock_detector's committed GDS no longer reproduces from its generator, and the current generator is not DRC-clean (141 violations)
-- **Issue #448** (closed): Layout: pfd_cp block-level LVS mismatch (84/93 nets, 69/168 devices) — root-cause and fix
-- **Issue #441** (closed): Challenge #5 pad table has no way to set the normative lock-detector window trim (LDT3:LDT0)
-
-### 2026-09-20
-
-- **PR #438**: layout(vco): feed every n-well from the VDD_VCO trunk, not every sub-block (issue #433)
-- **PR #436**: sim(supply-sensitivity): measure DR-013's window-vs-offset crossing inside one closed loop
-- **PR #435**: test(layout): guard _canvas.NetTracks' pitch against METAL2_TRACK_PITCH_UM drift
-- **PR #434**: layout(vco): land the first klt erc supply spec + report (T1 item 11, issue #427)
-- **PR #431**: feat(signoff): commit a klt block manifest so this block's T1 state is graded, not hand-read
-- **PR #430**: refactor(layout): consolidate NetTracks into _canvas.py
-- **PR #426**: fix(supply-sensitivity): give each window-trim code its own work directory
-- **Issue #433** (closed): vco_block: klt erc reports VDD_VCO as 3 disconnected islands despite a clean 43/43-net LVS match — needs investigation (T1 item 11)
-- **Issue #432** (closed): NetTracks' pitch default is now a bare 0.75 literal, severing the per-module METAL2_TRACK_PITCH_UM binding that _canvas.v_wire deliberately preserves
-- **Issue #429** (closed): Consolidate 4 byte-identical NetTracks classes into _canvas.py
-- **Issue #428** (closed): Commit a klt signoff block manifest so this block's T1 state is graded, not hand-read
-- **Issue #427** (closed): T1 item 11 (power delivery, structural): no klt erc supply spec or report in this repo
-- **Issue #425** (closed): sim/supply-sensitivity: the lock-detector trim code is not in the work-directory tag, so two trim codes of one corner overwrite each other
-- **Issue #417** (closed): [Parent #411] sim/supply-sensitivity re-run at the trimmed lock-detector window
-
-### 2026-09-19
-
-- **PR #424**: fix(simenv): stop the OMP pin from collapsing simenv_jobs() to 1
-- **PR #423**: ci: pin pdk-checks' xschem to 3.4.7 instead of apt's drifting package
-- **PR #420**: ci: run pdk-checks on any PR that touches design/, and declare the ci:full label
-- **PR #418**: Implement the lock-detector window trim (DR-014) and re-characterize T1'-T5: both targets now met
-- **Issue #422** (closed): sim/lib/simenv.sh: simenv_apply_omp_pin collapses simenv_jobs() to 1, serializing every campaign that opts into the OMP pin
-- **Issue #421** (closed): CI: nightly pdk-checks has been red on main since at least 2026-09-14 — runner's xschem is 3.4.4, the committed netlists were generated with 3.4.7
-- **Issue #419** (closed): CI: the ci:full opt-in label doesn't exist, so pdk-checks (netlist drift) can never run on a PR
-- **Issue #411** (closed): [Parent #407] Implement the lock-detector trim mechanism and re-characterize T1'-T5
-
-### 2026-09-16
-
-- **PR #416**: cp_dumpbuf riser helpers: alias RISER_MIN_PITCH_UM to cp_array's and pin the cp_dumpbuf: error prefix with a test
-- **PR #414**: refactor(pfd_cp): consolidate cp_dumpbuf's duplicated riser-column helpers into cp_array
-- **PR #412**: Lock-detector window spread: size the T2' miss, pick the trim mechanism (DR-014)
-- **PR #410**: fix: avoid SIGPIPE false-negative in verify-proposal-refs.sh full_tree check
-- **PR #408**: spec: DR-013 — T2′'s reach stays at 2×, the lock-detector window's PVT spread comes down instead (#401)
-- **PR #406**: fix(sim/pll-top-smoke): gate check 2 on the ratified absolute Lock criterion
-- **PR #404**: sim(supply-sensitivity): testable re-lock phase-trace instrumentation, repointed at the post-DR-010 lock-detector record (#395)
-- **PR #403**: Reconcile the static phase offset against the ratified Lock criterion: the axis is Vctrl, not the corner (#394)
-- **PR #402**: feat(design,layout,sim): implement DR-010 lock-detector resize, re-characterize T1'/T2'
-- **Issue #415** (closed): cp_dumpbuf riser helpers: alias RISER_MIN_PITCH_UM to cp_array's and pin the cp_dumpbuf: error prefix with a test
-- **Issue #413** (closed): Consolidate duplicated declutter_riser_x/_verify_riser_plan/check_riser_columns: cp_dumpbuf ported verbatim from cp_array
-- **Issue #409** (closed): verify-proposal-refs.sh: pipefail + grep -qFx SIGPIPE gives false MISSING FILE for real paths
-- **Issue #401** (closed): DR-010's W=9.5um lock-detector fix meets T1' but exceeds T2' under in-situ re-characterization (#393)
-- **Issue #400** (closed): pll-top-smoke gates the ratified static-phase criterion on a 2.2x looser per-period proxy (DR-012 Decision 5)
-- **Issue #394** (closed): ff/125C/3.63V stands off 1.796 ns of static phase against a ratified 1 ns Lock criterion
-- **Issue #393** (closed): Implement DR-010: re-size delaywin_3v3 to W = 9.5 um and re-characterize the lock detector
-
-### 2026-09-15
-
-- **PR #398**: feat(layout/pfd_cp): assemble pfd + complete cp block into pfd_cp, replace floorplan placeholder
-- **PR #397**: feat(layout/pfd_cp): assemble cp_output_stage + cp_dumpbuf into complete cp block
-- **PR #396**: lock_detector T1/T2 window gap + post-supply-step settling: DR-010/DR-011 (#387)
-- **PR #392**: layout/pfd_cp: declutter cp_dumpbuf riser columns across nets (issue #391)
-- **PR #390**: fix(sim/supply-sensitivity): correct the furthest-from-settled ranking
-- **PR #388**: sim/supply-sensitivity: disambiguate the HIGH-plateau not-locked verdict (#384)
-- **Issue #391** (closed): cp_dumpbuf.py: Metal1-3 riser columns collide across nets -- whole cell shorts to one net (netcheck-detected, DRC-invisible)
-- **Issue #389** (closed): sim/supply-sensitivity record 20260915-105055-2d6ab99: inverted comparative in the ss/-40C 'furthest from settled' claim
-- **Issue #387** (closed): lock_detector T1/T2 window gap + post-supply-step phase-settling tail, per-corner (from #384)
-- **Issue #386** (closed): [Parent #294] Part 5b: Assemble PFD + complete cp block into pfd_cp, replace floorplan placeholder (depends on Part 5a #385)
-- **Issue #385** (closed): [Parent #294] Part 5a: Assemble cp_output_stage + cp_dumpbuf into complete cp block (design/cp.sch)
-- **Issue #384** (closed): sim/supply-sensitivity: LOCK flag never re-asserts on the high plateau after the 3.30 -> 3.63 V step at any sampled corner (3/3 `not-locked` at the escalated 40.08 us hold)
-- **Issue #303** (closed): [Parent #294] Part 5: Integrate PFD+CP+dump-buffer into pfd_cp block, replace floorplan placeholder (depends on #300, #301, #302)
-- **Issue #301** (closed): [Parent #294] Part 3: Charge-pump common-centroid N/P current-source array layout (depends on #299)
-- **Issue #253** (closed): sim/supply-sensitivity: disambiguate criterion-3 (step/ramp) FAIL at ss/-40C(high) -- settling-budget artifact or genuine margin?
-
-### 2026-09-14
-
-- **Issue #233** (closed): refactor(sim): dedup read_columns() into vco-tuning-range's _numeric.py
-
-### 2026-09-11
-
-- **PR #382**: layout(vco): draw the bias resistors as the ppolyf_u_3k high-Rs device the schematic specifies (issue #381)
-- **PR #380**: layout(vco): fix vco_block resistor LVS device class, reach clean vco_block LVS match (issue #378)
-- **PR #379**: layout(vco): fix vtoi_core.py PMOS-row escape Metal1 short over VDD_VCO tap band (issue #376)
-- **PR #377**: layout(vco): fix ring.py Metal1 shorts + VBP/VBN Metal2 trunk (issue #371)
-- **PR #375**: layout(vco): dedup escape/jog_escape/rail_stub/_y_bottom between vtoi_core.py and mirror.py
-- **PR #373**: layout(vco): fix buffer.py Metal1 shorts + device-to-guard-ring straps (issue #372)
-- **PR #370**: docs: root-cause the vco_block LVS connectivity short (issue #368)
-- **Issue #381** (closed): VCO bias resistors are drawn as unmarked ppolyf_u (350 ohm/sq) where the schematic specifies ppolyf_u_3k (3000 ohm/sq)
-- **Issue #378** (closed): vco_block LVS: NC/NOFF/NVI spurious circuit pins + GND_VCO mismatch, newly exposed by #376's VBP0 fix
-- **Issue #376** (closed): vco_block LVS: VBP0/VDD_VCO short, pre-existing, unrelated to ring.py/buffer.py
-- **Issue #374** (closed): Dedup layout _Builder escape/jog_escape/rail_stub between vtoi_core.py and mirror.py
-- **Issue #372** (closed): [Part of #368] Fix vco_block buffer.py: Metal1 shorts + missing device-to-guard-ring straps
-- **Issue #371** (closed): [Part of #368] Fix vco_block ring.py: Metal1 shorts + missing device-to-guard-ring straps
-- **Issue #368** (closed): layout: root-cause and fix a real connectivity short found by vco_block's first LVS attempt (issue #367)
-- **Issue #367** (closed): layout: block-level LVS for the assembled VCO block (`vco_block.gds` vs `design/netlist/vco.spice`), reconciling the recorded cascade-B fold
-
-### 2026-09-10
-
-- **PR #369**: layout(vco): block-level LVS reference netlist + net-labelling fix (issue #367)
-
-### 2026-09-09
-
-- **PR #366**: layout: fix EN/ENB riser column short in cp_array (issue #359)
-- **PR #365**: layout: dedup shorted_pairs()/disconnected_nets() connectivity checks into _canvas.py (issue #364)
-- **PR #363**: fix: fail-loud KLayout version drift from LVS-evidence pin
-- **PR #362**: lock_detector: converge RiserLanes on xor2's dense riser graph
-- **PR #361**: layout: assemble the CP output stage — glue inverters, steering/dump switches (issue #321)
-- **PR #358**: layout: fold divider_chain's six-instance row into two rows (issue #344)
-- **PR #357**: refactor: consolidate duplicated v_wire() geometry helper into _canvas.py
-- **PR #356**: ci: install klayout pip wheel in checks job so gated tests actually run
-- **PR #355**: layout: remove dead m3_link() from pfd_cp/rowgen.py
-- **PR #354**: layout: VCO band mirror — 2-D common-centroid array for cascades A/C (issue #336)
-- **PR #351**: layout: CP N/P common-centroid array placement + bias branch (issue #320)
-- **PR #348**: layout: fix lock_detector's Metal1/Metal3 riser routing to eliminate cross-net shorts (issue #322)
-- **PR #346**: layout: pack divider_chain's top-level routing tracks, cut footprint 39% (issue #341)
-- **PR #345**: layout: add a geometric verification gate for the VCO block n-well ring
-- **PR #343**: layout: consolidate divider_chain/devgen.py's duplicated Canvas/_r into _canvas.py (issue #327)
-- **PR #342**: layout: assemble the divider_chain block, reconcile DIVIDER_LOCK (issue #310)
-- **PR #340**: refactor: consolidate duplicated pll_top geometry helpers into _canvas.py
-- **PR #338**: layout: div23_cell composite macro layout, 8 sub-cells / 60 transistors (issue #309)
-- **PR #337**: layout: fold the VCO band mirror into two banks + add the block-level n-well guard ring (issue #324)
-- **PR #335**: layout: cp_leg_n/cp_leg_p charge-pump unit-leg composite device layout (issue #319)
-- **PR #334**: sim/supply-sensitivity: dedup dend_at() into simenv_dend_at()
-- **PR #331**: layout: divider_chain row cells nand2/nand3/nor2/inv2x (issue #307)
-- **PR #330**: layout: dff_tg_3v3 composite flop layout, 6x inv_3v3 + 4x tgate_3v3 (issue #308)
-- **PR #328**: layout: consolidate duplicated Canvas/_r layout helper (issue #317)
-- **PR #326**: layout: dump-buffer isolated-n-well common-centroid layout (issue #302)
-- **PR #325**: layout: assemble the whole VCO block (5 sub-blocks, one guard ring, issue #293)
-- **PR #323**: layout: mirror-symmetric transistor-level PFD block layout
-- **Issue #364** (closed): Dedup shorted_pairs()/disconnected_nets() connectivity-check helpers into _canvas.py
-- **Issue #360** (closed): Local KLayout install newer than evidence (0.30.9 vs 0.28.16) produces false LVS mismatches
-- **Issue #359** (closed): cp_array (#320) shorts B0/B0B and B1/B1B/VDD/VSS: declutter_riser_x collapses two different nets onto one riser column
-- **Issue #353** (closed): Consolidate duplicated v_wire() geometry helper across pll_top submodules
-- **Issue #352** (closed): Remove dead m3_link() in pfd_cp/rowgen.py: superseded by pfd.py's own _draw_link()
-- **Issue #349** (closed): CI's headless checks job never installs klayout, so all @skipUnless(_HAVE_KLAYOUT) tests are skipped, not run
-- **Issue #347** (closed): lock_detector: RiserLanes' Metal1 conflict-repair doesn't converge on xor2's denser riser graph
-- **Issue #344** (closed): divider_chain: fold the six div23_cell row now that #341 packs routing tracks locally
-- **Issue #341** (closed): divider_chain block footprint is 0.2471 mm^2 (2634x94 um) — a 2.9x whole-chip area overrun; reduce it
-- **Issue #339** (closed): layout: no gate catches an n-well drawn over a block's own devices (DRC and connectivity both pass it)
-- **Issue #336** (closed): layout: VCO band mirror — 2-D common-centroid array for cascade C (the remaining area lever after #324's row fold)
-- **Issue #332** (closed): Consolidate duplicated bbox_union/_contact_positions/_via_square geometry helpers across pll_top submodules
-- **Issue #329** (closed): sim/supply-sensitivity: dedup dend_at() into simenv.sh
-- **Issue #327** (closed): Fourth duplicate Canvas/_r in divider_chain/devgen.py, not covered by #317
-- **Issue #324** (closed): layout: VCO block — fold single-row sub-blocks into multiple rows, add block-level n-well guard-ring band
-- **Issue #322** (closed): lock_detector layout: route_net()'s Metal3 risers short VDD to VSS (114 cross-net overlaps, invisible to DRC)
-- **Issue #321** (closed): [Parent #301] Part 3c: CP glue inverters + steering/dump switches + output-stage assembly
-- **Issue #320** (closed): [Parent #301] Part 3b: CP N/P common-centroid array placement + bias branch
-- **Issue #319** (closed): [Parent #301] Part 3a: CP N/P unit-leg composite device layout (cp_leg_n / cp_leg_p)
-- **Issue #317** (closed): Consolidate duplicated Canvas/_r layout helper across pll_top submodules
-- **Issue #310** (closed): [Parent #295] Part 5: Assemble divider_chain block, replace floorplan placeholder (depends on #309, #308; coordinate with #296)
-- **Issue #309** (closed): [Parent #295] Part 4: div23_cell composite macro layout (depends on #307, #308)
-- **Issue #308** (closed): [Parent #295] Part 3: dff_tg_3v3 composite flop layout (depends on #306)
-- **Issue #307** (closed): [Parent #295] Part 2: Remaining divider-chain leaf cells (nand2_3v3, nand3_3v3, nor2_3v3, inv2x_3v3) (depends on #306)
-- **Issue #302** (closed): [Parent #294] Part 4: Dump-buffer isolated-n-well common-centroid layout (depends on #299)
-- **Issue #300** (closed): [Parent #294] Part 2: PFD mirror-symmetric transistor-level layout (depends on #299)
-- **Issue #295** (closed): Layout: real transistor-level layout for the divider_chain block
-- **Issue #293** (closed): Layout: real transistor-level layout for the VCO block (ring + bias gen + band-select mirror + output buffer)
-
-### 2026-09-08
-
-- **PR #318**: layout: full-custom device-layout methodology proof (divider_chain inv_3v3/tgate_3v3, issue #306)
-- **PR #316**: layout: VCO bias-generator V-to-I core (13 transistors, issue #293)
-- **PR #315**: docs(sim): investigate 131 non-rail-excursion relock FAILs (#284)
-- **PR #314**: layout: ppolyf_u_3k poly-resistor primitive + VCO bias-generator resistors (#293)
-- **PR #313**: layout: VCO band-select mirror (common-centroid) + 3-stage output buffer
-- **PR #312**: layout: full-custom device-layout methodology proof (PFD/CP pfdcp_inv_3v3, issue #299)
-- **PR #311**: layout: real transistor-level layout for the lock_detector block
-- **PR #305**: layout: real transistor-level VCO ring block (5-stage ring + guard ring + decap)
-- **PR #298**: sim/vco-tuning-range: dedup run.sh's bundle_libs()/f_est() into common.sh
-- **PR #291**: test: dedup assert_contains() into test_helpers.sh
-- **PR #289**: layout: PLL floorplan record + block-placement GDS skeleton
-- **PR #288**: docs: cite the landed #13 closed-loop period-jitter grid
-- **PR #286**: docs: cite the landed #163 lock-time grid instead of the stale not-yet-taken gap
-- **PR #283**: spec: ratify spec/pll.md v1 with amendments, per DR-007
-- **Issue #306** (closed): [Parent #295] Part 1: Full-custom device-layout methodology + DRC/LVS proof (divider-chain inv_3v3 + tgate_3v3)
-- **Issue #304** (closed): Layout: real transistor-level layout for the VCO bias generator, band-select mirror, and output buffer
-- **Issue #299** (closed): [Parent #294] Part 1: Full-custom device-layout methodology + DRC/LVS proof (one representative PFD/CP leaf cell)
-- **Issue #296** (closed): Layout: real transistor-level layout for the lock_detector block
-- **Issue #290** (closed): sim/vco-tuning-range/testbench/run.sh duplicates common.sh's bundle_libs() and f_est() instead of sourcing it
-- **Issue #287** (closed): Dedup assert_contains(): test_simenv_ngspice_pin.sh vs test_simenv_run_deck_retried.sh have swapped argument order
-- **Issue #285** (closed): spec/pll.md's period-jitter row and Verification-owed table are stale against the already-landed closed-loop period-jitter grid
-- **Issue #284** (closed): sim/lock-time: 131 non-rail-excursion relock FAILs unattributed -- window-limited or genuine convergence defect?
-- **Issue #282** (closed): sim/CHARACTERIZATION.md and spec/pll.md's lock-time row are stale against the already-landed #163 cold-start grid
-- **Issue #17** (closed): Layout: floorplan (VCO isolation, supply routing, loop-filter cap, guard rings)
-- **Issue #13** (closed): Testbench: period jitter at transistor level, with ngspice methodology limits recorded
-- **Issue #1** (closed): Ratify the target spec
-
-### 2026-09-06
-
-- **PR #281**: refactor(sim): dedup supplies_of() across period-jitter, period-jitter-band-top, reference-spur
-- **PR #279**: sim: make the closed-loop ferr lock gate wrap-safe, and re-measure the two corners it falsely failed
-- **PR #278**: sim/period-jitter: close the fs and sf temperature x supply planes, completing the 45-point matrix
-- **PR #277**: sim/lib: dedup check_config.sh field/instance-line verification helpers
-- **PR #275**: sim/period-jitter: close the ff and ss temperature x supply planes
-- **PR #274**: fix: keep a per-point log-write failure from discarding a whole grid run
-- **PR #272**: fix: --check-env warns instead of OK on ngspice-47 (#153)
-- **PR #269**: sim: declare period-jitter at the 200 MHz top of the band, and report what its derivation already found (part of #237, #13)
-- **PR #267**: sim/period-jitter: open the temperature and supply axes (part of #237, #13)
-- **PR #266**: sim/harness: budget ngspice's internal threads against -j fan-out (part of #237)
-- **PR #265**: sim: extend period-jitter to the process-corner extremes (part of #237)
-- **Issue #280** (closed): refactor(sim): dedup supplies_of() across period-jitter, period-jitter-band-top, reference-spur
-- **Issue #276** (closed): Dedup check_config.sh boilerplate: reference-spur vs period-jitter-band-top
-- **Issue #273** (closed): sim/period-jitter: the ferr lock gate is not wrap-safe and fails two locked corners
-- **Issue #271** (closed): sim/harness: one failed per-corner log write discards every completed point of a grid run
-- **Issue #268** (closed): sim/harness: run_corners.py --check-env reports ngspice-47 as OK on a host where no closed-loop campaign can run (#153)
-- **Issue #264** (closed): Champion: Merge-Risk Hold Digest
-- **Issue #240** (closed): Champion: Merge-Risk Hold Digest
