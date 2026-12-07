@@ -988,7 +988,7 @@ Mark those measurements `optional` and an absent result becomes data:
 | Key | Meaning |
 |---|---|
 | `max_measured_points` | at most N points may produce this measurement — `0` is "this must never assert" |
-| `min_measured_points` | at least N points must produce it — "this must always assert" |; a minimum larger than the executed grid (a debugging subset) means "at every point that ran"
+| `min_measured_points` | at least N points must produce it — "this must always assert"; a minimum larger than the executed grid (a debugging subset) means "at every point that ran" |
 
 ### The deck's own waveform: `raw_files` (optional)
 
