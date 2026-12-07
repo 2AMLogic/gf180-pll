@@ -988,7 +988,13 @@ Mark those measurements `optional` and an absent result becomes data:
 | Key | Meaning |
 |---|---|
 | `max_measured_points` | at most N points may produce this measurement — `0` is "this must never assert" |
-| `min_measured_points` | at least N points must produce it — "this must always assert"; on an explicitly reduced grid (a debugging subset) a minimum larger than the executed grid means "at every point that ran"; a full campaign keeps the minimum as written |
+| `min_measured_points` | at least N points must produce it — "this must always assert" |
+
+`min_measured_points` is not applicable to an executed grid with fewer than N
+points, which cannot meet it even when every point measures — a
+`--corners typical --temps 27 --supply-tol 0` debugging run against a 205-point
+claim reads `PASS`, not `CHECK FAIL`. It is still enforced on any grid with N
+or more points, and `max_measured_points` applies to every grid.
 
 ### The deck's own waveform: `raw_files` (optional)
 

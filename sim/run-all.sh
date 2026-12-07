@@ -136,7 +136,15 @@ if [ -z "${DFF_JOIN}" ] || [ ! -e "${DFF_JOIN}" ]; then
 fi
 echo "=== divider-ratio-chain ==="
 supersedes_args "${SIM_SUPERSEDES_CHAIN:-}"
-run_harness divider-ratio-chain --join "dff=${DFF_JOIN}" ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"}
+# --check keeps the chain's smoke run fast: the two 200 MHz points (divide-by-4
+# and divide-by-64) exercise the DFF join, whereas the 10 MHz divide-by-64 point
+# alone exceeds the simulator timeout on some hosts. A full run keeps every point.
+CHAIN_SMOKE_ARGS=()
+if [ -n "${MODE}" ]; then
+  CHAIN_SMOKE_ARGS=(--axis point=f200n04,f200n64)
+fi
+run_harness divider-ratio-chain --join "dff=${DFF_JOIN}" \
+  ${CHAIN_SMOKE_ARGS[@]+"${CHAIN_SMOKE_ARGS[@]}"} ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"}
 echo
 echo "=== lock-detector ==="
 supersedes_args "${SIM_SUPERSEDES:-}"
