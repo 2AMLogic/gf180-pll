@@ -1303,6 +1303,19 @@ is unchanged by it. What DR-039 leaves in force for a reader of a batch-executed
   ngspice-46 image all six −40 °C points converge (DR-039, #680). The full
   288-point grid is #499's, not yet run.
 
+**The version-plus-re-pin question has since been measured at one row of the
+`output-range` grid**
+([#1176](https://github.com/2AMLogic/gf180-pll/issues/1176);
+[`sim/output-range/divergence-probe/README.md`](output-range/divergence-probe/README.md)).
+At `ff` / −40 °C / 2.97 V / `hi` of record `20261111-184929-73837b9`,
+switching open_pdks `c6d73a35…` ↔ `f6eeac7d…`, or the simulator init file,
+changes no printed number; the simulator build moves `vctrl_final` by
+−0.01 to +111 mV; and the rest of that row's divergence from its August
+baseline is reproduced to every printed digit by four nodes that connect to
+nothing in the loop. That is one row of one deck and bounds nothing else.
+What it says about the record's 5 mV row comparison is
+[#1180](https://github.com/2AMLogic/gf180-pll/issues/1180).
+
 **`sim/harness` is the convention for every new campaign — `sim/lib/simenv.sh`
 is legacy.** The interim shim and the campaigns still built on it remain the
 real, already-recorded evidence for their claims, but no new campaign should
