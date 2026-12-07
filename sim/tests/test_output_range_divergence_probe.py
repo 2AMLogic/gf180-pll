@@ -6,13 +6,15 @@ Rot this catches without a simulator run:
 - one of the identity classes the README's attribution rests on breaking,
   because a log was edited, dropped or renamed,
 - a deck composition or a DUT edit silently changing shape, so that a hybrid
-  cell's recorded checksum no longer re-derives from the committed sources.
+  cell's recorded checksum no longer re-derives from the committed sources,
+- a re-pin of `sim/pdk.json` making the committed logs unreadable (#1184).
 
 Runs in the harness unit-test suite: no PDK, no ngspice, no network.
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -164,7 +166,13 @@ def vctrl_final_of(log: Path) -> float:
     return float(probe.summarize(log.read_text())["vctrl_final"])
 
 
+#: an open_pdks revision no cell was ever run at: `sim/pdk.json` re-pinned (#1184)
+UNRELATED_PIN = "0123456789abcdef0123456789abcdef01234567"
+
+
 class ReadmeTables(unittest.TestCase):
+    module = probe
+
     def embedded(self, name):
         text = (PROBE_DIR / "README.md").read_text()
         begin, end = f"<!-- probe:{name} begin -->\n", f"<!-- probe:{name} end -->"
@@ -175,7 +183,7 @@ class ReadmeTables(unittest.TestCase):
     def generated(self, command):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(probe.main([command]), 0)
+            self.assertEqual(self.module.main([command]), 0)
         return out.getvalue().rstrip("\n")
 
     def test_both_tables_are_what_the_logs_generate(self):
@@ -188,6 +196,47 @@ class ReadmeTables(unittest.TestCase):
                   for block in self.generated("groups").split(", every printed number identical:")[1:]]
         for left, right in IDENTICAL:
             self.assertTrue(any({left, right} <= group for group in groups), (left, right))
+
+
+class UnrelatedLivePin(ReadmeTables):
+    """`probe.py` loaded with `sim/pdk.json` pinning a revision it does not know.
+
+    It inherits the README table tests: the committed logs name their own
+    pins, so what they print cannot depend on which revision is pinned
+    today. Only `run` needs the live pin, and refuses by name.
+    """
+
+    def setUp(self):
+        original = probe.pdk_mod.pinned_open_pdks
+        probe.pdk_mod.pinned_open_pdks = lambda: UNRELATED_PIN
+        self.addCleanup(setattr, probe.pdk_mod, "pinned_open_pdks", original)
+        self.module = _load("probe")
+
+    def test_run_refuses_naming_the_live_pin_and_the_supported_ones(self):
+        for backend in ("local", "batch"):
+            with self.subTest(backend=backend):
+                cell = "harness_47p1_f6eeac7d_wnflag_unpinned"
+                with self.assertRaises(SystemExit) as refused:
+                    self.module.main(["run", "--build", "47p1", "--pin", "f6eeac7d",
+                                      "--init", "wnflag", "--deck", "harness",
+                                      "--backend", backend, "--tag", "unpinned"])
+                message = str(refused.exception)
+                self.assertIn(f"sim/pdk.json pins open_pdks {UNRELATED_PIN}", message)
+                for name, sha in self.module.PINS.items():
+                    self.assertIn(f"{name} ({sha})", message)
+                self.assertFalse((probe.LOGS / f"{cell}.log").exists())
+
+
+class BatchCell(unittest.TestCase):
+    """The fleet carries the committed configuration only."""
+
+    def test_a_cell_at_the_old_pin_is_refused(self):
+        args = argparse.Namespace(backend="batch", pin="c6d73a35", init="wnflag", build="47p1")
+        with self.assertRaises(SystemExit) as refused:
+            probe.make_backend(args, probe.OLD_PIN_TREE, "f6eeac7d")
+        message = str(refused.exception)
+        self.assertIn("serves pin f6eeac7d", message)
+        self.assertIn("--pin c6d73a35", message)
 
 
 class DeckComposition(unittest.TestCase):

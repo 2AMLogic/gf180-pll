@@ -108,9 +108,6 @@ PINS = {
     "f6eeac7d": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "c6d73a35": "c6d73a35f524070e85faff4a6a9eef49553ebc2b",
 }
-#: The open_pdks revision sim/pdk.json pins, which is also the only tree the
-#: batch image carries.
-COMMITTED_PIN = next(name for name, sha in PINS.items() if sha == pdk_mod.pinned_open_pdks())
 OLD_PIN_TREE = Path(
     "~/.volare/volare/gf180mcu/versions"
     f"/{PINS['c6d73a35']}/gf180mcuD").expanduser()
@@ -430,20 +427,41 @@ def pdk_facts(pin: str, pdk_dir: Path) -> list[tuple[str, str]]:
     ]
 
 
-def make_backend(args: argparse.Namespace, pdk_dir: Path):
+def committed_pin() -> str:
+    """The ``PINS`` name of the open_pdks revision ``sim/pdk.json`` pins now.
+
+    Read by ``run`` alone: a cell at the committed pin is the ``~/.ciel`` tree
+    the harness checks against that file, and a batch cell runs on an image
+    carrying it. The committed logs name their own pins, so ``table`` and
+    ``groups`` never ask, and a re-pin of ``sim/pdk.json`` stops neither.
+    """
+    live = pdk_mod.pinned_open_pdks()
+    for name, sha in PINS.items():
+        if sha == live:
+            return name
+    raise SystemExit(
+        f"sim/pdk.json pins open_pdks {live}, not a revision this probe knows; "
+        f"a cell can be named for {', '.join(f'{name} ({sha})' for name, sha in sorted(PINS.items()))} "
+        "only. Check out a commit that pins one of these, or add the new pin to PINS.")
+
+
+def make_backend(args: argparse.Namespace, pdk_dir: Path, committed: str):
     """Where the deck runs: a local child process, or one job on the fleet.
 
     The fleet serves the committed configuration only -- its image carries
     the pinned open_pdks tree, stages the DR-040 init file and runs its own
     build -- so a batch cell is refused for any other pin, init or build
     rather than run in an environment other than the one its name claims.
+    ``committed`` is ``committed_pin()`` as ``run_cell`` read it before the
+    old pin's override was installed: read after, it would be the override,
+    and a batch cell at the old pin would pass.
     Every budget here is sized so one cell returns inside a few minutes.
     """
     if args.backend == "local":
         return execution.LocalBackend()
-    if (args.pin != COMMITTED_PIN or args.init != "wnflag" or args.build != "47p1"):
+    if (args.pin != committed or args.init != "wnflag" or args.build != "47p1"):
         raise SystemExit(
-            f"the batch backend serves pin {COMMITTED_PIN}, init wnflag and the "
+            f"the batch backend serves pin {committed}, init wnflag and the "
             f"image's build only; got --pin {args.pin} --init {args.init} "
             f"--build {args.build}")
     return batch.BatchBackend(
@@ -478,6 +496,7 @@ def batch_env_facts(rundir: Path, run: execution.DeckRun) -> list[tuple[str, str
 
 
 def run_cell(args: argparse.Namespace) -> int:
+    committed = committed_pin()
     if args.dangling and args.deck != "augusthf":
         raise SystemExit("--dangling applies to --deck augusthf only")
     edits = filter(None, [f"c2{args.c2}" if args.c2 else "",
@@ -503,7 +522,7 @@ def run_cell(args: argparse.Namespace) -> int:
         pdk_mod.pinned_open_pdks = lambda: PINS["c6d73a35"]
 
     siminit.INIT_BYTES = INITS[args.init].encode()
-    backend = make_backend(args, pdk_dir)
+    backend = make_backend(args, pdk_dir, committed)
 
     binary, binary_sha = real_binary(executable)
     facts: list[tuple[str, str]] = [
