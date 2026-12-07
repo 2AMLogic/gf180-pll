@@ -31,66 +31,13 @@
 # probed row, how far the simulator build moves it, and that four nodes
 # nothing connects to reproduce the whole deck effect.
 !sim/output-range/divergence-probe/logs/*.log
-# Same story for layout/'s DRC/LVS proof evidence (layout/README.md): the
-# captured deck stdout under layout/evidence/inv-tb-proof/ is the evidence,
-# not scratch output.
-!layout/evidence/inv-tb-proof/**/*.log
-# Same story again for the floorplan skeleton's DRC evidence (issue #17).
-!layout/evidence/floorplan-skeleton/**/*.log
-# Same story again for the VCO ring block's real-layout DRC evidence (issue #293).
-!layout/evidence/vco-layout/**/*.log
-# Same story again for the lock_detector block layout's DRC evidence (issue #296).
-!layout/evidence/lock-detector-layout/**/*.log
-# Same story again for the PFD/CP devgen methodology proof's DRC+LVS evidence (issue #299).
-!layout/evidence/pfdcp-inv-proof/**/*.log
-# Same story again for the PFD block layout's DRC evidence (issue #300).
-!layout/evidence/pfd-layout/**/*.log
-# Same story again for the cp_dumpbuf block layout's DRC evidence (issue #302).
-!layout/evidence/cp-dumpbuf-layout/**/*.log
-# Same story again for the dff_tg_3v3 composite layout's DRC+LVS evidence (issue #308).
-!layout/evidence/divider-dff-proof/**/*.log
-# Same story again for the divider_chain devgen proofs' DRC+LVS evidence
-# (issues #306, #307). #306's two directories predate this rule -- their logs
-# are already tracked, so they stayed committed without one; this pattern
-# makes the intent explicit for the whole family rather than relying on a
-# future `git add -f`.
-!layout/evidence/divider-inv-proof/**/*.log
-!layout/evidence/divider-tgate-proof/**/*.log
-!layout/evidence/divider-rowcells-proof/**/*.log
-# Same story again for the cp_leg_n/cp_leg_p composite layout's DRC+LVS
-# evidence (issue #319).
-!layout/evidence/cp-leg-proof/**/*.log
-# Same story again for the assembled divider_chain block layout's DRC+LVS
-# evidence (issue #310).
-!layout/evidence/divider-chain-layout/**/*.log
-# Same story again for the cp_array common-centroid N/P array + bias branch
-# layout's DRC evidence (issue #320).
-!layout/evidence/cp-array-proof/**/*.log
-# Same story again for the assembled CP output-stage block's DRC evidence and
-# its extracted-connectivity logs (issue #321).
-!layout/evidence/cp-layout/**/*.log
-# Same story again for the assembled complete cp block's DRC evidence and its
-# extracted-connectivity logs (issue #385).
-!layout/evidence/cp-block-layout/**/*.log
-# Same story again for the assembled pfd_cp top-level block's DRC evidence and
-# its extracted-connectivity logs (issue #386).
-!layout/evidence/pfd-cp-layout/**/*.log
-# Same story again for the standalone div23_cell macro's DRC+LVS evidence
-# (issue #308) -- this negation was missing even though drc-clean/ and
-# lvs-clean/ under this directory were already committed (force-added around
-# the gap); issue #675's drc-clean-offgrid/drc.stdout.log is the log that
-# exposed the omission.
-!layout/evidence/divider-div23-proof/**/*.log
-# Same story for the assembled pll_top's DRC evidence (issue #297).
-!layout/evidence/pll-top-layout/**/*.log
-# Same story again for the DR-043 --combine negative-control re-run's
-# DRC+LVS deck logs (issue #980) -- they are the committed record that the
-# prove() re-run really used the f6eeac7 runset with COMBINE on.
-!layout/evidence/inv-tb-combine-f6eeac7/**/*.log
-# Same story again for the option-B loop filter's stock variant-D DRC/LVS
-# evidence (issue #753, DR-042 Decision 4) -- the deck logs are the verdicts,
-# and layout/lib/check-layout-status-claims.sh grades them by name.
-!layout/evidence/loop-filter-optionB-variantD/**/*.log
+# Same story for layout/'s whole evidence tree (layout/README.md): every
+# captured deck log under layout/evidence/<directory>/ is the evidence, not
+# scratch output -- one rule for the family, so a new evidence directory
+# needs no line here. The scratch tree below it (the directory rule further
+# down) stays ignored: git cannot re-include a file under an excluded
+# directory.
+!layout/evidence/**/*.log
 __pycache__/
 .DS_Store
 

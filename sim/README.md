@@ -950,6 +950,11 @@ stay ignored. Anyone adding a new committed-evidence artifact type that collides
 with an ignore rule must extend that negation in the same narrow way — never by
 `git add -f`, which leaves the next run's logs silently untracked again.
 
+`layout/evidence/` is un-ignored as one tree: `!layout/evidence/**/*.log`
+covers every proof directory beneath it, so a new layout proof directory
+needs no new line (the scratch tree `layout/evidence/work/` stays ignored
+through its own directory rule).
+
 **Waveform rule.** When a waveform is itself the evidence — a lock
 transient, a control-line ripple trace, a startup sequence — do **not**
 commit the rawfile. Commit a **downsampled CSV of the specific signal(s)**
