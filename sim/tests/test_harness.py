@@ -2296,20 +2296,35 @@ class ChecksTests(unittest.TestCase):
         debugging subset of a large campaign) cannot be met by any run of that
         grid; it then requires the measurement at every point that ran."""
         spec = {"v": {"min_measured_points": 205}}
-        self.assertEqual(report.evaluate_checks(spec, self.results, self.summary), [])
+        self.assertEqual(
+            report.evaluate_checks(spec, self.results, self.summary, reduced_grid=True), []
+        )
         lost = self.results[:2] + [_StubResult("c", {})]
-        failures = report.evaluate_checks(spec, lost, report.summarize(lost, ["v"]))
+        failures = report.evaluate_checks(
+            spec, lost, report.summarize(lost, ["v"]), reduced_grid=True
+        )
         self.assertEqual([f["kind"] for f in failures], ["min_measured_points"])
         self.assertEqual(failures[0]["value"], 2)
         none = [_StubResult("a", {})]
-        failures = report.evaluate_checks(spec, none, report.summarize(none, ["v"]))
+        failures = report.evaluate_checks(
+            spec, none, report.summarize(none, ["v"]), reduced_grid=True
+        )
         self.assertEqual(len(failures), 1)
+
+    def test_impossible_min_measured_points_fails_a_full_grid(self):
+        """Negative control: without an explicitly reduced grid the manifest's
+        minimum is kept, so a full campaign cannot certify below it."""
+        spec = {"v": {"min_measured_points": 4}}  # grid has 3 points
+        failures = report.evaluate_checks(spec, self.results, self.summary)
+        self.assertEqual([f["kind"] for f in failures], ["min_measured_points"])
+        self.assertEqual((failures[0]["limit"], failures[0]["value"]), (4, 3))
 
     def test_min_measured_points_still_enforced_on_a_big_enough_grid(self):
         failures = report.evaluate_checks(
-            {"v": {"min_measured_points": 3}}, self.results[:2], report.summarize(self.results[:2], ["v"])
+            {"v": {"min_measured_points": 3}}, self.results[:2],
+            report.summarize(self.results[:2], ["v"]), reduced_grid=True,
         )
-        self.assertEqual(failures, [])  # grid of 2 < 3: every point measured
+        self.assertEqual(failures, [])  # reduced grid of 2 < 3: every point measured
         many = [_StubResult(str(i), {"v": 1.0} if i else {}) for i in range(5)]
         failures = report.evaluate_checks({"v": {"min_measured_points": 5}}, many, report.summarize(many, ["v"]))
         self.assertEqual(failures[0]["kind"], "min_measured_points")

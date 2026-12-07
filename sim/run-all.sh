@@ -42,15 +42,23 @@ MODE="${1:-}"
 run_harness() {
   local target="$1"
   shift
+  # Forward the worker cap only when the caller set one, so the harness keeps
+  # its own default otherwise (the devchar campaigns' previous behaviour).
+  local jobs_args=()
+  if [ -n "${SIM_JOBS:-}" ]; then
+    jobs_args=(-j "${SIM_JOBS}")
+  fi
   if [ -n "${MODE}" ]; then
     python3 "${HERE}/run_corners.py" "${target}" \
-      --corners typical --temps 27 --supply-tol 0 --no-write "$@"
+      --corners typical --temps 27 --supply-tol 0 --no-write \
+      ${jobs_args[@]+"${jobs_args[@]}"} "$@"
   else
     # A full grid is multi-unit by construction: honour KLT_SIM_BACKEND=batch
     # the way the superseded runners did (refuse a local fan-out unless
-    # SIM_ALLOW_LOCAL_GRID=1), and keep the SIM_JOBS worker cap.
+    # SIM_ALLOW_LOCAL_GRID=1).
     simenv_guard_local_grid multi "${target##*/}" || exit $?
-    python3 "${HERE}/run_corners.py" "${target}" -j "$(simenv_jobs)" "$@"
+    python3 "${HERE}/run_corners.py" "${target}" \
+      ${jobs_args[@]+"${jobs_args[@]}"} "$@"
   fi
 }
 
@@ -97,7 +105,8 @@ echo
 echo "=== divider-ratio-dff ==="
 supersedes_args "${SIM_SUPERSEDES_DFF:-}"
 DFF_LOG="$(mktemp)"
-trap 'rm -f "${DFF_LOG}"' EXIT
+DFF_COMMITTED=""
+trap 'rm -f "${DFF_LOG}" ${DFF_COMMITTED:+"${DFF_COMMITTED}"}' EXIT
 run_harness divider-ratio-dff ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"} | tee "${DFF_LOG}"
 echo
 echo "=== divider-ratio-cell ==="
@@ -107,11 +116,17 @@ echo
 # A committed manifest cannot name the record id a run joins against, so the
 # chain's join is passed here. Full mode: the setup/hold table THIS invocation's
 # dff step reported (never a glob, which would pick up a concurrent run's
-# table). --check: the newest COMMITTED table, so an untracked local run cannot
-# change the input.
+# table). --check: the newest table committed at HEAD, read from HEAD's blob
+# (not the index or working tree), so a staged addition, an untracked local
+# run or a local edit cannot change the input.
 if [ -n "${MODE}" ]; then
-  DFF_JOIN="$(git -C "${HERE}" ls-files -- 'divider-ratio-dff/corners/*/dff_setup_hold.csv' | sort | tail -n 1)"
-  [ -z "${DFF_JOIN}" ] || DFF_JOIN="${HERE}/${DFF_JOIN}"
+  DFF_JOIN="$(git -C "${HERE}" ls-tree -r --name-only HEAD -- divider-ratio-dff/corners/ \
+    | grep '/dff_setup_hold\.csv$' | sort | tail -n 1 || true)"
+  if [ -n "${DFF_JOIN}" ]; then
+    DFF_COMMITTED="$(mktemp)"
+    git -C "${HERE}" show "HEAD:./${DFF_JOIN}" >"${DFF_COMMITTED}"
+    DFF_JOIN="${DFF_COMMITTED}"
+  fi
 else
   DFF_JOIN="$(sed -n 's/^derived   : \(.*dff_setup_hold\.csv\)$/\1/p' "${DFF_LOG}" | tail -n 1)"
 fi

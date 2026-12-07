@@ -674,8 +674,15 @@ def evaluate_checks(
     checks: dict[str, dict],
     results: list[PointResult],
     summary: dict,
+    reduced_grid: bool = False,
 ) -> list[dict]:
-    """Return a list of check failures (empty list == everything passed)."""
+    """Return a list of check failures (empty list == everything passed).
+
+    ``reduced_grid`` is True only for an explicitly reduced run (a debugging
+    subset of the mandated matrix). It relaxes ``min_measured_points`` to
+    "measured at every point that ran"; a full campaign keeps the manifest's
+    minimum as written, so a minimum the full grid cannot meet fails.
+    """
     failures: list[dict] = []
     for name, spec in checks.items():
         low = spec.get("min")
@@ -717,12 +724,12 @@ def evaluate_checks(
         ):
             if limit is None:
                 continue
-            # A minimum larger than the executed grid cannot be met by any
-            # run of that grid (e.g. a --corners typical --temps 27
-            # --supply-tol 0 debugging subset of a 205-point campaign). It
-            # then means "measured at every point that ran", so a point that
-            # lost the measurement still fails.
-            if kind == "min_measured_points":
+            # On an explicitly reduced grid (e.g. --corners typical --temps
+            # 27 --supply-tol 0 of a 205-point campaign) a minimum larger
+            # than the executed grid cannot be met by any run of it. It then
+            # means "measured at every point that ran", so a point that lost
+            # the measurement still fails. A full campaign is never relaxed.
+            if kind == "min_measured_points" and reduced_grid:
                 limit = min(limit, len(results))
             violated = (
                 n_measured > limit
@@ -988,7 +995,10 @@ def build_record(
     measure_names = tb.measure_names
     optional_names = {n for n in measure_names if tb.is_optional(n)}
     summary = summarize(results, measure_names, optional_names)
-    failures = evaluate_checks(tb.checks, results, summary)
+    matrix = conformance if conformance is not None else matrix_conformance(tb, points)
+    failures = evaluate_checks(
+        tb.checks, results, summary, reduced_grid=not matrix.get("full", True)
+    )
     incomplete = False
     for table in derived_tables or ():
         if table.verdict in ("fail", "incomplete"):
@@ -1086,7 +1096,7 @@ def build_record(
         # The CLI may have already computed this (and folded in gaps only it
         # knows about, e.g. an axis narrowed by --axis); reuse it so the
         # record and the pre-run subset gate cannot disagree.
-        "matrix": conformance if conformance is not None else matrix_conformance(tb, points),
+        "matrix": matrix,
         "testbench": tb.provenance(),
         "environment": environment(
             pdk, ngspice, repo_root, git, execution=execution,
