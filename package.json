@@ -3,8 +3,6 @@
   "description": "Integer-N ring-oscillator PLL block on gf180mcu: design, simulation harness, and layout",
   "private": true,
   "scripts": {
-    "check:ci": "bash sim/selftest.sh",
-    "check:all": "bash sim/selftest.sh --require-pdk && ./design/netlist.sh --check-paths && ./design/netlist.sh --check",
-    "test": "python3 -m unittest discover -s sim/tests -t sim/tests"
+    "test": "bash sim/selftest.sh"
   }
 }
