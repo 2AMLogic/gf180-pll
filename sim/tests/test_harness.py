@@ -2291,6 +2291,29 @@ class ChecksTests(unittest.TestCase):
         failures = report.evaluate_checks({"v": {"min_spread_pct": 5.0}}, one, summary)
         self.assertEqual(failures, [])
 
+    def test_min_measured_points_larger_than_the_grid_means_every_point(self):
+        """A coverage minimum above the executed grid size (a nominal-corner
+        debugging subset of a large campaign) cannot be met by any run of that
+        grid; it then requires the measurement at every point that ran."""
+        spec = {"v": {"min_measured_points": 205}}
+        self.assertEqual(report.evaluate_checks(spec, self.results, self.summary), [])
+        lost = self.results[:2] + [_StubResult("c", {})]
+        failures = report.evaluate_checks(spec, lost, report.summarize(lost, ["v"]))
+        self.assertEqual([f["kind"] for f in failures], ["min_measured_points"])
+        self.assertEqual(failures[0]["value"], 2)
+        none = [_StubResult("a", {})]
+        failures = report.evaluate_checks(spec, none, report.summarize(none, ["v"]))
+        self.assertEqual(len(failures), 1)
+
+    def test_min_measured_points_still_enforced_on_a_big_enough_grid(self):
+        failures = report.evaluate_checks(
+            {"v": {"min_measured_points": 3}}, self.results[:2], report.summarize(self.results[:2], ["v"])
+        )
+        self.assertEqual(failures, [])  # grid of 2 < 3: every point measured
+        many = [_StubResult(str(i), {"v": 1.0} if i else {}) for i in range(5)]
+        failures = report.evaluate_checks({"v": {"min_measured_points": 5}}, many, report.summarize(many, ["v"]))
+        self.assertEqual(failures[0]["kind"], "min_measured_points")
+
     def test_passing_checks_produce_no_failures(self):
         self.assertEqual(
             report.evaluate_checks(

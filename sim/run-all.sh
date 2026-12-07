@@ -6,6 +6,8 @@
 #   ./run-all.sh --check    nominal corner of each campaign, printed to stdout,
 #                           nothing recorded -- the fast smoke test
 #   SIM_JOBS=4 ./run-all.sh cap parallelism
+#   SIM_SUPERSEDES_DFF|_CELL|_CHAIN=<id> (divider-ratio), SIM_SUPERSEDES=<id>
+#   (lock-detector), SIM_SUPERSEDES_NOTE=<why>  name the predecessor record
 #
 # This is NOT every campaign under sim/. The script predates sim/harness and
 # still covers only the campaigns listed below; the rest are run through
@@ -44,7 +46,27 @@ run_harness() {
     python3 "${HERE}/run_corners.py" "${target}" \
       --corners typical --temps 27 --supply-tol 0 --no-write "$@"
   else
-    python3 "${HERE}/run_corners.py" "${target}" "$@"
+    # A full grid is multi-unit by construction: honour KLT_SIM_BACKEND=batch
+    # the way the superseded runners did (refuse a local fan-out unless
+    # SIM_ALLOW_LOCAL_GRID=1), and keep the SIM_JOBS worker cap.
+    simenv_guard_local_grid multi "${target##*/}" || exit $?
+    python3 "${HERE}/run_corners.py" "${target}" -j "$(simenv_jobs)" "$@"
+  fi
+}
+
+# Explicit predecessor for a full-grid record, from the variables the
+# superseded runners documented: SIM_SUPERSEDES_{DFF,CELL,CHAIN} for the three
+# divider-ratio slugs, SIM_SUPERSEDES for lock-detector, qualified by
+# SIM_SUPERSEDES_NOTE. Sets SUPERSEDES_ARGS (empty under --check, which records
+# nothing, or when the variable is unset).
+supersedes_args() {
+  SUPERSEDES_ARGS=()
+  local id="${1:-}"
+  if [ -z "${MODE}" ] && [ -n "${id}" ]; then
+    SUPERSEDES_ARGS=(--supersedes "${id}")
+    if [ -n "${SIM_SUPERSEDES_NOTE:-}" ]; then
+      SUPERSEDES_ARGS+=(--supersedes-note "${SIM_SUPERSEDES_NOTE}")
+    fi
   fi
 }
 
@@ -73,28 +95,37 @@ echo
 # dff record's setup/hold table, so divider-ratio-dff runs before
 # divider-ratio-chain.
 echo "=== divider-ratio-dff ==="
-run_harness divider-ratio-dff
+supersedes_args "${SIM_SUPERSEDES_DFF:-}"
+DFF_LOG="$(mktemp)"
+trap 'rm -f "${DFF_LOG}"' EXIT
+run_harness divider-ratio-dff ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"} | tee "${DFF_LOG}"
 echo
 echo "=== divider-ratio-cell ==="
-run_harness divider-ratio-cell
+supersedes_args "${SIM_SUPERSEDES_CELL:-}"
+run_harness divider-ratio-cell ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"}
 echo
 # A committed manifest cannot name the record id a run joins against, so the
-# chain's join is passed here: the newest divider-ratio-dff record, which is
-# the one minted just above in full mode and the newest committed one under
-# --check.
-DFF_JOIN=""
-for csv in "${HERE}"/divider-ratio-dff/corners/*/dff_setup_hold.csv; do
-  if [ -e "${csv}" ]; then DFF_JOIN="${csv}"; fi
-done
-if [ -z "${DFF_JOIN}" ]; then
-  echo "run-all.sh: no divider-ratio-dff record under sim/divider-ratio-dff/corners/ for the chain to join" >&2
+# chain's join is passed here. Full mode: the setup/hold table THIS invocation's
+# dff step reported (never a glob, which would pick up a concurrent run's
+# table). --check: the newest COMMITTED table, so an untracked local run cannot
+# change the input.
+if [ -n "${MODE}" ]; then
+  DFF_JOIN="$(git -C "${HERE}" ls-files -- 'divider-ratio-dff/corners/*/dff_setup_hold.csv' | sort | tail -n 1)"
+  [ -z "${DFF_JOIN}" ] || DFF_JOIN="${HERE}/${DFF_JOIN}"
+else
+  DFF_JOIN="$(sed -n 's/^derived   : \(.*dff_setup_hold\.csv\)$/\1/p' "${DFF_LOG}" | tail -n 1)"
+fi
+if [ -z "${DFF_JOIN}" ] || [ ! -e "${DFF_JOIN}" ]; then
+  echo "run-all.sh: no divider-ratio-dff setup/hold table for the chain to join" >&2
   exit 1
 fi
 echo "=== divider-ratio-chain ==="
-run_harness divider-ratio-chain --join "dff=${DFF_JOIN}"
+supersedes_args "${SIM_SUPERSEDES_CHAIN:-}"
+run_harness divider-ratio-chain --join "dff=${DFF_JOIN}" ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"}
 echo
 echo "=== lock-detector ==="
-run_harness lock-detector
+supersedes_args "${SIM_SUPERSEDES:-}"
+run_harness lock-detector ${SUPERSEDES_ARGS[@]+"${SUPERSEDES_ARGS[@]}"}
 echo
 
 echo "All campaigns wired into this script are complete."

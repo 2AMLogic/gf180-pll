@@ -717,6 +717,13 @@ def evaluate_checks(
         ):
             if limit is None:
                 continue
+            # A minimum larger than the executed grid cannot be met by any
+            # run of that grid (e.g. a --corners typical --temps 27
+            # --supply-tol 0 debugging subset of a 205-point campaign). It
+            # then means "measured at every point that ran", so a point that
+            # lost the measurement still fails.
+            if kind == "min_measured_points":
+                limit = min(limit, len(results))
             violated = (
                 n_measured > limit
                 if kind == "max_measured_points"
