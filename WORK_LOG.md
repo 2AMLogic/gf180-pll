@@ -9,6 +9,10 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-07
+
+- **PR #1181**: test(output-range): probe one row's baseline divergence
+
 ### 2026-12-06
 
 - **Issue #878** (closed): sim: migrate output-range shell campaign to a harness manifest (after loop-dynamics pilot #741)
