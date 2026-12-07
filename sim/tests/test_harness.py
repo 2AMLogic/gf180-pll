@@ -2361,6 +2361,196 @@ class ChecksTests(unittest.TestCase):
         )
 
 
+#: 2 corners x 2 temperatures x 1 supply = 4 declared points.
+_FOUR_POINTS = {
+    "corners": ["typical", "ss"],
+    "temperatures_c": [27.0, 125.0],
+    "supply_tolerance": 0.0,
+}
+#: Blocks whose union is 6 points, not the 7 a per-block sum would count: the
+#: second block re-states a point the first already covers.
+_OVERLAPPING_BLOCKS = {
+    "sweeps": {
+        "n": {"points": {"n04": {"params": {"n": "4"}}, "n64": {"params": {"n": "64"}}}}
+    },
+    "grid": [
+        {
+            "description": "both moduli at the typical corner",
+            "corners": ["typical"],
+            "axes": {"n": ["n04", "n64"]},
+        },
+        {
+            "description": "the fast modulus at 27 C, every corner",
+            "temperatures_c": [27.0],
+            "axes": {"n": ["n04"]},
+        },
+        {
+            "description": "the slow modulus hot at the slow corner",
+            "corners": ["ss"],
+            "temperatures_c": [125.0],
+            "axes": {"n": ["n64"]},
+        },
+    ],
+}
+
+
+class CoverageMinimumLoadTests(ManifestFixture):
+    """``min_measured_points`` against the manifest's own declared grid (#1194).
+
+    At run time the check is not applicable to an executed grid with fewer
+    points than the limit (#1193) -- right for a ``--corners typical``
+    debugging run, but the predicate is the *executed* size. A manifest whose
+    minimum exceeds the grid it is declared on could therefore run its
+    complete campaign and publish PASS with the coverage check never applied.
+    The loader closes that: when a manifest declares a minimum it is compared
+    against the full declared grid (no CLI narrowing), and an unreachable one
+    is refused like any other malformed ``checks`` entry.
+    """
+
+    def _load(self, minimum: int, **manifest) -> testbench.Testbench:
+        spec = {
+            **_FOUR_POINTS,
+            "checks": {"vout": {"min_measured_points": minimum}},
+        }
+        spec.update(manifest)
+        return testbench.load(self.write(spec))
+
+    def _assertRejected(self, minimum: int, *fragments: str, **manifest):
+        with self.assertRaises(ValueError) as ctx:
+            self._load(minimum, **manifest)
+        message = str(ctx.exception)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+
+    def test_a_minimum_above_the_declared_grid_is_refused(self):
+        """The reproduction from the issue: a limit no complete campaign can
+        meet used to load, and then never applied."""
+        self._assertRejected(5, "tb.json", "'vout'", "min_measured_points=5", "4 point")
+
+    def test_a_minimum_equal_to_the_declared_grid_loads(self):
+        tb = self._load(4)
+        self.assertEqual(tb.checks, {"vout": {"min_measured_points": 4}})
+
+    def test_a_minimum_below_the_declared_grid_loads(self):
+        for minimum in (0, 1, 3):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(
+                    self._load(minimum).checks, {"vout": {"min_measured_points": minimum}}
+                )
+
+    def test_the_offending_measurement_is_named_when_several_declare_a_minimum(self):
+        spec = {
+            **_FOUR_POINTS,
+            "measure": {"vout": "v(out)", "vdd": "v(vdd)"},
+            "checks": {
+                "vout": {"min_measured_points": 4},
+                "vdd": {"min_measured_points": 5},
+            },
+        }
+        with self.assertRaises(ValueError) as ctx:
+            testbench.load(self.write(spec))
+        self.assertIn("checks['vdd']", str(ctx.exception))
+        self.assertIn("min_measured_points=5", str(ctx.exception))
+
+    def test_overlapping_grid_blocks_count_their_shared_point_once(self):
+        """The declared size is the union a run executes, so a limit that only
+        fits if a shared point is counted twice is still refused."""
+        self._assertRejected(7, "min_measured_points=7", "6 point", **_OVERLAPPING_BLOCKS)
+        grid = self._load(6, **_OVERLAPPING_BLOCKS).declared_grid()
+        self.assertEqual(
+            sorted(p.corner_id for p in grid),
+            [
+                "ss_125c_3.30v_n64",
+                "ss_27c_3.30v_n04",
+                "typical_125c_3.30v_n04",
+                "typical_125c_3.30v_n64",
+                "typical_27c_3.30v_n04",
+                "typical_27c_3.30v_n64",
+            ],
+        )
+
+    def test_the_declared_grid_is_what_an_unnarrowed_run_executes(self):
+        """A corner-set name expands and a repeated corner resolves once, as
+        in ``cli.run`` with no narrowing flags."""
+        tb = testbench.load(self.write({"corners": ["mos", "typical"]}))
+        grid = tb.declared_grid()
+        self.assertEqual(len(grid), 45)
+        self.assertEqual(len({p.corner_id for p in grid}), 45)
+
+    def test_a_narrowed_run_still_finds_a_reachable_minimum_inapplicable(self):
+        """#1193 is unchanged: the limit is held to the *declared* grid at load
+        time and to the *executed* grid at run time, so a subset run loads and
+        is exempt, while a complete run is still held to its minimum."""
+        tb = self._load(4)
+        subset = [
+            _StubResult("typical_27c_3.30v", {"vout": 1.0}),
+            _StubResult("typical_125c_3.30v", {"vout": 1.0}),
+        ]
+        summary = report.summarize(subset, ["vout"])
+        self.assertEqual(report.evaluate_checks(tb.checks, subset, summary), [])
+
+        complete = subset + [
+            _StubResult("ss_27c_3.30v", {"vout": 1.0}),
+            _StubResult("ss_125c_3.30v", {"vout": 1.0}),
+        ]
+        summary = report.summarize(complete, ["vout"])
+        self.assertEqual(report.evaluate_checks(tb.checks, complete, summary), [])
+
+        lost = complete[:3] + [_StubResult("ss_125c_3.30v", {})]
+        summary = report.summarize(lost, ["vout"])
+        self.assertEqual(
+            [
+                (f["kind"], f["limit"], f["value"], f["at"])
+                for f in report.evaluate_checks(tb.checks, lost, summary)
+            ],
+            [("min_measured_points", 4, 3, "grid")],
+        )
+
+    def test_the_grid_is_resolved_only_when_a_minimum_is_declared(self):
+        """A manifest with no ``min_measured_points`` loads exactly as before:
+        its corners are not resolved until a run asks for them, so an unknown
+        one still surfaces from the run rather than from the loader."""
+        unknown = {**_FOUR_POINTS, "corners": ["typical", "nope"]}
+        self.assertEqual(testbench.load(self.write(unknown)).checks, {})
+        with self.assertRaisesRegex(KeyError, "unknown corner 'nope'"):
+            self._load(1, corners=["typical", "nope"])
+
+    def test_cli_run_stops_before_any_reservation_or_backend(self):
+        path = self.write({**_FOUR_POINTS, "checks": {"vout": {"min_measured_points": 5}}})
+        with mock.patch.object(report, "reserve_record_id") as reserve, mock.patch.object(
+            runner, "run_grid"
+        ) as run_grid, mock.patch.object(cli, "find_pdk") as pdk, contextlib.redirect_stderr(
+            io.StringIO()
+        ) as err:
+            code = cli.main([str(path)])
+        self.assertEqual(code, cli.EXIT_ENVIRONMENT)
+        self.assertIn("min_measured_points=5", err.getvalue())
+        reserve.assert_not_called()
+        run_grid.assert_not_called()
+        pdk.assert_not_called()
+        self.assertEqual(list(self.root.glob("**/corners")), [])
+
+    def test_every_checked_in_manifest_declares_only_reachable_minimums(self):
+        """The rule must not turn a committed campaign into a load error: every
+        manifest under sim/ still loads, so every coverage minimum it declares
+        is at most the size of its own declared grid."""
+        manifests = sorted(SIM_DIR.glob("*/*/tb.json"))
+        self.assertTrue(manifests)
+        with_minimum = 0
+        for path in manifests:
+            with self.subTest(manifest=str(path.relative_to(SIM_DIR))):
+                tb = testbench.load(path)
+                minimums = [
+                    spec["min_measured_points"]
+                    for spec in tb.checks.values()
+                    if spec.get("min_measured_points") is not None
+                ]
+                if minimums:
+                    with_minimum += 1
+                    self.assertLessEqual(max(minimums), len(tb.declared_grid()))
+        self.assertGreater(with_minimum, 0)
+
+
 class RecordIdTests(unittest.TestCase):
     def test_record_id_matches_the_ratified_shape(self):
         """sim/README.md: <record-id> is <YYYYMMDD>-<HHMMSS>-<short-git-sha>."""
