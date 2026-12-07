@@ -2291,6 +2291,65 @@ class ChecksTests(unittest.TestCase):
         failures = report.evaluate_checks({"v": {"min_spread_pct": 5.0}}, one, summary)
         self.assertEqual(failures, [])
 
+    def test_min_measured_points_does_not_apply_to_a_grid_smaller_than_the_limit(self):
+        """A grid with fewer points than a min_measured_points limit cannot
+        satisfy it even when every point measures -- the 11-point
+        --corners typical --temps 27 --supply-tol 0 debugging form of a
+        campaign whose recorded coverage claim is 205 points. The check is
+        not applicable to such a grid rather than a failure of it, whether
+        the measurement fired at every point or only some."""
+        eleven = [_StubResult(f"c{i}", {"v": 1.0}) for i in range(11)]
+        summary = report.summarize(eleven, ["v"])
+        self.assertEqual(
+            report.evaluate_checks({"v": {"min_measured_points": 205}}, eleven, summary),
+            [],
+        )
+        partly = [_StubResult("a", {"v": 1.0}), _StubResult("b", {})]
+        summary = report.summarize(partly, ["v"])
+        self.assertEqual(
+            report.evaluate_checks({"v": {"min_measured_points": 3}}, partly, summary), []
+        )
+
+    def test_min_measured_points_still_fails_on_a_grid_large_enough_to_meet_it(self):
+        """The exemption is about the size of the grid, not the count: a grid
+        with at least as many points as the limit still has to produce the
+        measurement at every one of them."""
+        for corner_ids in (["a", "b", "c"], ["a", "b", "c", "d"]):
+            under = [
+                _StubResult(c, {"v": 1.0} if i < 2 else {})
+                for i, c in enumerate(corner_ids)
+            ]
+            summary = report.summarize(under, ["v"])
+            failures = report.evaluate_checks(
+                {"v": {"min_measured_points": 3}}, under, summary
+            )
+            self.assertEqual(
+                [(f["kind"], f["limit"], f["value"], f["at"]) for f in failures],
+                [("min_measured_points", 3, 2, "grid")],
+                corner_ids,
+            )
+            exact = [
+                _StubResult(c, {"v": 1.0} if i < 3 else {})
+                for i, c in enumerate(corner_ids)
+            ]
+            summary = report.summarize(exact, ["v"])
+            self.assertEqual(
+                report.evaluate_checks({"v": {"min_measured_points": 3}}, exact, summary),
+                [],
+                corner_ids,
+            )
+
+    def test_max_measured_points_is_not_exempted_on_a_small_grid(self):
+        small = [_StubResult("a", {"v": 1.0}), _StubResult("b", {"v": 1.0})]
+        summary = report.summarize(small, ["v"])
+        failures = report.evaluate_checks(
+            {"v": {"min_measured_points": 5, "max_measured_points": 1}}, small, summary
+        )
+        self.assertEqual(
+            [(f["kind"], f["limit"], f["value"], f["at"]) for f in failures],
+            [("max_measured_points", 1, 2, "grid")],
+        )
+
     def test_passing_checks_produce_no_failures(self):
         self.assertEqual(
             report.evaluate_checks(
