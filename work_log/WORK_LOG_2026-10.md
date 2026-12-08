@@ -2,6 +2,41 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-08
+
+- **PR #750**: docs: Addendum 5, wnflag alone reproduces the local full-transient result (#533)
+- **PR #747**: docs: pilot spur gap tracks the host init file in the full transient (Part of #533)
+- **PR #745**: docs: Linux x86 pin run of the DC-only deck; wnflag=1 isolates the latch-state split (#533)
+- **PR #743**: docs: claim-checker inventory for #699 (no checker safely consolidable)
+- **PR #742**: sim: pinned ngspice-46 DC-only check for the batch-vs-local state split (Part of #533)
+- **PR #738**: sim/harness: reject misspelled and invalid manifest acceptance checks
+- **PR #737**: sim/harness: bound batch transport commands and contain stage timeouts
+- **PR #736**: sim/harness: reject overflowing and malformed scalar measurement tokens
+- **PR #733**: fix(sim/harness): contain retained-waveform copy errors within the affected point
+- **Issue #699** (closed): Consolidate or retire the 14 prose-claim checker scripts (12.8k lines grading a 2.2k-line doc)
+- **Issue #735** (closed): sim/harness: reject misspelled and invalid manifest acceptance checks
+- **Issue #727** (closed): sim/harness: bound batch transport subprocesses and contain stage timeouts
+- **Issue #728** (closed): sim/harness: reject overflowing and malformed scalar measurement tokens
+- **Issue #712** (closed): sim/period-jitter: route the random-bound and in-band-bound grids through the harness execution backends instead of grid.sh + direct ngspice
+- **Issue #724** (closed): sim/harness: contain retained-waveform copy errors within the affected PVT point
+- **Issue #713** (closed): Auditor Capability Request: Python interpreter for local validation
+- **PR #730**: Record batch image ngspice-46 sign-off and wedge probe 6/6 (DR-039)
+- **PR #732**: sim/period-jitter: route runner deck execution and provenance through the harness (#712 step 1)
+- **PR #729**: docs(sim): active-solver check and controlled DC comparison for the #533 batch mismatch
+- **PR #723**: sim: capture batch executor environment; diagnose batch-vs-local divergence (#533)
+- **PR #721**: sim/harness: atomically reserve record ids before execution
+- **PR #719**: ci: run sim/lib simenv bash regression tests in the checks job
+- **PR #717**: sim: retain simulator diagnostics in timeout evidence logs
+- **PR #716**: sim: fail batch points when output collection fails, retaining partial outputs
+- **PR #711**: Consolidate duplicated devgen helpers into _canvas.py (#707)
+- **PR #710**: README: cut Status to a scannable table; move campaign narrative under sim/ and layout/ (#703)
+- **Issue #720** (closed): sim/harness: atomically reserve record IDs before execution to protect append-only evidence
+- **Issue #718** (closed): CI: run the sim/lib simenv bash regression tests (never wired in)
+- **Issue #715** (closed): sim: retain simulator diagnostics in timeout evidence logs
+- **Issue #714** (closed): sim: fail batch points when evidence collection fails, retaining partial outputs
+- **Issue #707** (closed): Consolidate duplicated devgen helpers (_connect_pads, well_tap, Device) into _canvas.py
+- **Issue #703** (closed): README: cut the 1,200-word Status wall to a scannable summary; move campaign narrative under sim/
+
 ### 2026-10-07
 
 - **PR #708**: Add CONTRIBUTING/SECURITY, fix issue templates and package metadata

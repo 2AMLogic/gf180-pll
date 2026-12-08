@@ -11,6 +11,12 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-07
 
+- **PR #1195**: fix(sim): reject a min_measured_points above the declared grid
+- **PR #1192**: fix(sim): run divider/lock-detector via the harness in run-all.sh
+- **PR #1193**: fix(sim): skip min_measured_points on a grid too small to meet it
+- **Issue #1194** (closed): sim/harness: a min_measured_points minimum larger than its own declared grid is silently inapplicable, so a complete campaign can publish PASS with the coverage check never applied
+- **Issue #1183** (closed): Remove sim/run-all.sh's loop over the SUPERSEDED divider-ratio / lock-detector runners: it mints records the harness records superseded, and names closed #44 as its fix
+- **Issue #1191** (closed): sim/harness: min_measured_points coverage checks fail every --no-write subset run, so lock-detector's nominal-corner debugging form exits 1
 - **PR #1189**: refactor(sim): replace the tightband1 reduction copies with a loader
 - **PR #1188**: chore: retire the stale CI-mirror scripts from package.json
 - **PR #1187**: chore: un-ignore layout evidence logs with one family rule
@@ -489,39 +495,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **PR #756**: docs: reconcile active-solver claim; reproduce wnflag DC split on ngspice-42 (Part of #533)
 - **PR #752**: docs: set wnflag=1 in the deck's .control block does not reproduce the local result (#533)
 - **Issue #748** (closed): Layout: physical loop-filter generator (MOS caps, MIM cap, poly resistors, ties)
-
-### 2026-10-08
-
-- **PR #750**: docs: Addendum 5, wnflag alone reproduces the local full-transient result (#533)
-- **PR #747**: docs: pilot spur gap tracks the host init file in the full transient (Part of #533)
-- **PR #745**: docs: Linux x86 pin run of the DC-only deck; wnflag=1 isolates the latch-state split (#533)
-- **PR #743**: docs: claim-checker inventory for #699 (no checker safely consolidable)
-- **PR #742**: sim: pinned ngspice-46 DC-only check for the batch-vs-local state split (Part of #533)
-- **PR #738**: sim/harness: reject misspelled and invalid manifest acceptance checks
-- **PR #737**: sim/harness: bound batch transport commands and contain stage timeouts
-- **PR #736**: sim/harness: reject overflowing and malformed scalar measurement tokens
-- **PR #733**: fix(sim/harness): contain retained-waveform copy errors within the affected point
-- **Issue #699** (closed): Consolidate or retire the 14 prose-claim checker scripts (12.8k lines grading a 2.2k-line doc)
-- **Issue #735** (closed): sim/harness: reject misspelled and invalid manifest acceptance checks
-- **Issue #727** (closed): sim/harness: bound batch transport subprocesses and contain stage timeouts
-- **Issue #728** (closed): sim/harness: reject overflowing and malformed scalar measurement tokens
-- **Issue #712** (closed): sim/period-jitter: route the random-bound and in-band-bound grids through the harness execution backends instead of grid.sh + direct ngspice
-- **Issue #724** (closed): sim/harness: contain retained-waveform copy errors within the affected PVT point
-- **Issue #713** (closed): Auditor Capability Request: Python interpreter for local validation
-- **PR #730**: Record batch image ngspice-46 sign-off and wedge probe 6/6 (DR-039)
-- **PR #732**: sim/period-jitter: route runner deck execution and provenance through the harness (#712 step 1)
-- **PR #729**: docs(sim): active-solver check and controlled DC comparison for the #533 batch mismatch
-- **PR #723**: sim: capture batch executor environment; diagnose batch-vs-local divergence (#533)
-- **PR #721**: sim/harness: atomically reserve record ids before execution
-- **PR #719**: ci: run sim/lib simenv bash regression tests in the checks job
-- **PR #717**: sim: retain simulator diagnostics in timeout evidence logs
-- **PR #716**: sim: fail batch points when output collection fails, retaining partial outputs
-- **PR #711**: Consolidate duplicated devgen helpers into _canvas.py (#707)
-- **PR #710**: README: cut Status to a scannable table; move campaign narrative under sim/ and layout/ (#703)
-- **Issue #720** (closed): sim/harness: atomically reserve record IDs before execution to protect append-only evidence
-- **Issue #718** (closed): CI: run the sim/lib simenv bash regression tests (never wired in)
-- **Issue #715** (closed): sim: retain simulator diagnostics in timeout evidence logs
-- **Issue #714** (closed): sim: fail batch points when evidence collection fails, retaining partial outputs
-- **Issue #707** (closed): Consolidate duplicated devgen helpers (_connect_pads, well_tap, Device) into _canvas.py
-- **Issue #703** (closed): README: cut the 1,200-word Status wall to a scannable summary; move campaign narrative under sim/
 
