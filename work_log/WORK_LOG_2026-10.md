@@ -2,6 +2,23 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-10
+
+- **PR #770**: layout(pll_top): klt erc supply-island run on the assembled top level (Part of #127)
+
+### 2026-10-09
+
+- **PR #764**: layout(vco): draw the 22 pF decap as real cap_nmos_03v3 devices (#759)
+- **Issue #759** (closed): VCO block: draw the 22 pF decap pair as device geometry instead of layer-(0,0) markers
+- **PR #763**: docs: describe top-level assembly as delivered by #297 (fixes closed-owner CI failure)
+- **Issue #762** (closed): Build/runtime failure on main: proposal tracks closed issue #297
+- **PR #760**: layout: assemble pll_top from the five real block layouts, with DRC and connectivity evidence
+- **Issue #297** (closed): Layout: assemble pll_top GDS from real per-block layouts, run full DRC, re-check #149/#18
+- **PR #754**: layout: physical loop-filter generator (MOS caps, MIM cap, poly resistors, ties) (#748)
+- **PR #756**: docs: reconcile active-solver claim; reproduce wnflag DC split on ngspice-42 (Part of #533)
+- **PR #752**: docs: set wnflag=1 in the deck's .control block does not reproduce the local result (#533)
+- **Issue #748** (closed): Layout: physical loop-filter generator (MOS caps, MIM cap, poly resistors, ties)
+
 ### 2026-10-08
 
 - **PR #750**: docs: Addendum 5, wnflag alone reproduces the local full-transient result (#533)
