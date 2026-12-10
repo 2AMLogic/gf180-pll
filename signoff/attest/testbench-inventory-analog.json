@@ -234,11 +234,11 @@
       "experiment": "output-range",
       "testbenches": [
         {
-          "content_hash": "sha256:1a2e965f0edf90f448419d39da574d303d9a5afe742840b0a007c1183735574d",
+          "content_hash": "sha256:29b45657437a14e6d72716fa6c8b29d7639b2177e2e3135df6b284210db48f9f",
           "path": "sim/output-range/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:efad34367eaf8efc0cf49b6d834a3e9ff6dddee79f33c0f4338dced99e399eba",
+          "content_hash": "sha256:0a809674a7eec8c88a83cefaf11524e270427befd6689835a975717b6e479de1",
           "path": "sim/output-range/testbench/tb.json"
         },
         {

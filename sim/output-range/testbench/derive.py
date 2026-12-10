@@ -15,6 +15,10 @@ The baseline is the UNION of two read-only records: 20260819-160843-4e32f91
 (which replaces that one row with a reproducible CAPPED outcome and carries a
 labelled control run at a +1e-7 V seed that does complete).
 
+The 5 mV vctrl_final comparison is applied only where both rows PASS (#1180);
+elsewhere the voltages and delta are reported ungraded.  Status, missing
+measurement, DN-guard, grid completeness and marginal-row checks are unchanged.
+
 Tolerances are proposals made before the run and are NOT widened here; a row that
 misses is reported as FAIL and makes the gate NO-GO.
 """
@@ -153,8 +157,18 @@ def _new_rows(run):
     return rows
 
 
-def _cmp(base, new, key, control):
-    """(verdict, note) for one row."""
+def vctrl_graded(ref, new):
+    """True when the 5 mV vctrl_final comparison applies: PASS in both rows.
+
+    On a row that does not lock, vctrl_final is the end-of-window sample of an
+    unfinished acquisition; it moves by hundreds of mV with simulator build and
+    netlist details outside the loop (#1176, #1180), so it cannot grade the
+    design.  It is still reported, with its delta, as diagnostic data."""
+    return ref["status"] == "PASS" and new["status"] == "PASS"
+
+
+def _compare(base, new, key, control):
+    """(verdict, note, vctrl_graded) for one row."""
     problems, note = [], ""
     if new is None:
         new = {"status": "ERROR", "vctrl": None, "guard": "ERROR", "dn": None}
@@ -172,12 +186,23 @@ def _cmp(base, new, key, control):
     if ref["vctrl"] is None or new["vctrl"] is None:
         if (ref["vctrl"] is None) != (new["vctrl"] is None):
             problems.append("vctrl_final presence")
-    elif abs(new["vctrl"] - ref["vctrl"]) > TOL_VCTRL_V:
+    graded = vctrl_graded(ref, new)
+    if graded and ref["vctrl"] is not None and new["vctrl"] is not None \
+            and abs(new["vctrl"] - ref["vctrl"]) > TOL_VCTRL_V:
         problems.append("vctrl_final")
     if new["guard"] != ref["guard"]:
         problems.append("DN guard")
-    return ("FAIL" if problems else ("documented" if note else "pass")), (
-        ("; ".join(problems) + ("; " if problems and note else "") + note) if (problems or note) else "")
+    verdict = "FAIL" if problems else ("documented" if note else "pass")
+    text = "; ".join(problems) + ("; " if problems and note else "") + note
+    if not graded and ref["vctrl"] is not None and new["vctrl"] is not None:
+        text += ("; " if text else "") + (
+            "vctrl_final ungraded (status %s/%s, not PASS/PASS; see #1180)" % (ref["status"], new["status"]))
+    return verdict, text, graded
+
+
+def _cmp(base, new, key, control):
+    """(verdict, note) for one row."""
+    return _compare(base, new, key, control)[:2]
 
 
 def _fmt(v):
@@ -192,7 +217,7 @@ def derive_tables(run):
     failing = []
     for key in sorted(base, key=lambda k: (k[3] != "hi", k[0], float(k[1]), float(k[2]))):
         b, n = base[key], new.get(key)
-        verdict, note = _cmp(b, n, key, control)
+        verdict, note, graded = _compare(b, n, key, control)
         counts[verdict] += 1
         label = "%s/%sC/%sV/%s" % key
         if verdict == "FAIL":
@@ -202,7 +227,7 @@ def derive_tables(run):
         cmp_rows.append((key[0], key[1], key[2], key[3],
                          b["status"], nv["status"],
                          _fmt(b["vctrl"]), _fmt(nv["vctrl"]),
-                         "N/A" if dv is None else "%+.2f" % (1e3 * dv), "%g mV" % (1e3 * TOL_VCTRL_V),
+                         "N/A" if dv is None else "%+.2f" % (1e3 * dv), "%g mV" % (1e3 * TOL_VCTRL_V) if graded else "ungraded",
                          _fmt(b["dn"]), _fmt(nv["dn"]), b["guard"], nv["guard"], verdict, note))
         vf = nv["vctrl"]
         result_rows.append((key[0], key[1], key[2], key[3],
@@ -237,7 +262,7 @@ def derive_tables(run):
             columns=("corner", "temp_c", "vdd_v", "edge", "status_base", "status_new", "vctrl_base_v",
                      "vctrl_new_v", "vctrl_delta_mv", "vctrl_tol", "dn_base_v", "dn_new_v",
                      "guard_base", "guard_new", "verdict", "note"),
-            notes=("tolerances: status exact; vctrl_final 5 mV absolute; DN-guard verdict exact; mean DN reported with its delta and graded by the guard verdict",
+            notes=("tolerances: status exact; vctrl_final 5 mV absolute on PASS/PASS pairs only (reported with its delta, tolerance column `ungraded`, otherwise); DN-guard verdict exact; mean DN reported with its delta and graded by the guard verdict",
                    "a missed row is reported, never widened"),
             rows=tuple(cmp_rows),
         ),
