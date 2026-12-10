@@ -9,6 +9,11 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-10
+
+- **PR #1197**: fix(output-range): grade vctrl_final only on PASS/PASS pairs
+- **Issue #1180** (closed): output-range: vctrl_final on rows that do not lock is set by netlist details outside the loop and by the simulator build; the 5 mV row comparison cannot grade it
+
 ### 2026-12-07
 
 - **PR #1195**: fix(sim): reject a min_measured_points above the declared grid
@@ -478,21 +483,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **Issue #776** (closed): Consolidate duplicated h_wire, snap_um, via1_stack, tap_strip helpers into _canvas.py
 - **PR #775**: refactor: dedupe claim-checker Python helpers into lib/checklib
 - **PR #777**: refactor: consolidate h_wire, snap_um, via1_stack and tap_strip into _canvas.py
-
-### 2026-10-10
-
-- **PR #770**: layout(pll_top): klt erc supply-island run on the assembled top level (Part of #127)
-
-### 2026-10-09
-
-- **PR #764**: layout(vco): draw the 22 pF decap as real cap_nmos_03v3 devices (#759)
-- **Issue #759** (closed): VCO block: draw the 22 pF decap pair as device geometry instead of layer-(0,0) markers
-- **PR #763**: docs: describe top-level assembly as delivered by #297 (fixes closed-owner CI failure)
-- **Issue #762** (closed): Build/runtime failure on main: proposal tracks closed issue #297
-- **PR #760**: layout: assemble pll_top from the five real block layouts, with DRC and connectivity evidence
-- **Issue #297** (closed): Layout: assemble pll_top GDS from real per-block layouts, run full DRC, re-check #149/#18
-- **PR #754**: layout: physical loop-filter generator (MOS caps, MIM cap, poly resistors, ties) (#748)
-- **PR #756**: docs: reconcile active-solver claim; reproduce wnflag DC split on ngspice-42 (Part of #533)
-- **PR #752**: docs: set wnflag=1 in the deck's .control block does not reproduce the local result (#533)
-- **Issue #748** (closed): Layout: physical loop-filter generator (MOS caps, MIM cap, poly resistors, ties)
 
