@@ -85,8 +85,8 @@ class Scoring(unittest.TestCase):
 
 
 class Comparison(unittest.TestCase):
-    base = {"status": "FAIL", "vctrl": 1.500, "dn": 0.03, "guard": "PASS"}
-    control = {"status": "FAIL", "vctrl": 1.4565, "dn": 0.0339, "guard": "PASS"}
+    base = {"status": "PASS", "vctrl": 1.500, "dn": 0.03, "guard": "PASS"}
+    control = {"status": "PASS", "vctrl": 1.4565, "dn": 0.0339, "guard": "PASS"}
     key = ("typical", "27", "3.30", "hi")
 
     def test_within_tolerance_passes(self):
@@ -100,7 +100,7 @@ class Comparison(unittest.TestCase):
         self.assertIn("vctrl_final", note)
 
     def test_status_flip_fails(self):
-        new = dict(self.base, status="PASS")
+        new = dict(self.base, status="FAIL")
         self.assertEqual(derive._cmp(self.base, new, self.key, self.control)[0], "FAIL")
 
     def test_missing_new_row_fails_unless_baseline_also_errored(self):
@@ -110,7 +110,7 @@ class Comparison(unittest.TestCase):
 
     def test_marginal_row_judged_against_control(self):
         capped = {"status": "CAPPED", "vctrl": None, "dn": None, "guard": "ERROR"}
-        new = {"status": "FAIL", "vctrl": 1.4570, "dn": 0.033, "guard": "PASS"}
+        new = {"status": "PASS", "vctrl": 1.4570, "dn": 0.033, "guard": "PASS"}
         v, note = derive._cmp(capped, new, derive.MARGINAL, self.control)
         self.assertEqual(v, "documented")
         self.assertIn("control", note)
