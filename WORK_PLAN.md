@@ -8,18 +8,19 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-10T01:13:53Z (snapshot; compare against live labels)_
+_Generated: 2026-12-19T20:43:57Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#1200**: Bump Repo Skills 0.27.8 -> 0.29.24 *(held: champion merge-risk hold)*
+- **#1201**: docs: record DR-042's measured evidence; ratification outstanding *(held: champion ratification hold)*
 
 ## Very Important
 
 `loom:very-important` (one counts per workspace); every stage takes these first.
 
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(held)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## Important
 
@@ -47,6 +48,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 - **#1015**: ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone
 
 ## PRs Awaiting Review
@@ -59,7 +61,8 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#1200**: Bump Repo Skills 0.27.8 -> 0.29.24 *(held: champion merge-risk hold)*
+- **#1201**: docs: record DR-042's measured evidence; ratification outstanding *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -71,7 +74,7 @@ Issues carrying `loom:curated`.
 - **#499**: sim: the Reference input contract (levels, edge rate, duty) is budget with no measurement and no owner — spec names a closed issue *(curated)* *(held)*
 - **#549**: sim: bound the batch-vs-pinned ngspice divergence with a cross-version overlap measurement on a shared operating point *(curated)* *(held)*
 - **#680**: sim: realign the batch job image to the ngspice-46 pin — it cannot converge sim/reference-input-contract's edge-rate variant, so #499's grid is unobtainable off-host *(curated)*
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)* *(held)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)*
 - **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) *(curated)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
 - **#1015**: ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone *(curated)*
@@ -88,14 +91,14 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 2 |
 | Very important | 1 |
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 13 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 11 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 0 |
+| Approved PRs awaiting merge | 2 |
 | Curated | 10 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |
