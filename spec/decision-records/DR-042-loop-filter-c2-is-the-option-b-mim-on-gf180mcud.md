@@ -1,10 +1,10 @@
 # DR-042: Loop-filter C2 becomes the option-B MIM (`cap_mim_2f0_m4m5_noshield`) on gf180mcuD
 
-- **Status**: proposed — ratified only by operator approval of the PR that carries it (the two-key ceremony in `spec/README.md`). Until then `design/` carries the change as *prepared*, not as ratified spec.
-- **Date**: 2026-10-17
-- **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753
+- **Status**: proposed — ratified only by operator approval of the PR that carries it (the two-key ceremony in `spec/README.md`). Until then `design/` carries the change as *prepared*, not as ratified spec. **Revised 2026-12-19** with the measured Decision 3 and Decision 4 evidence and submitted for that approval (operator ruling `d19-w3-f17`, recorded on #753); the revision leaves Decision 1, Decision 2 and the Decision 3 tolerances as written.
+- **Date**: 2026-10-17; revised 2026-12-19
+- **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753. The operator's ruling `r5-q43` (2026-11-04, #753) authorized the measurement campaign and its batch-fleet spend; the operator's ruling `d19-w3-f17` (2026-12-19, #753) accepted the off-pin Decision 4 run as recorded and returned this record for ratification. Ratification is the operator's approval of the PR that carries the 2026-12-19 revision.
 - **Supersedes (in part)**: DR-006 Decision 1, **the C2 device only**. DR-006 stays ratified and is not edited; everything in it other than the C2 device row is unchanged (see Decision 2).
-- **Evidence consumed**: `sim/devchar-passives/records/20260731-041345-833292f.md` and `sim/loop-dynamics/records/20260731-202550-82af5a9.md` (the option-A baseline); `layout/evidence/loop-filter-layout/PROOF.md` (#748; the recorded variant-D `MIMTM.3` violation and variant-D LVS mismatch that motivated this record).
+- **Evidence consumed**: `sim/devchar-passives/records/20260731-041345-833292f.md` and `sim/loop-dynamics/records/20260731-202550-82af5a9.md` (the option-A baseline); `layout/evidence/loop-filter-layout/PROOF.md` (#748; the recorded variant-D `MIMTM.3` violation and variant-D LVS mismatch that motivated this record). Added at the 2026-12-19 revision: `sim/devchar-passives/records/20261204-080655-79cf7a7.md` (Decision 3.1, clean tree); `sim/loop-dynamics/records/20261204-081022-9193341.md` (Decision 3.2); `sim/loop-dynamics/records/20261111-092132-343bafa.md` (the option-A harness control on ngspice-46); `layout/evidence/loop-filter-optionB-variantD/PROOF.md` (Decision 4, PR #1157); the rulings `r5-q43` and `d19-w3-f17`, and the campaign's pre-launch estimate and post-run cost record, all on #753.
 
 ## Context
 
@@ -21,6 +21,20 @@ ruling keeps the process target and moves the device.
 The ruling settles a **policy** question. It does not establish that the
 option-B device is electrically equivalent, that the Metal4/Metal5 layout
 passes physical verification, or that anything is signed off.
+
+**Revision of 2026-12-19.** The first two have since been tested — the
+device against the tolerances fixed below, the standalone layout against the
+stock decks — and the third still stands: nothing is signed off. Ruling
+`r5-q43` authorized the full measurement campaign and its batch-fleet spend on
+the conditions that the cheap physical checks run first, that the cost is
+recorded on #753 before and after the grid, and that a result which would
+change a spec row comes back as a decision record. Decisions 3 and 4 below
+are now measured (PR #1157 for Decision 4; PRs #1163 and #1170 for Decision
+3), every point and cell inside the tolerances fixed here before any was
+taken, so no spec row moves. Ruling `d19-w3-f17` accepted the Decision 4 run
+as recorded and returned this record for ratification. The revision is
+written as dated *Measured* blocks under Decisions 3 and 4 and a second dated
+column in Decision 5's table; the original text stays readable beside them.
 
 ## Decision
 
@@ -136,6 +150,73 @@ the baseline only, not against any option-B simulation. These remain
 uncertainties that Decision 3's measurements, Decision 4's checks and the
 post-layout work exist to close; none is asserted away here.
 
+*Measured (2026-12-19 revision).* Both comparisons are recorded, append-only,
+each stating which device it measured. Every point and cell is inside the
+tolerances fixed above before any option-B result existed.
+
+1. *Model/PVT comparison: met at every point.* Record
+   `sim/devchar-passives/records/20261204-080655-79cf7a7.md` (PR #1170; clean
+   tree at `79cf7a70`; batch backend; open_pdks `f6eeac7`). Both devices sit
+   in one deck at 31.4 × 31.4 µm, `m` = 1 — the `XCF5` instance line — over
+   the baseline's nine passive points (`typical` / `all-fast` / `all-slow` ×
+   −40 / 27 / 125 °C). `C2_B / C2_A` is **1.0 at 0.30, 1.65 and 3.30 V at all
+   nine points**, to the full precision the record prints (tolerance
+   1.00 ± 0.02), and the excess voltage coefficient is **0 at all nine**. C2
+   reads 1.992 pF at typical / 27 °C (1.793 pF at `all-fast`, 2.191 pF at
+   `all-slow`) by direct C–V. Decision 1's ≈ 2.02 pF typical and 1.81 … 2.22 pF
+   are DR-006's figures from the loop-dynamics fit of the drawn device, and
+   the option-B loop-dynamics record reproduces them at that precision; that
+   fit reads about 1.2 % above the direct C–V for option A as well, so the two
+   readings differ by the reduction, not by the device. The run's option-A
+   branch reproduces the recorded baseline's corner and temperature scaling
+   within that baseline's six-significant-digit precision (`baseline_anchor`).
+   This record supersedes `20261204-004749-3c1f60e`, the same grid taken
+   against a dirty working tree (PR #1163), which stays in place as history.
+2. *Loop dynamics: met at every cell.* Record
+   `sim/loop-dynamics/records/20261204-081022-9193341.md` (PR #1170; clean
+   tree at `9e43cdd2`; 99 batch jobs — 81 filter-impedance points and 18
+   whole-loop cross-check points; open_pdks `f6eeac7`) on the committed
+   option-B export `design/netlist/loop_filter.spice`, graded per cell against
+   the option-A baseline `20260731-202550-82af5a9`:
+   **(a)** every ratified limit holds as DR-006 Decisions 3–5 state it — under
+   Decision 5's trim rule all **35 rule-selected cells pass**, as in the
+   baseline, with minimum phase margin 47.41°, maximum `f_c/f_ref` 0.07718
+   (inside `f_ref/10`) and worst small-signal 1 % settling 71.05 µs;
+   **(b)** **no pass-to-fail and no fail-to-pass change** — the same 105 of
+   140 cells meet the phase-margin and crossover criteria and the same 120
+   the settling line; **(c)** largest phase-margin drop **0.005°** against
+   the 0.5° allowance and largest crossover deviation **0.0004 %** against
+   ±1 %. **0 of 140 cells outside tolerance.**
+3. *What the two results do not establish — retained limitations.*
+   - *Schematic-level only.* Item 1 compares model cards: the two cards are
+     textually identical apart from the name, so a ratio of 1.0 is what the
+     cards predict. The measurement records that prediction as a simulated
+     result at the drawn size. It says nothing about the Metal4/Metal5
+     layout's parasitics, which remain the post-layout open item in
+     Consequences.
+   - *Simulator attribution.* The baseline `20260731-202550-82af5a9` ran on
+     ngspice-46. The host that minted the option-B record reported ngspice-47
+     but ran no point itself: all 99 points executed off-host on the batch
+     backend, and none of the 99 AC logs identifies the executing version (the
+     record reads `Executing simulator: unattributed (99)`). The comparison is
+     therefore made twice — against that baseline, which mixes device and
+     simulator differences, and against the option-A harness control
+     `20261111-092132-343bafa`, which ran all 99 jobs on ngspice-46 through
+     the same harness — with 0 cells outside under both and the same 0.005°
+     and 0.0004 % maxima. Which simulator executed the option-B points is not
+     established by the record, and no split of the residual between device
+     and simulator is claimed here.
+   - *Small-signal, nominal skew.* Item 2 is a corner-matrix result with the
+     statistical switches off; it is not a Monte Carlo, and it carries no
+     layout.
+4. *Campaign record (ruling `r5-q43`).* The pre-launch estimate, about $5.50
+   for the two grids, was recorded on #753 before any launch. 108 batch jobs
+   completed, 9 and 99, at the pilot's observed rate of about $0.05 a job:
+   **$5.40 estimated**. The billed total is unavailable to the submitting
+   credential and no billed figure is claimed. An earlier capacity-limited
+   attempt (36 of 99 loop points, about $1.8 estimated) is accounted for
+   separately on #753. The 2026-12-19 revision launched no fleet jobs.
+
 **4. Physical verification is on the unmodified variant-D decks.** Required:
 standalone DRC and LVS of the option-B loop filter with the stock gf180mcuD
 decks (`mim_option=B`), recording the PDK version (the `ciel` revision), tool
@@ -148,14 +229,60 @@ Metal4/Metal5 drawing must also satisfy the connectivity checks in
 `layout/pll_top/loop_filter/netcheck.py` (plate-aware, with its negative
 controls), which this record's preparation extends to the option-B stack.
 
-**5. Preparation, measured validation and signoff are three separate states**,
-and this record claims only the first:
+*Measured (2026-12-19 revision).* The run is recorded in
+`layout/evidence/loop-filter-optionB-variantD/PROOF.md` (PR #1157, 2026-12-03),
+with the GDS, the reference and every deck file hashed in `hashes.txt` and
+every deck log beside it. The PDK is the pinned open_pdks `f6eeac7`, variant
+gf180mcuD, and no deck was patched.
 
-| State | Status at the time of this record |
-|---|---|
-| **Preparation** — this record, the schematic and regenerated netlist (`design/loop_filter.sch`, `design/netlist/loop_filter.spice`, `design/netlist/pll_top.spice`), the option-B drawing in the layout generator and its connectivity checks | done in the PR carrying this record |
-| **Measured validation** — Decision 3 (model/PVT, loop dynamics) and Decision 4 (unmodified variant-D DRC/LVS) | **pending**; no option-B measurement exists |
-| **Signoff / equivalence claim** — the substitution accepted as electrically and physically equivalent | **pending**; not claimed anywhere |
+- **Stock variant-D DRC: clean.** `drc-variant-D/`, deep mode with the
+  off-grid checks on: 176 decks including `MIM Capacitor Option B section`
+  (MIMTM.1–11), `DRC RESULT: SUCCESS (0 violations)`. The control
+  discriminates — the same deck on the committed option-A GDS
+  (`drc-variant-D-control-optionA/`) still reports `MIMTM.3` × 1.
+- **Stock variant-D LVS: match.** `lvs-variant-D/`:
+  `Congratulations! Netlists match.` on the reference as PR #796 wrote it,
+  once its MIM card names the class the runset extracts, `cap_mim_2f0fF`.
+  That class name is the one harness change the run needed
+  (`layout/pll_top/loop_filter/block.py: reference_netlist()`); the
+  schematic, both committed netlists, the device table and the GDS are
+  unchanged. The stock deck recognises the option-B MIM and extracts it on
+  the right nets (`C$5 VCTRL VSS 1.97192e-12 cap_mim_2f0fF A=985.96P
+  P=125.6U`), which settles the reference-spelling question Consequences
+  raised. Under `--combine` (DR-043) the comparison establishes the
+  end-to-end chain resistance and the capacitor totals; the chain's internal
+  links are established from the GDS by `netcheck.py`, which reports the
+  plate-aware connectivity OK.
+- **Negative controls: each mismatches.** The required opened-link control
+  (`lvs-variant-D-control-open-link/`) extracts the chain as two `L=214U`
+  resistors and mismatches. An opened VCTRL landing and a Via4 bridging the
+  MIM plates — the two faults the Metal4/Metal5 stack adds — mismatch too.
+  All three were re-run on hashed input (`replay/`).
+- **The engine is off the pin, and the operator accepted that.** Every deck
+  log was produced on KLayout **0.30.12**, not the 0.28.16 this repository
+  pins (`KNOWN_GOOD_KLAYOUT_VERSION` in `layout/harness/env.py`): no 0.28.16
+  binary exists on the capturing host (no GitHub release asset for that
+  version; conda-forge, Debian and Ubuntu never shipped it; building it needs
+  Qt development packages the host rules forbid installing). Operator ruling
+  `d19-w3-f17` (2026-12-19, #753) **accepts the documented 0.30.12 run
+  alongside that provenance note** as the Decision 4 evidence. **The verdicts
+  are not reproduced on 0.28.16, and this record does not claim they are.**
+  The logs stay listed in `OFF_PIN_DISCLOSED` in
+  `layout/lib/check-layout-status-claims.sh`, the pin is unchanged, and the
+  limitation stays stated in `PROOF.md`. The `loop_filter` cell's only on-pin
+  match log is still the #748 patched option-A diagnostic, which is not a
+  warrant for this run.
+
+**5. Preparation, measured validation and signoff are three separate states.**
+The original record claimed only the first. The table keeps that state beside
+the state at the 2026-12-19 revision, which records the second as measured and
+still does not claim the third:
+
+| State | Status at the original record (2026-10-17) | Status at the 2026-12-19 revision |
+|---|---|---|
+| **Preparation** — this record, the schematic and regenerated netlist (`design/loop_filter.sch`, `design/netlist/loop_filter.spice`, `design/netlist/pll_top.spice`), the option-B drawing in the layout generator and its connectivity checks | done in the PR carrying this record | done (PR #796); unchanged |
+| **Measured validation** — Decision 3 (model/PVT, loop dynamics) and Decision 4 (unmodified variant-D DRC/LVS) | **pending**; no option-B measurement exists | **measured.** Decision 3.1 and 3.2 met at every point and cell (records `20261204-080655-79cf7a7`, `20261204-081022-9193341`), with the limitations stated under Decision 3. Decision 4: DRC clean, LVS match, every control mismatches (`layout/evidence/loop-filter-optionB-variantD/`), on KLayout 0.30.12 — accepted off the pin by ruling `d19-w3-f17`, **not** reproduced on 0.28.16 |
+| **Signoff / equivalence claim** — the substitution accepted as electrically and physically equivalent | **pending**; not claimed anywhere | **pending; still not claimed.** Post-layout equivalence is unmeasured, and the assembled `pll_top` still contains the option-A filter (Consequences) |
 
 ## Alternatives considered
 
@@ -180,31 +307,58 @@ and this record claims only the first:
   explicit `--mim-option A` path solely so those committed artifacts, and the
   assembled `pll_top` layout built from them, stay reproducible (`layout/README.md`).
 - **The `sim/` testbenches that hard-code the option-A model name**
-  (`sim/devchar-passives`, `sim/loop-dynamics`) are not yet pointed at the
-  option-B device. Doing that, and running Decision 3, is the follow-up
-  measurement work.
+  (`sim/devchar-passives`, `sim/loop-dynamics`) are not rewritten for option
+  B, so the option-A baseline stays reproducible. *(2026-12-19: Decision 3 is
+  run and measured.)* `sim/devchar-passives` gained a second manifest,
+  `testbench-c2-optionb/`, that puts both MIM devices in one deck; the parent
+  manifest is unchanged and neither supersedes the other. `sim/loop-dynamics`
+  now composes the committed option-B export, and its
+  `dr042_cell_comparison` table grades every cell against Decision 3.2
+  (PR #1163). Records `20261204-080655-79cf7a7` and `20261204-081022-9193341`
+  are the measurements (PR #1170).
 - **The assembled `pll_top` layout still contains the option-A filter** and is
   therefore not consistent with `design/netlist/pll_top.spice` (which now
   names the option-B device). Re-assembling `pll_top` with the Metal4/Metal5
   loop filter, and the top-level routing and verification that implies, is
   follow-up work; the area row's status (DR-041) is not affected by this record.
+  *(Still open at the 2026-12-19 revision; it is the step before the formal
+  top-level DRC/LVS reports of #149 and the extracted re-run of #18.)*
 - **A Metal4/Metal5 plate pair changes the parasitics on `VCTRL`** (different
   dielectric stack and plate-to-substrate geometry). Like DR-006, this record
   is schematic-level for the filter's own parasitics; post-layout simulation
   remains separate follow-up work.
 - **The reference-netlist model name** for the option-B device in the LVS
-  reference (`layout/pll_top/loop_filter/block.py: reference_netlist()`) is
-  prepared by analogy with the option-A card and has not been run through the
-  deck; whether the stock reader needs a different spelling is one of the
-  things the Decision 4 run settles.
+  reference (`layout/pll_top/loop_filter/block.py: reference_netlist()`) was
+  prepared by analogy with the option-A card. *(Settled by the Decision 4 run,
+  PR #1157.)* The pinned runset extracts every 2 fF/µm² MIM as
+  `cap_mim_2f0fF` and compares classes by name, so the reference's MIM card
+  now carries that class, with a comment naming the schematic device. The
+  schematic, both committed netlists, the device table and the GDS still say
+  `cap_mim_2f0_m4m5_noshield`, and `layout/tests/test_loop_filter_layout.py`
+  still pins them to it.
 - If ratified, the DR-006 header gains a one-line pointer to this record; the
   body of DR-006 is not rewritten.
 - **The `spec/pll.md` as-built filter table C2 row is changed by this record.**
-  It now names `cap_mim_2f0_m4m5_noshield`; its capacitance cells remain the
-  option-A baseline from DR-006 pending Decision 3 (follow-up correction in
-  PR #796, merge commit `e04f9e84`).
+  It names `cap_mim_2f0_m4m5_noshield` (follow-up correction in PR #796, merge
+  commit `e04f9e84`); its capacitance cells remain the option-A baseline from
+  DR-006. *(2026-12-19.)* Decision 3.1 found the option-B device equal to
+  option A at the drawn size, and the option-B loop-dynamics record reproduces
+  the cells' figures at their printed precision (2.02 pF typical,
+  1.81 … 2.22 pF), so the cells stand as the recorded baseline and no number
+  has been edited for option B.
 - **Open item: post-layout equivalence evidence.** Decision 3.1's schematic-level
   `C2_B / C2_A` is 1.0 by construction (same nominal density, textually identical
-  model card), so it cannot show equivalence. Equivalence needs post-layout
-  evidence once the Metal4/Metal5 layout exists. This is open; it does not
-  reopen or relax any ratified tolerance.
+  model card) — and measured 1.0 on 2026-12-19 — so it cannot show equivalence.
+  Equivalence needs post-layout evidence, now that the Metal4/Metal5 layout
+  exists standalone; the assembled `pll_top` does not yet contain it. This is
+  open; it does not reopen or relax any ratified tolerance.
+- **The Decision 4 verdicts rest on an off-pin engine.** They were taken on
+  KLayout 0.30.12 because no 0.28.16 binary exists on the capturing host, and
+  ruling `d19-w3-f17` accepts them on that basis. The acceptance is of this
+  run as documented; `KNOWN_GOOD_KLAYOUT_VERSION` is unchanged, and the
+  verdicts are not reproduced on the pin.
+- **Ratification is the operator's, and it is outstanding.** Ruling `r5-q43`
+  authorized measurements and ruling `d19-w3-f17` returned this record for
+  ratification; neither ratified it. Under `spec/README.md` the operator's
+  approval of the PR that carries the 2026-12-19 revision is the ratifying
+  act. Until it is given, the record is not binding.

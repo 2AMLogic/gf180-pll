@@ -3,7 +3,8 @@
 gf180-pll is an integer-N ring-oscillator PLL for the `gf180mcuD` open PDK, built by agents in the
 open flow (xschem, ngspice, klayout-tools) with every claim backed by a committed evidence record.
 
-Status as of 2026-11-13, `main` @ `658a7fdf`.
+Status as of 2026-11-13, `main` @ `658a7fdf`. The option-B C2 entries (#753) were
+refreshed on 2026-12-19 at `66a41d20`; everything else is as of that pin.
 
 Every `#N` open/closed annotation on this page is as of that pin, not the forge today — re-check
 the forge before acting on one. State claims on this page are written one of two ways and no
@@ -21,7 +22,8 @@ This page says what comes next and why. It does not restate status: the machine 
 
 - **Spec.** `spec/pll.md` is ratified with amendments; Lock time (row 9) and Lock detector (row 16)
   are carved out and unratified. DR-037 (supply budget), DR-038 (output-band ceiling) and DR-042
-  (loop-filter C2 device) are `proposed`, not ratified.
+  (loop-filter C2 device) are `proposed`, not ratified. DR-042's measured evidence is in its
+  2026-12-19 revision, which awaits that approval.
 - **Simulation.** 108 evidence records across 27 campaigns (`sim/STATUS.md`). Closed-loop lock is
   not shown across PVT: `lock-time` passes 21/135 cold-start rows, `output-range` 0/45. Period
   jitter: deterministic part at 45/45 corners, random part bounded (DR-032, DR-033). Reference spur:
@@ -32,7 +34,10 @@ This page says what comes next and why. It does not restate status: the machine 
 - **Layout.** All four sub-blocks are drawn, DRC-clean and LVS-matched on the foundry decks
   (generated table in `layout/STATUS.md`). The assembled `pll_top` GDS is committed with one
   inherited DRC violation (`MIMTM.3` on the loop filter's C2), no top-level LVS, and 0.4078 mm²
-  against the ratified 0.30 mm² area row (DR-041 holds the row and records the miss).
+  against the ratified 0.30 mm² area row (DR-041 holds the row and records the miss). The
+  standalone option-B loop filter is DRC-clean and LVS-matched on the stock variant-D decks since
+  `44122d92` (KLayout 0.30.12, accepted off the pin on 2026-12-19); the committed assembly still
+  carries the option-A filter.
 - **PDK pin.** The repo is on open_pdks `f6eeac7` (#789). The records the reader-facing documents
   cite were measured under the previous pin and are being re-qualified (#790).
 - **T1 evidence ladder** (`klt signoff`, klayout-tools 0.9.2): **8 of 22 rows met** — items 1, 2, 9 and
@@ -42,7 +47,7 @@ This page says what comes next and why. It does not restate status: the machine 
 |---|---|---|
 | 1 Design sources | met | — |
 | 2 Layout | met | envelope pins the committed GDS by content hash plus the assembly generator and its geometry digest; the inherited `MIMTM.3` on C2 and the missing top-level LVS are items 3/4 (#753, #149), and a GDS change re-stales this row until re-attested |
-| 3 DRC clean | unmet | block-level clean report; `MIMTM.3` (#753, then #149) |
+| 3 DRC clean | unmet | block-level clean report; `MIMTM.3` on the committed assembly (the option-B filter is clean standalone since `44122d92`; re-assembly under #753, then #149) |
 | 4 LVS clean | unmet | top-level LVS has not run (#149) |
 | 5 Corner verification vs ratified spec | unmet | digital partition cites one `klt sim` envelope (divider-ratio-chain f200n33, 45/45, #1083) — row 3 covered at one divisor; still owed: the N=64 retiming margins (`timing_margin_missing`, #1090), the other campaigns' envelopes, and rows 9/16 unratified |
 | 6 Monte Carlo evidence | unmet (digital: N/A) | see `signoff/README.md`, "Item 6" — `klt yield` envelopes derived and cited from both MC campaigns (#1081, `signoff/yield/`); analog `unmet` / `undersized_sample` (n < 183/corner on the four budget terms — #1092 owns the draw-count raise; the VCO coverage citation grades `met`), digital `not_applicable` granted |
@@ -54,11 +59,18 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Now
 
-1. **Option-B C2: physical checks first (#753).** Run the unmodified variant-D DRC and LVS on the
-   option-B loop filter, with the opened-link control, before any grid is launched (DR-042 Decision
-   4; the ruling on #753 sets this order). *Done when* the DRC and LVS logs and an updated
-   `PROOF.md` are committed under `layout/evidence/loop-filter-layout/`, stating clean or naming
-   each violation. This is the item everything in layout signoff waits on.
+1. **Option-B C2: DR-042 before the operator (#753).** The measurement campaign ordered by
+   the ruling on #753 is complete. Stock variant-D DRC and LVS of the option-B loop filter,
+   with the opened-link control, merged as `44122d92` on 2026-12-03 (PR #1157, under
+   `layout/evidence/loop-filter-optionB-variantD/`); the nine-point option-B-versus-option-A
+   passive comparison and the 99-job loop-dynamics grid, both on a clean tree, merged as
+   `0d863bfe` on 2026-12-04 (PR #1170), all 140 cells inside DR-042's predeclared tolerances.
+   The operator's ruling of 2026-12-19 accepted the off-pin (KLayout 0.30.12)
+   physical-verification run as recorded and returned DR-042 for ratification; its
+   2026-12-19 revision carries the evidence. *Done when* the operator approves that record
+   under the two-key ceremony in `spec/README.md`. Open after it: re-assembling `pll_top`
+   with this filter (the committed assembly still carries the option-A filter and its
+   `MIMTM.3`) and post-layout equivalence.
 2. **Re-qualify the remaining record groups under `f6eeac7` (#826, #827, #828).** This item began
    as the device-characterization group (#825), which closed completed on 2026-11-14; what is
    live is the rest of #790's children — the VCO/output/charge-pump/PFD records (#826) first.
@@ -76,7 +88,9 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Next
 
-- **Formal block-level DRC and LVS reports for `pll_top` (#149)** — after #753 clears `MIMTM.3`.
+- **Formal block-level DRC and LVS reports for `pll_top` (#149)** — after #753's remainder:
+  DR-042's ratification and re-assembly of `pll_top` with the option-B filter (the committed
+  assembly still carries `MIMTM.3`; the option-B filter is clean standalone since `44122d92`).
   Done when both reports are committed and items 3 and 4 can be cited.
 - **Post-layout extracted re-run of the verification suite (#18)** — after #149. Done when
   extracted-netlist records sit beside their schematic baselines with deltas stated (item 7).
@@ -95,9 +109,10 @@ This page says what comes next and why. It does not restate status: the machine 
   their `ties[]` on the klt 0.9.2 box selectors and graded them, closed 2026-11-24 by PR #1095 —
   records in each cell's `erc-ties-20261121/`).
 - **`mc-cp-mismatch` harness migration (#879)** — after #878 is closed out.
-- **C2 electrical validation (#753, second stage)** — `devchar-passives` for the option-B MIM and
-  the 140-cell `loop-dynamics` grid, after stage one is clean and the simulator on the workers can
-  load this repo's decks.
+- **Option-B top-level reassembly and post-layout equivalence (#753 remainder)** — after DR-042
+  is ratified. The option-B filter is measured standalone (nine-point passive comparison and
+  99-job loop-dynamics grid, PR #1170, merged 2026-12-04); what is left is re-assembling
+  `pll_top` with it and the post-layout extracted comparison.
 - **200 MHz band-top campaigns (#503, #533)** — after #755 gives matching pilots on both backends.
   Done when each has a 45-point record.
 - **Reference input contract (#499)** — after #680.
@@ -140,7 +155,8 @@ This page says what comes next and why. It does not restate status: the machine 
 - **Operator decisions pending:** how #878 closes out given the NO-GO record; where the simulator
   init file is supplied (#755, DR-040); how the two band-top campaigns proceed after their pilots
   disagreed with the local run (#533, #503); the README chart source (#479).
-- **Ratification pending:** DR-037, DR-038 and DR-042 are `proposed`.
+- **Ratification pending:** DR-037, DR-038 and DR-042 are `proposed`; DR-042's evidence revision
+  of 2026-12-19 is before the operator.
 - **Held:** PR #739 (partial reference-input-contract record), PR #911, #861 (CodeQL flake).
 
 ## Not planned
