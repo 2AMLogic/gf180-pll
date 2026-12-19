@@ -161,7 +161,9 @@ layout/
                              (issue #753, DR-042 Decision 4): DRC clean, 0 violations (the option-A file still
                              reports MIMTM.3 there, kept as a control); LVS matched once the reference's MIM
                              card names the extractor's class; three negative controls mismatch. All on
-                             KLayout 0.30.12, off the pin -- the match is not reproduced on 0.28.16 -- see PROOF.md
+                             KLayout 0.30.12, off the pin -- the match is not reproduced on 0.28.16 -- see PROOF.md.
+                             The operator's ruling of 2026-12-19 accepts this run as recorded, with PROOF.md's
+                             no-0.28.16-binary provenance note; the pin itself is unchanged
     work/                    scratch re-run tree (git-ignored)
 ```
 
