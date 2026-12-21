@@ -73,7 +73,7 @@ the overlap DR-045 Decision 3 rests on.
 
 - Minting attempt: `python3 sim/run_corners.py reference-input-contract --backend batch --batch-apply -j 8 --timeout 900 --artifact-store --resume 20261221-053627-de47ed5` (capacity wait 600 s per launch), 81 minutes of wall clock on a fleet that was over its vCPU budget for part of the run (336 vCPU in use against 224 at 06:03 UTC).
 - All 288 declared points were executed. 286 carry `d_ref`; 2 do not — an electrical outcome (no third mid-rail `UP` crossing to time), not a job failure.
-- Every job of the record and of its two earlier attempts on this host collected an `ngspice.env`, and all 288 name one executor: `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`, solver `SPARSE 1.3`; 0 non-zero simulator exits, 0 timestep diagnostics, 283 distinct execution hosts.
+- Each of the 288 jobs represented in the record (31 replayed points and 257 freshly simulated points) supplied a collected `ngspice.env` naming one executor: `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`, solver `SPARSE 1.3`; 0 non-zero simulator exits, 0 timestep diagnostics, 283 distinct execution hosts.
 - The harness's own lines: 8 concurrent off-host job(s) dispatched through the `batch` execution backend (sim/harness/execution.py) -- the host that minted this record ran no ngspice of i … 288 point(s) across 254 named execution host(s) -- `ip-172-31-1-141` (1), `ip-172-31-1-71` (1), `ip-172-31-10-208` (1),  …
 - The minting attempt used `--artifact-store` for the 288 logs and `raw_measures.csv`. At minting, all 288 log copies matched the SHA-256 digests in the end-of-run manifest. The copies and three derived CSVs are in `sim/reference-input-contract/corners/20261221-053627-de47ed5/`.
 - The two missing manifests were generated under `manifests/artifacts/` in the minting workspace. The Builder session was `step-builder-680-1797831126` on `host-523c5da3`. [Builder lease for #680](https://github.com/2AMLogic/gf180-pll/issues/680#issuecomment-7902674088)
@@ -98,7 +98,9 @@ Accounting, read from the job store after the fact:
   reached `done`; **5** were uploaded but never launched (no `status.json`,
   no instance).
 - The killed submitter had collected **15** of the 18; **3** finished on the
-  fleet uncollected. All 18 ran on the executor tabulated above.
+  fleet uncollected. The build-identity table covers the 15 collected and
+  replayed points from this attempt. The three uncollected jobs are included
+  in the launch accounting.
 - Total spend: 18 single-core jobs of roughly one to two minutes each.
   Nothing was left running. The execution layer's reconcile step treats a
   prefix with no ledger record and no `status.json` as settled and does not
@@ -137,7 +139,7 @@ the pilot, including the three that finished uncollected.
   identity this note can offer; whether that date is the patched build is a
   question for the image's build record, not for a job's output.
 
-## Per-job table (every job of record 20261221-053627-de47ed5 and its earlier attempts)
+## Per-job table (288 jobs represented in record 20261221-053627-de47ed5)
 
 | point | job id | execution host | rc | timestep trouble | banner | solver |
 |---|---|---|---|---|---|---|
