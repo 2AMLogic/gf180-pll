@@ -4,10 +4,13 @@ gf180-pll is an integer-N ring-oscillator PLL for the `gf180mcuD` open PDK, buil
 open flow (xschem, ngspice, klayout-tools) with every claim backed by a committed evidence record.
 It is a canary: its second job is to file every tooling gap it hits against klayout-tools
 ([`README.md`](../README.md), "Why this is public"). The deliverable it is driving toward is T1
-(sim-validated) on the klayout-tools design-evidence ladder, meaning every row of
-[`signoff/tier-report.json`](../signoff/tier-report.json) graded `met` (8 of 22 today; tracker
-#127), on the way up the README's ladder: simulation-complete, then layout DRC/LVS-clean, then a
-shuttle seat, then measured silicon.
+(sim-validated) on the klayout-tools design-evidence ladder, meaning every applicable T1 row of
+[`signoff/tier-report.json`](../signoff/tier-report.json) graded `met` (tracker #127). Of the 22
+T1 rows today, 8 are `met`, 13 are `unmet` and one is `not_applicable`: digital item 6, exempt
+because none of that partition's ratified spec rows is statistical
+([`signoff/README.md`](../signoff/README.md), "Item 6 today"). The report's three other rows, one
+each for T2 to T4, are later rungs and not part of this goal. T1 is on the way up the README's
+ladder: simulation-complete, then layout DRC/LVS-clean, then a shuttle seat, then measured silicon.
 
 Status as of 2026-12-21, `main` @ `82990262`.
 
@@ -26,10 +29,12 @@ This page says what comes next and why. It does not restate status: the machine 
 ## Where it stands
 
 - **Spec.** `spec/pll.md` is ratified with amendments; Lock time (row 9) and Lock detector (row 16)
-  are carved out and unratified. Seven decision records are `proposed`, not ratified: DR-037
-  (supply budget), DR-038 (output-band ceiling), DR-040 (simulator init file), DR-041 (area row
-  held, miss recorded), DR-042 (loop-filter C2 device), DR-043 (LVS `--combine`) and DR-044
-  (reference-spur bound held, 200 MHz miss recorded).
+  are carved out and unratified. By their `Status` lines, 38 of the 44 decision records are
+  `proposed`, not ratified. This page names seven of the most recent, a selection and not the
+  full list: DR-037 (supply budget), DR-038 (output-band ceiling), DR-040 (simulator init file),
+  DR-041 (area row held, miss recorded), DR-042 (loop-filter C2 device), DR-043 (LVS `--combine`)
+  and DR-044 (reference-spur bound held, 200 MHz miss recorded). DR-039 and the 30 older
+  `proposed` records wait on ratification too.
 - **Simulation.** 144 evidence records across 29 campaigns (`sim/STATUS.md`). Closed-loop lock is
   not shown across PVT: `lock-time` passes 21/135 cold-start rows, `output-range` 0/45. Period
   jitter: deterministic part inside the 1.0 % line at 45/45 corners at both 150 MHz and 200 MHz,
@@ -49,7 +54,8 @@ This page says what comes next and why. It does not restate status: the machine 
   is done for device characterization (#825) and lock-detector/divider (#827); the ledgers
   `sim/REPIN-DELTAS-f6eeac7-*.md` list what is still owed under #826 and #828.
 - **T1 evidence ladder** (`klt signoff`, klayout-tools 0.9.2): **8 of 22 rows met** — items 1, 2,
-  9 and 10 on both partitions.
+  9 and 10 on both partitions. Of the other 14, 13 are unmet and one (digital item 6) is
+  `not_applicable`.
 
 | T1 item | Verdict | What is missing |
 |---|---|---|
@@ -81,8 +87,11 @@ This page says what comes next and why. It does not restate status: the machine 
    delta table.
 3. **Reference input contract (#680, then #499).** The full 288-point batch grid ran: 286
    points measured, 44 of 45 corners inside both bounds (PR #1205, open as of `82990262`, with
-   a draft DR-045). *Done when* the record lands and #680's unmet 288-point criterion has a
-   disposition; #499 follows.
+   a draft DR-045). As recorded on #680 on 2026-12-21, two of its criteria are unmet as run:
+   all 288 points measured (two points lack a delay measurement), and the six-point pilot
+   ahead of the grid (18 grid jobs were launched before the pilot, and 15 of those points were
+   reused in the record). *Done when* the record lands and the operator has disposed of both
+   the 286/288 measurement result and the pilot ordering. #499 may proceed only after both.
 4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
@@ -111,9 +120,15 @@ This page says what comes next and why. It does not restate status: the machine 
   the loop? Rows 9 and 16 stay unratified until measured. `sim/STATUS.md` also lists measurements
   left unowned when #399, #437 and #540 closed; they need refiling with a scope.
 - **Reference spur at 200 MHz.** DR-044 proposes holding the −55 dBc bound and recording the miss.
-  `sim/STATUS.md` names the disposition of the 11 missing corners as the open item.
-- **Area.** DR-041 holds the 0.30 mm² row and authorizes bounded compaction. Which levers from
-  `layout/evidence/pll-top-layout/area-feasibility/` are worth drawing to move 0.4078 mm²?
+  All 45 corners were measured and 11 of them are limit violations, not unmeasured points;
+  `sim/STATUS.md` names the disposition of those 11 misses as the open item.
+- **Area.** DR-041 holds the 0.30 mm² row, records 0.4078 mm² as unmet and authorized a bounded
+  feasibility study (Decision 3), not a layout change. The study ran (#792 closed on
+  2026-10-16): neither lever it tested, nor the two combined, reaches the row, and its best
+  assembled result is 0.3513 mm², 17.1 % over
+  ([`PROOF.md`](../layout/evidence/pll-top-layout/area-feasibility/PROOF.md)). It leaves two
+  routes it did not take: a re-floorplan outside those levers, or the separate decision record
+  DR-041 Decision 4 requires for any upward amendment. Either one needs a new authorization.
 - **Lock-detector trim on silicon.** DR-022 finds the trim rule executable only in simulation on
   this die; what observable would make it executable at test?
 - **Remaining campaigns as `klt sim` envelopes.** Item 5's pilot answered "migrate" (#1083,
@@ -125,9 +140,11 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Blocked and waiting
 
-- **Ratification pending (operator, two-key process in `spec/README.md`):** DR-037, DR-038,
-  DR-040, DR-041, DR-042, DR-043 and DR-044 are `proposed`. #986 stays open as the reminder to
-  refresh DR-038's evidence transcript in its ratification commit.
+- **Ratification pending (operator, two-key process in `spec/README.md`):** 38 of the 44
+  decision records were `proposed` as of `82990262`. The seven named under "Where it stands"
+  (DR-037, DR-038, DR-040, DR-041, DR-042, DR-043 and DR-044) are a selection, not the full
+  list. #986, open as of `82990262`, is the reminder to refresh DR-038's evidence transcript in
+  its ratification commit.
 - **`mc-cp-mismatch` harness migration (#879):** deferred behind the seeded-validation gate,
   which `output-range`'s NO-GO record did not clear (decision recorded on #879 on 2026-12-09,
   reversible by the operator).
@@ -154,8 +171,10 @@ This page says what comes next and why. It does not restate status: the machine 
    Should they be refiled, with what scope, and before or after layout signoff?
 3. Eleven of 45 corners miss the −55 dBc reference-spur line at 200 MHz. After DR-044 records the
    miss, is the follow-up a design change, a change to the ratified band, or neither for v1?
-4. The assembled block measures 0.4078 mm² against the 0.30 mm² row, and DR-041 authorizes bounded
-   compaction that no open issue owns. Is compaction scheduled, and before or after the option-B
-   reassembly?
+4. The assembled block measures 0.4078 mm² against the 0.30 mm² row. DR-041 authorized a bounded
+   feasibility study, not a layout change; that study (#792 closed on 2026-10-16) found that
+   neither tested lever, nor the two combined, reaches 0.30 mm². Is new layout work on area
+   authorized (the re-floorplan the study did not evaluate), and if so before or after the
+   option-B reassembly?
 5. Is a 5.0 V analog-rail variant in scope at all, or does the block stay 3.3 V-only against the
    Challenge #5 brief (#237)?
