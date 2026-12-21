@@ -972,11 +972,8 @@ class SupplySensitivityRepin(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.data, self.repin.build(self.STEADY, self.DYN, self.CAL))
         section = self._section()
-        missing = [ln for ln in result.stdout.splitlines()
-                   if ln.strip() and ln not in section]
-        self.assertEqual(missing[:3], [],
-                         "the section does not show the generator's output "
-                         f"({len(missing)} line(s) differ)")
+        start = section.index("the end of the section is that command's output.")
+        self.assertEqual(section[start + 1:], ["", *result.stdout.splitlines()])
 
     def test_the_steady_state_flips_at_the_frozen_bound_are_exactly_the_six_stated(self):
         self.assertEqual(
@@ -1018,7 +1015,7 @@ class SupplySensitivityRepin(unittest.TestCase):
         self.assertLess(abs(float(new_rows[("typical", "-40", "3.63", "x368")]["phi_b_s"])),
                         1e-9)
 
-    def test_the_lock_flag_follows_the_rule_selected_trim(self):
+    def test_the_flag_and_trim_both_change_at_the_reported_corners(self):
         crossings = {(c["corner"], c["old_verdict"], c["new_verdict"])
                      for c in self.data["steady"]["limit_crossings"]
                      if c["measurement"] == "lock_lvl_v"}
@@ -1038,8 +1035,7 @@ class SupplySensitivityRepin(unittest.TestCase):
         frozen = self.repin._header_params(
             self.EXP / "corners" / self.PREDECESSOR / "f100_typical_27c_3.30v.log")
         self.assertNotIn("ldt0_code", frozen)
-        self.assertIn("every `FAIL:lock` -> `PASS` flip below is this change",
-                      self._prose())
+        self.assertIn("these runs do not isolate the trim's contribution", self._prose())
 
     def test_the_two_entering_cells_are_moving_and_the_skew_is_what_moved(self):
         old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r
@@ -1068,8 +1064,22 @@ class SupplySensitivityRepin(unittest.TestCase):
             [("ff_27c_2.97v (base)", "FAIL:phi", "PASS", ""),
              ("ff_27c_2.97v (x368)", "FAIL:phi", "PASS", ""),
              ("typical_-40c_3.63v (base)", "PASS", "FAIL:phi", "")])
-        self.assertEqual(self.data["crossing_flips"],
-                         [("ff_27c_3.63v (base)", "confirmed", "moved", "")])
+        self.assertEqual(self.data["crossing_flips"], [])
+        self.assertEqual(self.data["crossing_missing_comparisons"], [{
+            "corner": "ff_27c_3.63v (base)", "old_code": 3, "new_code": 11,
+            "old": "measured", "new": "measured", "old_verdict": "confirmed", "new_verdict": "moved",
+        }])
+        for side in ("old", "new"):
+            crossing = self.data["crossing"][side]
+            self.assertEqual(int(crossing["ff_27c_3.63"]["trim_code"]), 11)
+            self.assertEqual(crossing["typical_-40c_3.63"]["effective_trim_code"], 7)
+
+    def test_both_grids_use_band_five_on_all_three_slow_cold_rails(self):
+        for record in (self.PREDECESSOR, self.STEADY):
+            bands = {(r["vdd_v"], r["band"]) for r in self._csv(record, "supply_steady")
+                     if r["bundle"] == "ss" and r["temp_c"] == "-40"}
+            self.assertEqual(bands, {("2.97", "5"), ("3.30", "5"), ("3.63", "5")}, record)
+        self.assertIn("except at `ss`, which used band 5 on all three rails", self._prose())
 
     def test_criterion_3_the_window_and_budget_2_did_not_move(self):
         data = self.data

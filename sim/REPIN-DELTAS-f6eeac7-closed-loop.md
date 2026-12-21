@@ -771,9 +771,11 @@ cited ids; the four it superseded (`20260831-220545-c19e066`,
 arithmetic records (`20260915-105055-2d6ab99`, `20260915-124108-49f539f`,
 `20260915-202323-62391c6`, `20260916-051708-8cedbba`, `20260925-044237-4ff4f65`
 and the DR-025 band-rule audit `20260925-090649-4422f1d`) re-read the
-predecessor's own logs and supersede nothing; the readings they are cited for
--- DR-012's settled grading, DR-021's window and Budget 2 counts -- are
-recomputed from the new grid below, by the tool that replays the old logs.
+predecessor's own logs. One has a partial supersession: `20260915-124108-49f539f`
+replaces the final Result paragraph's settling ranking and supporting comparison
+in `20260915-105055-2d6ab99` and corrects the dropped sign on the quoted
+`typical` phase. The tables below recompute DR-012's settled grading and
+DR-021's window and Budget 2 counts from the new grid.
 
 **Executing job per point.** One producing fleet job per phase log is
 recovered from the job outputs the harness collected on the minting host and
@@ -804,18 +806,24 @@ calibration is 17 minutes on the fleet.
   in the two design edits every closed-loop re-run here carries: `XCF5` moves
   to the option-B MIM (`m2m3_noshield` -> `m4m5_noshield`, DR-042, same
   31.4 µm x 31.4 µm `m=1` geometry) and `XLD` gains the `LDT0`-`LDT3` trim
-  ports (DR-014, DR-026). The deck keeps the nonlinear-moscap `m=` trigger of
+  ports relative to the full grid (DR-014). Relative to the trimmed subset,
+  the re-run connects the detector's MSB to `LDT3` (DR-026).
+  The deck keeps the nonlinear-moscap `m=` trigger of
   #153/#926 (4x `cap_nmos_03v3_b` in `loop_filter`, 2x `cap_nmos_03v3` in
   `vco`), so per #932 the movement below is **not attributable to the PDK
   alone**.
-- **Lock-detector window trim, the one configuration difference.** The full
-  grid `46b92f8` ran the untrimmed detector (effective code 0). The port
-  commands the rule-selected code at every point (`ss` 3, `fs` 6, `typical`
-  and `sf` 7, `ff` 11), as the trimmed subset `0f91a9b` did at its two cells
-  (7 and 11). The flag is therefore not compared like for like against the
-  full grid, and every `FAIL:lock` -> `PASS` flip below is this change.
-- **What did not change.** The band table is the frozen one -- band 6 at
-  −40 °C, band 5 at 125 °C, and at 27 °C band 5 except `ff`, which ran band 6
+- **Lock-detector window trim.** The full grid `46b92f8` ran the untrimmed
+  detector (effective code 0). The re-run delivers the rule-selected code at
+  each point (`ss` 3, `fs` 6, `typical` and `sf` 7, `ff` 11). The trimmed
+  subset `0f91a9b` commanded the same codes at its two cells. At `typical`
+  the detector received code 7 in both runs. At `ff` it received code 3 in
+  the subset and code 11 in the re-run. The subset's snapshot wires the MSB
+  to `net1`, and its 3.63 V log shows `ldt3` at the rail and `xdut.net1` at
+  0 V. DR-026 Decision 2 withdrew that observation as evidence for code 11.
+- **Frozen band table and warm start.** At −40 °C both grids used band 6
+  except at `ss`, which used band 5 on all three rails, including the 3.63 V
+  point that crosses 1 ns. At 125 °C all cells used band 5. At 27 °C all
+  used band 5 except `ff`, which used band 6
   (the retired mid-window heuristic; the rule-selected `ff`/27 °C band-5 cell
   remains owed exactly as DR-025 left it). The warm start is the same solve
   (`run.sh --one-vpre`'s two-point secant), and the calibration reproduces the
@@ -844,29 +852,30 @@ unit, `--no-write`, nothing minted. Its figures are quoted from that PR.
 | `phi_b` (ns) | 1.069 | 0.381 | 0.634 |
 | `ferr` | 1.58e-4 | 6.1e-5 | 9.60e-5 |
 | `p_tot` (mW) | 1.469 | 1.384 | 1.402 |
-| `vctrl_avg` (V) | 2.162 | 2.16186 | 2.162 |
+| `vctrl_avg` (V) | 2.16204 | 2.16186 | 2.16196 |
 
 - The static phase moved 0.69 ns between the predecessor and that overlap and
   0.25 ns between the overlap and this record, at a corner whose phase is
   still moving (0.31 ns across this record's late window). The control voltage
-  is unchanged to five digits in all three.
+  spans 0.18 mV across the three runs. All three round to 2.162 V.
 - One corner, and the overlap differs from the predecessor in the trim as well
   as in the PDK and the DUT, so it separates nothing cleanly. It says the
   movement at this corner is not the simulator's alone; it attributes no
   other cell.
 
-### Disposition: the lock flag follows the trim, two cells cross the bound, criterion 3 holds
+### Disposition of the lock-flag changes, static-phase crossings and criterion 3
 
 Routed to **#1206**; no limit is changed.
 
-- **The lock flag at six cells** (the like-for-like comparison, at the
-  predecessor's own 1.6 ns threshold). Four go `FAIL:lock` -> `PASS` because
-  the flag now asserts -- `ff`/27 °C/3.63 V (6.9 nV -> 3.63 V), `fs`/−40 °C/
+- **The lock flag at six cells**, at the predecessor's 1.6 ns threshold.
+  Four go `FAIL:lock` -> `PASS` because the flag now asserts -- `ff`/27 °C/3.63 V (6.9 nV -> 3.63 V), `fs`/−40 °C/
   3.30 V (0.615 -> 3.30 V), `typical`/−40 °C/3.63 V (2.924 -> 3.63 V),
-  `typical`/125 °C/3.30 V (1.775 -> 3.30 V) -- with the static phase at those
-  cells moved by at most 0.04 ns: the rule-selected trim. Two go `PASS` ->
-  `FAIL:phi` and lose the flag: `ss`/−40 °C/3.63 V (0.923 -> 1.899 ns) and
-  `typical`/27 °C/3.63 V (−0.942 -> +1.943 ns).
+  `typical`/125 °C/3.30 V (1.775 -> 3.30 V). Static phase at
+  these four cells changed by at most 0.04 ns. The assertions coincide with
+  the move from code 0 to the rule-selected trim. The PDK, simulator, host
+  and DUT also changed, so these runs do not isolate the trim's contribution.
+  Two cells go `PASS` -> `FAIL:phi` and lose the flag: `ss`/−40 °C/3.63 V
+  (0.923 -> 1.899 ns) and `typical`/27 °C/3.63 V (−0.942 -> +1.943 ns).
 - **Two cells enter the over-bound set at the ratified 1 ns bound and two
   leave.** 17 of 45 rows over it before and after, and DR-012's grading keeps
   its shape: **2 settled** (`ff`/27 °C/3.63 V 1.227 -> 1.244 ns and
@@ -880,13 +889,16 @@ Routed to **#1206**; no limit is changed.
   ±2.6e-4. The predecessor passed both at its 1.6 ns threshold and so never
   escalated them; the re-run replays the frozen escalation set, so no longer
   hold exists for them at this pin.
-- **Versus the trimmed subset `0f91a9b`** (same trim, ratified bound), three
+- **Versus the trimmed subset `0f91a9b`**, at the ratified bound, three
   rows move: `ff`/27 °C/2.97 V `FAIL:phi` -> `PASS` at both holds (1.601 ->
   −0.037 ns at 12 µs, both sides moving; 1.027 -> 0.957 ns at 36.8 µs) and
   `typical`/−40 °C/3.63 V `PASS` -> `FAIL:phi` at 12 µs (0.982 -> 1.011 ns;
-  inside the bound at 36.8 µs on both sides). DR-013's window-vs-offset
-  crossing at `ff`/27 °C/3.63 V reads `confirmed` before and **`moved`** now:
-  the flag asserts at 1.244 ns where it stayed low at 1.233 ns.
+  inside the bound at 36.8 µs on both sides). At `ff`/27 °C/3.63 V, both
+  DR-013 measurements used band 6. The subset measured a low flag at
+  1.233 ns with effective code 3 (`confirmed`). The re-run measured an
+  asserted flag at 1.244 ns with effective code 11 (`moved`). Only the
+  re-run measures the crossing at code 11. The rule-selected band-5
+  measurement remains open under DR-025.
 - **Criterion 3 is unchanged** at matching longest holds (the `xend` profile,
   its windows ending at 81.9 µs): `ff`/125 °C and `typical`/27 °C
   `stays-locked`; `ss`/−40 °C `end-plateau-unsettled`, `ferr_end`
@@ -1112,11 +1124,9 @@ None.
 
 None.
 
-**DR-013 crossing verdict flips**
+**DR-013 crossing verdict flips at matching effective trim codes**
 
-| corner | old verdict | new verdict |
-|---|---|---|
-| `ff_27c_3.63v (base)` | confirmed | moved |
+None.
 
 **Step/ramp verdict flips at matching longest holds**
 
@@ -1128,7 +1138,9 @@ None.
 
 **DR-013 corners without comparable crossing evidence**
 
-None.
+| corner and hold | old effective code | old evidence | new effective code | new evidence |
+|---|---|---|---|---|
+| `ff_27c_3.63v (base)` | 3 | confirmed | 11 | moved |
 
 **Step/ramp corners without comparable longest-hold evidence**
 

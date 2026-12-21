@@ -917,9 +917,11 @@ class TestLedgerComparisonTool(unittest.TestCase):
         ff = next(p for p in trimmed if p.corner_id == "f100_ff_27c_3.63v")
         ff.measurements["lock_lvl"] = ff.vdd
         trimmed_tables = steady.derive_tables(_run_view(trimmed, _ld_join()))
-        new["window_crossing"] = _rows(_table(trimmed_tables, "window_crossing"))
+        for name in ("window_crossing", "supply_steady"):
+            new[name] = _rows(_table(trimmed_tables, name))
         with patch.object(repin, "new_tables", side_effect=[new, {"supply_dynamic": []}]):
-            data = repin.build("steady", "dynamic", "cal")
+            # Change the flag with the original wiring and log-derived trim on both sides.
+            data = repin.build(FROZEN_TRIMMED, "dynamic", "cal")
         self.assertEqual(data["inside_window_flips"], [("typical_27c", "yes", "no", "")])
         self.assertEqual(data["budget2_flips"], [("typical_27c", "no", "yes", "")])
         self.assertEqual(data["crossing_flips"], [("ff_27c_3.63v (base)", "confirmed", "moved", "")])
@@ -978,10 +980,15 @@ class TestLedgerComparisonTool(unittest.TestCase):
         self.assertEqual(data["dyn_best"]["typical_27c"]["flag_hi"], "unknown")
         self.assertEqual(data["crossing_flips"], [])
         self.assertEqual(data["crossing_missing_comparisons"],
-                         [{"corner": "typical_-40c_3.63v (x368)", "old": "measured", "new": "incomplete"}])
+                         [{"corner": "ff_27c_3.63v (base)", "old_code": 3, "new_code": None,
+                           "old": "measured", "new": "measured",
+                           "old_verdict": "confirmed", "new_verdict": "confirmed"},
+                          {"corner": "typical_-40c_3.63v (x368)", "old_code": 7, "new_code": None,
+                           "old": "measured", "new": "incomplete",
+                           "old_verdict": "confirmed", "new_verdict": "incomplete"}])
         md = repin.markdown(data)
         self.assertEqual(md.count("| measured | incomplete-trace |"), 3)
-        self.assertIn("| `typical_-40c_3.63v (x368)` | measured | incomplete |", md)
+        self.assertIn("| `typical_-40c_3.63v (x368)` | 7 | confirmed | unknown | incomplete |", md)
 
     def test_only_measured_plateau_changes_flip_in_a_partially_measured_record(self):
         points = [_legacy_point(log, DYN_NAMES, {"prof": "xend"}) for log in _legacy_logs(FROZEN, "dynend_*.log")]
