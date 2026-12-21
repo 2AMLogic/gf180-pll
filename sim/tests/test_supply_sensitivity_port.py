@@ -186,6 +186,10 @@ class TestOperatingPointTable(unittest.TestCase):
             (exp / "corners").symlink_to(CORNERS, target_is_directory=True)
             for source in (TB, EXP / "testbench-dyn", EXP / "testbench-vpre"):
                 shutil.copytree(source, exp / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+            # The successor manifests land with the grid records; the fixture
+            # is a checkout without them, so the static manifests must suffice.
+            for folder in ("testbench", "testbench-dyn"):
+                (exp / folder / "tb.json").unlink(missing_ok=True)
             cal = exp / "vctrl_cal.csv"
             with cal.open("w", newline="") as handle:
                 writer = csv.writer(handle)

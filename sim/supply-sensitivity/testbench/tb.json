@@ -1,0 +1,2756 @@
+{
+  "name": "supply-sensitivity",
+  "description": "Steady-state supply sensitivity on the 100 MHz PVT grid, with 50 MHz power-split points and the frozen settling escalations.",
+  "claim": "#14 criteria 1, 2 and 4: supply sensitivity of the locked frequency, static phase, control voltage and power.",
+  "methodology": [
+    "Start at the per-point voltage solved by testbench-vpre. Replay the frozen band codes and apply the rule-selected lock-detector trim.",
+    "The derived tables score the steady lock criteria at both the ratified and frozen phase bounds, measure Budget 2 over the supply rails, and report the power split and lock-window crossings."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-13",
+    "vntol=1e-6"
+  ],
+  "netlist": "tb_supply_lock_batch.sp",
+  "params": {
+    "tstep": "20n",
+    "tmax": "100p",
+    "rforce": "1e15"
+  },
+  "analyses": [
+    "tran {tstep} {tstop} 0 {tmax}"
+  ],
+  "raw_measures": {
+    "phi_a": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=1 td='ta'"
+    },
+    "phi_b": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=1 td='tb'"
+    },
+    "dphi": {
+      "analysis": "tran",
+      "expr": "param='phi_b-phi_a'"
+    },
+    "ferr": {
+      "analysis": "tran",
+      "expr": "param='-(phi_b-phi_a)/(tb-ta)'"
+    },
+    "tup_r1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tup_f1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb'",
+      "optional": true
+    },
+    "tdn_r1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tdn_f1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb'",
+      "optional": true
+    },
+    "wup1": {
+      "analysis": "tran",
+      "expr": "param='tup_f1-tup_r1'",
+      "optional": true
+    },
+    "wdn1": {
+      "analysis": "tran",
+      "expr": "param='tdn_f1-tdn_r1'",
+      "optional": true
+    },
+    "skew1": {
+      "analysis": "tran",
+      "expr": "param='(tup_f1-tup_r1)-(tdn_f1-tdn_r1)'",
+      "optional": true
+    },
+    "tup_r2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tup_f2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tdn_r2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tdn_f2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "skew2": {
+      "analysis": "tran",
+      "expr": "param='(tup_f2-tup_r2)-(tdn_f2-tdn_r2)'",
+      "optional": true
+    },
+    "tup_r3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tup_f3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tdn_r3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tdn_f3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "skew3": {
+      "analysis": "tran",
+      "expr": "param='(tup_f3-tup_r3)-(tdn_f3-tdn_r3)'",
+      "optional": true
+    },
+    "tclkn": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='vdd_val/2' rise=1 td='tb' targ v(clk) val='vdd_val/2' rise=101 td='tb'"
+    },
+    "fout": {
+      "analysis": "tran",
+      "expr": "param='100/tclkn'"
+    },
+    "tfb20": {
+      "analysis": "tran",
+      "expr": "trig v(fb) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=11 td='tb'"
+    },
+    "ffb": {
+      "analysis": "tran",
+      "expr": "param='10/tfb20'"
+    },
+    "nmeas": {
+      "analysis": "tran",
+      "expr": "param='fout/ffb'"
+    },
+    "vctrl_avg": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='ta' to='tstop'"
+    },
+    "vctrl_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='tb' to='tstop'"
+    },
+    "vctrl_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='tb' to='tstop'"
+    },
+    "vctrl_a": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='ta'"
+    },
+    "vctrl_b": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='tb'"
+    },
+    "lock_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='tb' to='tstop'"
+    },
+    "i_core": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='ta' to='tstop'"
+    },
+    "i_vco": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='ta' to='tstop'"
+    },
+    "i_div": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='ta' to='tstop'"
+    },
+    "i_gvco": {
+      "analysis": "tran",
+      "expr": "avg i(vgndvco) from='ta' to='tstop'"
+    },
+    "i_vss": {
+      "analysis": "tran",
+      "expr": "avg i(vvss)    from='ta' to='tstop'"
+    },
+    "i_core_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvdd)    from='ta' to='tstop'"
+    },
+    "i_vco_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvddvco) from='ta' to='tstop'"
+    },
+    "i_div_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvdddiv) from='ta' to='tstop'"
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "skew_s",
+      "skew_spread_s",
+      "p_tot_w",
+      "p_tot_mw",
+      "lock_frac",
+      "fout_rel_err",
+      "dphi_win_s"
+    ],
+    "tables": [
+      "supply_steady",
+      "vctrl_window",
+      "power_split",
+      "window_crossing"
+    ],
+    "joins": {
+      "ld_raw": "lock-detector/corners/20260919-002812-1b12179/raw_measures.csv"
+    }
+  },
+  "checks": {
+    "ferr": {
+      "min": -0.001,
+      "max": 0.001
+    },
+    "fout_rel_err": {
+      "max": 0.001
+    },
+    "nmeas": {
+      "min": 7.99,
+      "max": 8.01
+    }
+  },
+  "sweeps": {
+    "op": {
+      "description": "one operating point per steady-state point: the VCO band code the frozen predecessor records ran, the rule-selected lock-detector window trim, and `vctrl0` -- the control voltage this corner's own in-loop calibration (record 20261221-105834-8299026, testbench-vpre) solved for the target frequency, which both filter nodes are pre-charged to. op_points.py recomputes the band table from the committed VCO record and the release voltages from that calibration record, and diffs both against this manifest. The release only decides where the loop STARTS; the lock checks gate every point.",
+      "points": {
+        "f100b6vc0p9884typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "0.9884",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2480typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.2480",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4760typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.4760",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7994typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.7994",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1619typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.1619",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p4982typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.4982",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5668typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.5668",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8846typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.8846",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1827typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.1827",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p1327ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.1327",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p3537ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.3537",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p5485ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.5485",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p0112ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.0112",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2155ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.2155",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p3964ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.3964",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7325ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.7325",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p0230ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.0230",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2906ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.2906",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7960ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.7960",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2266ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.2266",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p6420ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.6420",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p6014ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.6014",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p9889ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.9889",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p3599ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.3599",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p3699ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.3699",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7098ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.7098",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p0352ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.0352",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc0p9824fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "0.9824",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2285fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.2285",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4510fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.4510",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7598fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.7598",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1112fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.1112",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p4423fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.4423",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5412fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.5412",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8504fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.8504",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1434fs": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.1434",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc0p9945sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "0.9945",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2648sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.2648",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4964sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.4964",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8405sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.8405",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2093sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.2093",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p5484sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.5484",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5891sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.5891",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p9126sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.9126",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2132sf": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.2132",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc1p5037typical": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vctrl0": "1.5037",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc1p7962typical": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vctrl0": "1.7962",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc2p0588typical": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vctrl0": "2.0588",
+            "tstop": "12.0u",
+            "ta": "6.4u",
+            "tb": "9.6u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p0112ffx368": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.0112",
+            "tstop": "36.8u",
+            "ta": "31.2u",
+            "tb": "34.4u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2155ffx368": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.2155",
+            "tstop": "36.8u",
+            "ta": "31.2u",
+            "tb": "34.4u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc0p9884typicalx368": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "0.9884",
+            "tstop": "36.8u",
+            "ta": "31.2u",
+            "tb": "34.4u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4760typicalx368": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "1.4760",
+            "tstop": "36.8u",
+            "ta": "31.2u",
+            "tb": "34.4u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "description": "typical / -40 C / 2.97 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 0.9884 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9884typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 3.30 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.2480 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2480typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 3.63 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.4760 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4760typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.7994 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7994typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.1619 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1619typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.4982 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p4982typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.5668 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5668typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.8846 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8846typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.1827 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1827typical"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 2.97 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.1327 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p1327ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 3.30 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.3537 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p3537ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 3.63 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.5485 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p5485ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 2.97 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.0112 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p0112ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 3.30 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.2155 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2155ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 3.63 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.3964 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p3964ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.7325 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7325ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.0230 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p0230ff"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.2906 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2906ff"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.7960 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7960ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.2266 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2266ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.6420 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p6420ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.6014 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p6014ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.9889 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p9889ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.3599 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p3599ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.3699 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p3699ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.7098 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7098ss"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.0352 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p0352ss"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 2.97 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 0.9824 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9824fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 3.30 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.2285 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2285fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 3.63 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.4510 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4510fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.7598 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7598fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.1112 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1112fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.4423 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p4423fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.5412 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5412fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.8504 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8504fs"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.1434 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1434fs"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 2.97 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 0.9945 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9945sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 3.30 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.2648 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2648sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 3.63 V, band 6, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.4964 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4964sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.8405 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8405sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.2093 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2093sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.5484 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p5484sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 2.97 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.5891 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5891sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 3.30 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 1.9126 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p9126sf"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 3.63 V, band 5, f_ref 12.5 MHz -- the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage (released at 2.2132 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2132sf"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 2.97 V, band 4, f_ref 6.25 MHz -- the second frequency of the quiescent/dynamic power split: same N, half the reference (released at 1.5037 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc1p5037typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.30 V, band 4, f_ref 6.25 MHz -- the second frequency of the quiescent/dynamic power split: same N, half the reference (released at 1.7962 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc1p7962typical"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.63 V, band 4, f_ref 6.25 MHz -- the second frequency of the quiescent/dynamic power split: same N, half the reference (released at 2.0588 V, this corner's solved in-loop calibration; window 12.0u, probes 6.4u/9.6u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc2p0588typical"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 2.97 V, band 6, f_ref 12.5 MHz -- record 20260920-180604-0f91a9b's 36.8 us settling escalation of this cell, replayed at the same length (released at 1.0112 V, this corner's solved in-loop calibration; window 36.8u, probes 31.2u/34.4u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p0112ffx368"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 3.30 V, band 6, f_ref 12.5 MHz -- record 20260920-180604-0f91a9b's 36.8 us settling escalation of this cell, replayed at the same length (released at 1.2155 V, this corner's solved in-loop calibration; window 36.8u, probes 31.2u/34.4u). One block per point because the band and the release are per point.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2155ffx368"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 2.97 V, band 6, f_ref 12.5 MHz -- record 20260920-180604-0f91a9b's 36.8 us settling escalation of this cell, replayed at the same length (released at 0.9884 V, this corner's solved in-loop calibration; window 36.8u, probes 31.2u/34.4u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9884typicalx368"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 3.63 V, band 6, f_ref 12.5 MHz -- record 20260920-180604-0f91a9b's 36.8 us settling escalation of this cell, replayed at the same length (released at 1.4760 V, this corner's solved in-loop calibration; window 36.8u, probes 31.2u/34.4u). One block per point because the band and the release are per point.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4760typicalx368"
+        ]
+      }
+    }
+  ]
+}
