@@ -300,18 +300,35 @@ def steady_side(rows, window: str = "base") -> dict[tuple, dict]:
     return {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in rows if r.get("window", "base") == window}
 
 
-def steady_limit_crossings(old: dict, new: dict) -> list[dict]:
-    """Grade power and nominal-rail frequency deviation independently of lock."""
+def steady_limit_crossings(old: dict, new: dict, *, frozen_phase: bool = True) -> list[dict]:
+    """Grade each steady-state limit even when an earlier check failed."""
     crossings = []
     for key in sorted(old.keys() & new.keys()):
-        for name, limit in (("p_tot_w", POWER_LIMIT_W), ("fdev_ppm", campaign.ACC_FDEV_PPM)):
+        lock_min = campaign.ACC_LOCK_FRAC * float(key[2])
+        checks = [
+            ("p_tot_w", f"<= {POWER_LIMIT_W:g} W", lambda v: v * 1e3 > campaign.ACC_PWR_MW),
+            ("fdev_ppm", f"abs <= {campaign.ACC_FDEV_PPM} ppm", lambda v: abs(v) > campaign.ACC_FDEV_PPM),
+            ("ferr", f"abs <= {campaign.ACC_FERR:g}", lambda v: abs(v) > campaign.ACC_FERR),
+            ("phi_b_s", f"abs <= {campaign.ACC_PHI_S:g} s (ratified)", lambda v: abs(v) > campaign.ACC_PHI_S),
+            ("nmeas", f"{campaign.KN - campaign.ACC_NTOL:g}..{campaign.KN + campaign.ACC_NTOL:g}",
+             lambda v: abs(v - campaign.KN) > campaign.ACC_NTOL),
+            ("fout_hz", f"{campaign.KFOUT * (1 - campaign.ACC_FERR) / 1e6:g}.."
+             f"{campaign.KFOUT * (1 + campaign.ACC_FERR) / 1e6:g} MHz",
+             lambda v: abs(v - campaign.KFOUT) / campaign.KFOUT > campaign.ACC_FERR),
+            ("lock_lvl_v", f">= {lock_min:g} V", lambda v: v < lock_min),
+            ("vctrl_min_v", f">= {steady.ACC_VCTRL_LO:g} V", lambda v: v < steady.ACC_VCTRL_LO),
+            ("vctrl_max_v", f"<= {steady.ACC_VCTRL_HI:g} V", lambda v: v > steady.ACC_VCTRL_HI),
+        ]
+        if frozen_phase:
+            frozen_bound = campaign.frozen_phi_bound(campaign.KFREF)
+            checks.append(("phi_b_s", f"abs <= {frozen_bound:g} s (frozen)", lambda v: abs(v) > frozen_bound))
+        for name, limit, over in checks:
             before, after = _num(old[key].get(name)), _num(new[key].get(name))
             if before is None or after is None:
                 continue
-            # Total power is nonnegative. Supply-relative deviation is signed.
-            was_over, is_over = abs(before) > limit, abs(after) > limit
+            was_over, is_over = over(before), over(after)
             if was_over != is_over:
-                crossings.append({"corner": key_label(key), "measurement": name,
+                crossings.append({"corner": key_label(key), "measurement": name, "limit": limit,
                                   "old": before, "new": after,
                                   "old_verdict": "FAIL" if was_over else "PASS",
                                   "new_verdict": "FAIL" if is_over else "PASS"})
@@ -368,16 +385,58 @@ def settled_violations(rows: dict[tuple, dict]) -> list[tuple]:
     return out
 
 
+def window_evidence(row: dict | None) -> dict:
+    if row is None:
+        return {"coverage": "missing row", "inside_window": "incomplete", "budget2_over": "incomplete",
+                "observed_margin_mv": None}
+    # The first port's CSVs had no coverage column. An absent rail in those
+    # tables cannot establish that the window is inside either.
+    complete = row.get("window_complete")
+    if complete is None:
+        complete = "yes" if all(_num(row.get(name)) is not None for name in
+                                ("vctrl_2p97_v", "vctrl_3p30_v", "vctrl_3p63_v",
+                                 "ripple_min_v", "ripple_max_v")) else "no"
+    inside = row.get("inside_window")
+    if inside != "no" and (complete != "yes" or inside != "yes"):
+        inside = "incomplete"
+    budget = row.get("budget2_over")
+    if budget not in ("yes", "no") or _num(row.get("travel_v")) is None:
+        budget = "incomplete"
+    return {"coverage": "complete" if complete == "yes" else "incomplete",
+            "inside_window": inside, "budget2_over": budget, "observed_margin_mv": _num(row.get("margin_mv"))}
+
+
+def window_comparison_rows(rows: dict) -> dict:
+    """Use only full-grid extrema for a numeric cell-to-cell comparison."""
+    adjusted = {}
+    for key, row in rows.items():
+        evidence = window_evidence(row)
+        adjusted[key] = dict(row, inside_window=evidence["inside_window"], budget2_over=evidence["budget2_over"])
+        if evidence["coverage"] != "complete":
+            adjusted[key].update(ripple_min_v="nan", ripple_max_v="nan", margin_mv="nan")
+        if evidence["budget2_over"] == "incomplete":
+            adjusted[key].update(travel_v="nan", dvctrl_dvdd="nan")
+    return adjusted
+
+
 def window_summary(rows: list[dict]) -> dict:
-    travel = [(_num(r["travel_v"]), f"{r['bundle']}_{r['temp_c']}C") for r in rows]
-    margins = [(_num(r["margin_mv"]), f"{r['bundle']}_{r['temp_c']}C") for r in rows]
+    evidence = [(r, window_evidence(r)) for r in rows]
+    travel = [(_num(r["travel_v"]), f"{r['bundle']}_{r['temp_c']}C") for r, e in evidence
+              if e["budget2_over"] != "incomplete"]
+    margins = [(e["observed_margin_mv"], f"{r['bundle']}_{r['temp_c']}C") for r, e in evidence
+               if e["observed_margin_mv"] is not None and e["coverage"] == "complete"]
+    observed_margins = [(e["observed_margin_mv"], f"{r['bundle']}_{r['temp_c']}C") for r, e in evidence
+                        if e["observed_margin_mv"] is not None]
     return {
         "cells": len(rows),
-        "over_budget2": sum(r["budget2_over"] == "yes" for r in rows),
-        "over_legacy": sum(r["legacy06_over"] == "yes" for r in rows),
-        "worst_travel": max((pair for pair in travel if pair[0] is not None), default=None),
-        "tightest_margin": min((pair for pair in margins if pair[0] is not None), default=None),
-        "cells_outside": sum(r["inside_window"] == "no" for r in rows),
+        "over_budget2": sum(e["budget2_over"] == "yes" for _, e in evidence),
+        "over_legacy": sum(r["legacy06_over"] == "yes" for r, e in evidence if e["budget2_over"] != "incomplete"),
+        "worst_travel": max(travel, default=None),
+        "tightest_margin": min(margins, default=None),
+        "tightest_observed_margin": min(observed_margins, default=None),
+        "cells_outside": sum(e["inside_window"] == "no" for _, e in evidence),
+        "window_incomplete": sum(e["coverage"] != "complete" for _, e in evidence),
+        "budget2_incomplete": sum(e["budget2_over"] == "incomplete" for _, e in evidence),
     }
 
 
@@ -430,13 +489,22 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                            SPLIT_MEASURES, "power split", format_key=lambda key: f"{float(key[0]):.2f}v_{key[1]}")
     old_window = {(r["bundle"], r["temp_c"]): r for r in frozen["vctrl_window"]}
     new_window = {(r["bundle"], r["temp_c"]): r for r in new["vctrl_window"]}
-    out["window"] = compare(old_window, new_window, WINDOW_MEASURES, "vctrl window")
-    out["inside_window_flips"] = verdict_flips(old_window, new_window, "inside_window", "inside_window")
-    out["budget2_flips"] = verdict_flips(old_window, new_window, "budget2_over", "budget2_over")
+    old_window_comparable = window_comparison_rows(old_window)
+    new_window_comparable = window_comparison_rows(new_window)
+    out["window"] = compare(old_window_comparable, new_window_comparable, WINDOW_MEASURES, "vctrl window")
+    for field, result in (("inside_window", "inside_window_flips"), ("budget2_over", "budget2_flips")):
+        measured_old = {k: r for k, r in old_window_comparable.items() if r[field] in ("yes", "no")}
+        measured_new = {k: r for k, r in new_window_comparable.items() if r[field] in ("yes", "no")}
+        out[result] = verdict_flips(measured_old, measured_new, field, field)
+    out["window_missing_comparisons"] = []
+    for key in sorted(old_window.keys() | new_window.keys()):
+        before, after = window_evidence(old_window.get(key)), window_evidence(new_window.get(key))
+        if any(e["coverage"] != "complete" or e["budget2_over"] == "incomplete" for e in (before, after)):
+            out["window_missing_comparisons"].append({"corner": key_label(key), "old": before, "new": after})
     out["window_old"] = window_summary(frozen["vctrl_window"])
     out["window_new"] = window_summary(new["vctrl_window"])
     out["trimmed"] = compare(old_trim, new_trim, TRIMMED_MEASURES, "0f91a9b")
-    out["trimmed"]["limit_crossings"] = steady_limit_crossings(old_trim, new_trim)
+    out["trimmed"]["limit_crossings"] = steady_limit_crossings(old_trim, new_trim, frozen_phase=False)
     out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *TODAY_PAIR)
     # Criterion 3 is read at the longest hold on each side. A comparison
     # at different profiles or different windows is not a measurement delta.
@@ -515,12 +583,12 @@ def markdown(data: dict) -> str:
         out += _table(data[name])
         out.append("")
         if "limit_crossings" in data[name]:
-            out.extend(("**Power and supply-relative frequency limit crossings**", ""))
+            out.extend(("**Independent steady-state limit crossings**", ""))
             if data[name]["limit_crossings"]:
-                out.extend(("| corner | measurement | old | new | old verdict | new verdict |",
-                            "|---|---|---|---|---|---|"))
+                out.extend(("| corner | measurement | limit | old | new | old verdict | new verdict |",
+                            "|---|---|---|---|---|---|---|"))
                 for crossing in data[name]["limit_crossings"]:
-                    out.append("| `{corner}` | `{measurement}` | {old} | {new} | "
+                    out.append("| `{corner}` | `{measurement}` | {limit} | {old} | {new} | "
                                "{old_verdict} | {new_verdict} |".format(**crossing))
             else:
                 out.append("None.")
@@ -543,7 +611,17 @@ def markdown(data: dict) -> str:
         else:
             out.append("None.")
         out.append("")
-    out.extend(("**DR-013 corners without comparable crossing evidence**", ""))
+    out.extend(("**Control-window cells with incomplete evidence**", ""))
+    if data["window_missing_comparisons"]:
+        out.extend(("| corner | old window coverage / inside / Budget 2 over / observed margin (mV) | "
+                    "new window coverage / inside / Budget 2 over / observed margin (mV) |", "|---|---|---|"))
+        for row in data["window_missing_comparisons"]:
+            evidence = ["{coverage} / {inside_window} / {budget2_over} / {observed_margin_mv}".format(**row[side])
+                        for side in ("old", "new")]
+            out.append(f"| `{row['corner']}` | {evidence[0]} | {evidence[1]} |")
+    else:
+        out.append("None.")
+    out.extend(("", "**DR-013 corners without comparable crossing evidence**", ""))
     if data["crossing_missing_comparisons"]:
         out.extend(("| corner and hold | old evidence | new evidence |", "|---|---|---|"))
         for row in data["crossing_missing_comparisons"]:

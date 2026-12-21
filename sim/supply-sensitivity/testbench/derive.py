@@ -158,10 +158,10 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
         out.append((
             r["corner_id"], r["bundle"], "%g" % r["temp"], "%.2f" % r["vdd"], r["band"], r["trim"],
             "%.4f" % r["vctrl0"], r["window"], r["tstop"],
-            str(r["fout"]), dev, _f(r["ferr"], "%.4g"), _f(r["phi_b"], "%.6g"),
+            str(r["fout"]), dev, str(r["ferr"]), str(r["phi_b"]),
             _f(sk, "%.6g"), _f(spread, "%.6g"), _f(r["wup"], "%.6g"), _f(r["wdn"], "%.6g"),
-            _f(r["nmeas"], "%.6g"), _f(r["vctrl_avg"], "%.4g"), _f(r["vctrl_min"], "%.4g"),
-            _f(r["vctrl_max"], "%.4g"), _f(r["lock_lvl"], "%.4g"), _f(r["i_core"], "%.6g"),
+            str(r["nmeas"]), _f(r["vctrl_avg"], "%.4g"), str(r["vctrl_min"]),
+            str(r["vctrl_max"]), str(r["lock_lvl"]), _f(r["i_core"], "%.6g"),
             _f(r["i_vco"], "%.6g"), _f(r["i_div"], "%.6g"), str(r["p_tot_w"]),
             now, frozen, _f(abs(r["ferr"]) * (r["tb"] - r["ta"]) * 1e9, "%.4g"),
         ))
@@ -194,40 +194,57 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
     )
 
 
-def vctrl_window_table(rows: list[dict], expected_cells: set[tuple]) -> DerivedTable:
-    hundred = {(r["bundle"], r["temp"], round(r["vdd"], 2)): r for r in rows
-               if abs(r["fref"] - F100) < 1.0 and r["window"] == "base"}
-    out, over, over_legacy, worst, worst_id, tight, tight_id, outside = [], 0, 0, -1.0, "", None, "", 0
+def vctrl_window_table(points, expected_cells: set[tuple]) -> DerivedTable:
+    # Window evidence needs only the control-node measurements. A missing
+    # unrelated lock or power measurement must not hide an observed violation.
+    hundred = {(p.corner, p.temp_c, round(p.vdd, 2)): p.measurements for p in points
+               if abs(float(p.params["fref"]) - F100) < 1.0 and _seconds(p.params["tstop"]) <= 20e-6}
+    out, over, over_legacy, paired, outside = [], 0, 0, 0, 0
+    worst, worst_id, tight, tight_id = None, "", None, ""
     missing_rails = []
     rails = (ACC_RAIL_LO, 3.30, ACC_RAIL_HI)
     for bundle, temp in sorted(expected_cells):
-        lo, mid, hi = (hundred.get((bundle, temp, v)) for v in rails)
-        for rail, row in zip(rails, (lo, mid, hi)):
-            if row is None:
-                missing_rails.append(f"{bundle}/{temp:g}C/{rail:.2f}V")
-        if lo is None or hi is None:
-            continue
-        span = abs(hi["vctrl_avg"] - lo["vctrl_avg"])
-        slope = (hi["vctrl_avg"] - lo["vctrl_avg"]) / (ACC_RAIL_HI - ACC_RAIL_LO)
         cell = f"{bundle}/{temp:g}C"
-        over += span > ACC_BUDGET2_V
-        over_legacy += span > ACC_BUDGET2_LEGACY_V
-        if span > worst:
-            worst, worst_id = span, cell
-        peaks = [r for r in (lo, mid, hi) if r is not None]
-        vmin, vmax = min(r["vctrl_min"] for r in peaks), max(r["vctrl_max"] for r in peaks)
-        margin = min(vmin - ACC_VCTRL_LO, ACC_VCTRL_HI - vmax)
-        if tight is None or margin < tight:
+        measured = []
+        for rail in rails:
+            values = hundred.get((bundle, temp, rail), {})
+            finite = {k: v for k, v in values.items() if v is not None and isfinite(v)}
+            measured.append(finite)
+            if any(k not in finite for k in ("vctrl_avg", "vctrl_min", "vctrl_max")):
+                missing_rails.append(f"{cell}/{rail:.2f}V")
+        _, mid, hi = measured
+        lo_avg, mid_avg, hi_avg = (r.get("vctrl_avg") for r in measured)
+        span = slope = None
+        budget2 = legacy06 = "incomplete"
+        if lo_avg is not None and hi_avg is not None:
+            paired += 1
+            span = abs(hi_avg - lo_avg)
+            slope = (hi_avg - lo_avg) / (ACC_RAIL_HI - ACC_RAIL_LO)
+            budget2 = "yes" if span > ACC_BUDGET2_V else "no"
+            legacy06 = "yes" if span > ACC_BUDGET2_LEGACY_V else "no"
+            over += budget2 == "yes"
+            over_legacy += legacy06 == "yes"
+            if worst is None or span > worst:
+                worst, worst_id = span, cell
+        minima = [r["vctrl_min"] for r in measured if "vctrl_min" in r]
+        maxima = [r["vctrl_max"] for r in measured if "vctrl_max" in r]
+        complete = len(minima) == len(maxima) == len(rails)
+        vmin, vmax = min(minima, default=None), max(maxima, default=None)
+        margins = [v - ACC_VCTRL_LO for v in minima] + [ACC_VCTRL_HI - v for v in maxima]
+        margin = min(margins, default=None)
+        if margin is not None and (tight is None or margin < tight):
             tight, tight_id = margin, cell
-        inside = ACC_VCTRL_LO <= vmin and vmax <= ACC_VCTRL_HI
-        outside += not inside
+        violation = margin is not None and margin < 0
+        outside += sum((r.get("vctrl_min", ACC_VCTRL_LO) < ACC_VCTRL_LO or
+                        r.get("vctrl_max", ACC_VCTRL_HI) > ACC_VCTRL_HI) for r in measured)
+        inside = "no" if violation else "yes" if complete else "incomplete"
+        fdev = ((hi["fout"] - mid["fout"]) / mid["fout"] * 1e6
+                if mid.get("fout") and "fout" in hi else None)
         out.append((
-            bundle, "%g" % temp, _f(lo["vctrl_avg"], "%.4f"), _f(mid["vctrl_avg"], "%.4f") if mid else "",
-            _f(hi["vctrl_avg"], "%.4f"), _f(span, "%.4g"), _f(slope, "%.4g"),
-            "yes" if span > ACC_BUDGET2_V else "no",
-            "yes" if span > ACC_BUDGET2_LEGACY_V else "no",
-            _f(vmin, "%.4g"), _f(vmax, "%.4g"), "yes" if inside else "no", _f(margin * 1e3, "%.1f"),
-            str((hi["fout"] - mid["fout"]) / mid["fout"] * 1e6) if mid else "",
+            bundle, "%g" % temp, _f(lo_avg, "%.4f"), _f(mid_avg, "%.4f"), _f(hi_avg, "%.4f"),
+            _f(span, "%.4g"), _f(slope, "%.4g"), budget2, legacy06,
+            _f(vmin, "%.4g"), _f(vmax, "%.4g"), inside, _f(margin * 1e3 if margin is not None else None, "%.1f"),
+            str(fdev) if fdev is not None else "nan", "yes" if complete else "no",
         ))
     return DerivedTable(
         name="vctrl_window",
@@ -236,21 +253,24 @@ def vctrl_window_table(rows: list[dict], expected_cells: set[tuple]) -> DerivedT
             "control voltage at 2.97 / 3.30 / 3.63 V, its travel over the full rail, the "
             "dVctrl/dVdd slope, and the ripple peaks against the measured 0.9-2.7 V control "
             "window (DR-003 Decision 5). budget2_over grades the travel against DR-037's 1.2 V; "
-            "legacy06_over reports the superseded 0.6 V figure ungraded. margin_mv is the signed "
-            "distance from the ripple peaks to the nearer window edge -- positive is inside, and "
-            "the tightest cell is the quantity DR-037 says must not erode. fdev_hi_ppm is the "
-            "3.63 V output frequency's deviation from the same cell's 3.30 V value."
+            "legacy06_over reports the superseded 0.6 V figure ungraded. Both require the end rails. "
+            "inside_window is no for any measured violation, yes when all three rail peak pairs "
+            "are inside, and incomplete otherwise. margin_mv is the signed distance of the observed "
+            "ripple peaks to the nearer window edge. With window_complete=no it is an upper bound "
+            "on the cell's true margin, whose tightest value DR-037 says must not erode. "
+            "fdev_hi_ppm is the 3.63 V output frequency's deviation "
+            "from the same cell's 3.30 V value."
         ),
         columns=("bundle", "temp_c", "vctrl_2p97_v", "vctrl_3p30_v", "vctrl_3p63_v", "travel_v",
                  "dvctrl_dvdd", "budget2_over", "legacy06_over", "ripple_min_v", "ripple_max_v",
-                 "inside_window", "margin_mv", "fdev_hi_ppm"),
+                 "inside_window", "margin_mv", "fdev_hi_ppm", "window_complete"),
         rows=tuple(out),
         verdict="fail" if (over or outside) else "incomplete" if missing_rails or not out else "pass",
-        notes=(f"{over} of {len(out)} cell(s) exceed Budget 2 at {ACC_BUDGET2_V} V (worst "
-               f"{_f(worst, '%.4g')} V at {worst_id})",
-               f"{over_legacy} of {len(out)} cell(s) exceed the superseded {ACC_BUDGET2_LEGACY_V} V figure",
+        notes=(f"{over} of {paired} measured cell(s) exceed Budget 2 at {ACC_BUDGET2_V} V (worst "
+               f"{_f(worst, '%.4g')} V at {worst_id}); {len(out) - paired} cell(s) unmeasured",
+               f"{over_legacy} of {paired} measured cell(s) exceed the superseded {ACC_BUDGET2_LEGACY_V} V figure",
                f"{outside} point(s) with ripple peaks outside {ACC_VCTRL_LO}-{ACC_VCTRL_HI} V; "
-               f"tightest margin {_f(tight * 1e3 if tight is not None else None, '%.1f')} mV at {tight_id}")
+               f"tightest observed margin {_f(tight * 1e3 if tight is not None else None, '%.1f')} mV at {tight_id}")
         + ((f"required rails missing for {', '.join(missing_rails)}",) if missing_rails else ()),
     )
 
@@ -385,7 +405,7 @@ def derive_tables(run) -> list[DerivedTable]:
             rows.append(row)
     return [
         supply_steady_table(rows, missing),
-        vctrl_window_table(rows, expected_cells),
+        vctrl_window_table((p for p in run.points if p.corner_id not in failed), expected_cells),
         power_split_table(rows, expected_pairs),
         window_crossing_table(rows, run),
     ]

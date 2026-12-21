@@ -482,17 +482,58 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
         point.measurements = {}
         tables = steady.derive_tables(_run_view([point]))
         for name in ("supply_steady", "vctrl_window"):
-            table = _table(tables, name)
-            self.assertEqual(table.verdict, "incomplete")
-            self.assertEqual(table.rows, ())
+            self.assertEqual(_table(tables, name).verdict, "incomplete")
+        self.assertEqual(_table(tables, "supply_steady").rows, ())
+        row, = _rows(_table(tables, "vctrl_window"))
+        self.assertEqual((row["inside_window"], row["budget2_over"], row["margin_mv"]),
+                         ("incomplete", "incomplete", "nan"))
         self.assertIn(point.corner_id, _table(tables, "supply_steady").notes[-1])
 
     def test_a_single_measured_rail_cannot_grade_budget_two(self):
         point = next(p for p in self.points if p.vdd == 2.97)
         table = _table(steady.derive_tables(_run_view([point])), "vctrl_window")
         self.assertEqual(table.verdict, "incomplete")
-        self.assertEqual(table.rows, ())
+        row, = _rows(table)
+        self.assertEqual((row["inside_window"], row["budget2_over"], row["travel_v"], row["window_complete"]),
+                         ("incomplete", "incomplete", "nan", "no"))
         self.assertIn("3.63V", table.notes[-1])
+
+    def test_window_peaks_are_graded_independently_of_missing_rails(self):
+        for missing_rail in (2.97, 3.30, 3.63):
+            for violation in (False, True):
+                with self.subTest(missing_rail=missing_rail, violation=violation):
+                    points = [_legacy_point(log, STEADY_NAMES) for log in
+                              _legacy_logs(FROZEN, "f100_typical_27c_*.log")]
+                    failed = next(p for p in points if p.vdd == missing_rail)
+                    measured = [p for p in points if p is not failed]
+                    if violation:
+                        measured[0].measurements["vctrl_max"] = 2.75
+                    run = _run_view(measured)
+                    run.failed_points = (failed,)
+                    table = _table(steady.derive_tables(run), "vctrl_window")
+                    row, = _rows(table)
+                    self.assertEqual(table.verdict, "fail" if violation else "incomplete")
+                    self.assertEqual(row["inside_window"], "no" if violation else "incomplete")
+                    self.assertEqual(row["window_complete"], "no")
+                    self.assertEqual(row["budget2_over"], "no" if missing_rail == 3.30 else "incomplete")
+                    if violation:
+                        self.assertEqual(float(row["margin_mv"]), -50)
+                        self.assertIn("1 point(s) with ripple peaks outside", table.notes[2])
+                    else:
+                        self.assertGreater(float(row["margin_mv"]), 0)
+                    self.assertIn(f"{missing_rail:.2f}V", table.notes[-1])
+
+    def test_window_uses_observed_peaks_even_with_other_missing_measurements(self):
+        points = [_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN, "f100_typical_27c_*.log")]
+        mid = next(p for p in points if p.vdd == 3.30)
+        mid.measurements["vctrl_max"] = 2.75
+        del mid.measurements["vctrl_min"]
+        del mid.measurements["lock_lvl"]
+        table = _table(steady.derive_tables(_run_view(points)), "vctrl_window")
+        row, = _rows(table)
+        self.assertEqual((table.verdict, row["inside_window"], row["budget2_over"], row["window_complete"]),
+                         ("fail", "no", "no", "no"))
+        self.assertEqual(float(row["margin_mv"]), -50)
 
     def test_a_failed_simulation_stays_in_the_harness_coverage(self):
         points = [p for p in self.points if p.corner == "typical" and p.temp_c == 27
@@ -911,14 +952,98 @@ class TestLedgerComparisonTool(unittest.TestCase):
         self.assertIn("min=-1000, max=1000 ppm", repin.markdown(data))
         self.assertIn("5 mW draft target", repin.markdown(data))
 
+    def test_ledger_distinguishes_incomplete_window_from_measured_violation(self):
+        for missing_rail, violation in ((3.63, True), (3.30, False), (3.63, False)):
+            with self.subTest(missing_rail=missing_rail, violation=violation):
+                points = [_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN, "f*_*.log")]
+                cell = [p for p in points if p.corner == "typical" and p.temp_c == 27 and p.params["fref"] == "12.5e6"]
+                failed = next(p for p in cell if p.vdd == missing_rail)
+                if violation:
+                    next(p for p in cell if p.vdd == 3.30).measurements["vctrl_max"] = 2.75
+                run = _run_view(p for p in points if p is not failed)
+                run.failed_points = (failed,)
+                new = {t.name: _rows(t) for t in steady.derive_tables(run)}
+                with patch.object(repin, "new_tables", side_effect=[new, {"supply_dynamic": []}]):
+                    data = repin.build("steady", "dynamic", "cal")
+                self.assertEqual(data["inside_window_flips"], [("typical_27c", "yes", "no", "")] if violation else [])
+                self.assertEqual(data["budget2_flips"], [])
+                gap, = data["window_missing_comparisons"]
+                self.assertEqual(gap["corner"], "typical_27c")
+                self.assertEqual(gap["new"]["coverage"], "incomplete")
+                self.assertEqual(gap["new"]["inside_window"], "no" if violation else "incomplete")
+                self.assertEqual(gap["new"]["budget2_over"], "no" if missing_rail == 3.30 else "incomplete")
+                self.assertEqual(data["window_new"]["cells_outside"], int(violation))
+                self.assertEqual(data["window_new"]["window_incomplete"], 1)
+                self.assertEqual(data["window_new"]["budget2_incomplete"], int(missing_rail != 3.30))
+                self.assertEqual(next(r for r in data["window"]["rows"] if r["measurement"] == "margin_mv")["max_abs"], 0)
+                md = repin.markdown(data)
+                if violation:
+                    self.assertEqual(data["window_new"]["tightest_observed_margin"], (-50.0, "typical_27C"))
+                    self.assertIn("| `typical_27c` | yes | no |", md)
+                    self.assertIn("incomplete / no / incomplete / -50.0", md)
+                else:
+                    self.assertIn("incomplete / incomplete /", md)
+
+    def test_lock_and_divider_crossings_are_independent_and_use_full_precision(self):
+        points = [_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN, "f*_*.log")]
+        points.extend(_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN_TRIMMED, "f100x_*.log"))
+        base = next(p for p in points if p.corner_id == "f100_ff_125c_3.63v")
+        trimmed = next(p for p in points if p.corner_id == "f100x_ff_27c_3.30v")
+        base.measurements.update(lock_lvl=3.267001, nmeas=8.010001)
+        trimmed.measurements.update(lock_lvl=2.969999, nmeas=7.989999)
+        tables = steady.derive_tables(_run_view(points))
+        with tempfile.TemporaryDirectory() as directory:
+            for table in tables:
+                with (Path(directory) / f"{table.name}.csv").open("w", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(table.columns)
+                    writer.writerows(table.rows)
+            (Path(directory) / "supply_dynamic.csv").write_text("bundle,temp_c,best_row\n")
+            command = [sys.executable, str(TB / "repin_delta.py"), "--steady", directory,
+                       "--dyn", directory, "--cal", "calibration"]
+            data = json.loads(subprocess.check_output(command, text=True))
+            md = subprocess.check_output(command + ["--markdown"], text=True)
+        self.assertEqual(data["flips_frozen"], [])
+        self.assertEqual(data["flips_today"], [])
+        self.assertFalse(any(r[0] == "ff_27c_3.30v (x368)" for r in data["trimmed_flips"]))
+        for block, corner, lock_verdicts, ratio in (
+            ("steady", "ff_125c_3.63v", ("FAIL", "PASS"), 8.010001),
+            ("trimmed", "ff_27c_3.30v (x368)", ("PASS", "FAIL"), 7.989999),
+        ):
+            crossings = {r["measurement"]: r for r in data[block]["limit_crossings"] if r["corner"] == corner}
+            lock = crossings["lock_lvl_v"]
+            self.assertEqual((lock["old_verdict"], lock["new_verdict"]), lock_verdicts)
+            nmeas = crossings["nmeas"]
+            self.assertEqual((nmeas["old_verdict"], nmeas["new_verdict"], nmeas["new"]), ("PASS", "FAIL", ratio))
+            for measurement in ("lock_lvl_v", "nmeas"):
+                self.assertIn(f"| `{corner}` | `{measurement}` |", md)
+
     def test_crossings_back_to_the_inclusive_bounds_and_missing_measurements(self):
         key = ("ff", "27", "3.63", "x368")
-        over = {key: {"p_tot_w": 0.005000001, "fdev_ppm": -1000.01}}
-        edge = {key: {"p_tot_w": 0.005, "fdev_ppm": -1000}}
+        over = {key: {"p_tot_w": 0.005000001, "fdev_ppm": -1000.01, "ferr": -0.001000001,
+                      "phi_b_s": -1.600001e-9, "nmeas": 8.010001, "fout_hz": 99.899999e6,
+                      "lock_lvl_v": 3.266999, "vctrl_min_v": 0.899999, "vctrl_max_v": 2.700001}}
+        edge = {key: {"p_tot_w": 0.005, "fdev_ppm": -1000, "ferr": -0.001,
+                      "phi_b_s": -1e-9, "nmeas": 8.01, "fout_hz": 99.9e6,
+                      "lock_lvl_v": 3.267, "vctrl_min_v": 0.9, "vctrl_max_v": 2.7}}
         flips = repin.steady_limit_crossings(over, edge)
-        self.assertEqual([(r["corner"], r["measurement"], r["old_verdict"], r["new_verdict"]) for r in flips],
-                         [("ff_27c_3.63v (x368)", name, "FAIL", "PASS") for name in ("p_tot_w", "fdev_ppm")])
+        expected = set(over[key])
+        self.assertEqual({r["measurement"] for r in flips}, expected)
+        self.assertEqual(len(flips), len(expected) + 1)  # both phase bounds
+        self.assertTrue(all((r["corner"], r["old_verdict"], r["new_verdict"]) ==
+                            ("ff_27c_3.63v (x368)", "FAIL", "PASS") for r in flips))
+        trim_flips = repin.steady_limit_crossings(over, edge, frozen_phase=False)
+        self.assertEqual(len(trim_flips), len(expected))
+        self.assertFalse(any("frozen" in r["limit"] for r in trim_flips))
         self.assertEqual(repin.steady_limit_crossings(over, {key: {"fdev_ppm": "nan"}}), [])
+
+    def test_legacy_partial_window_row_cannot_certify_the_window(self):
+        row = next(r for r in repin.legacy_tables()["vctrl_window"] if r["bundle"] == "typical" and r["temp_c"] == "27")
+        del row["window_complete"]
+        row["vctrl_3p30_v"] = ""
+        evidence = repin.window_evidence(row)
+        self.assertEqual((evidence["coverage"], evidence["inside_window"], evidence["budget2_over"]),
+                         ("incomplete", "incomplete", "no"))
 
     def test_cli_outputs_complete_deltas_and_flips_from_separate_records(self):
         frozen = repin.legacy_tables()
