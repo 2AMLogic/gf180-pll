@@ -15,18 +15,21 @@ import csv
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 SIM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM))
 
 from harness import testbench as tb_mod  # noqa: E402
-from harness.derived import JoinTable, load_module  # noqa: E402
+from harness.cli import build_derived_tables  # noqa: E402
+from harness.derived import DerivedSpec, JoinTable, load_module  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
 
 EXP = SIM / "supply-sensitivity"
@@ -130,7 +133,7 @@ def _assert_close(test: unittest.TestCase, got: str, want: str, rtol: float = 2e
 def _run_view(points, joins=None) -> SimpleNamespace:
     """A RunView-shaped object: the points, and ``join(alias)`` over the joins."""
     joins = joins or {}
-    return SimpleNamespace(points=tuple(points), joins=joins, join=joins.__getitem__)
+    return SimpleNamespace(points=tuple(points), failed_points=(), joins=joins, join=joins.__getitem__)
 
 
 def _ld_join() -> dict[str, JoinTable]:
@@ -161,7 +164,45 @@ class TestOperatingPointTable(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=4)
 
     def test_the_frozen_bands_are_every_predecessor_log_header(self):
-        self.assertEqual(op.check_frozen_bands(op.op_table(100e6)), 0)
+        result = subprocess.run([sys.executable, str(TB / "op_points.py")],
+                                capture_output=True, text=True, check=True)
+        self.assertIn("all 51 committed predecessor band codes", result.stdout)
+
+    def test_successor_manifests_generate_from_a_checkout_without_tb_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sim = Path(directory)
+            exp = sim / EXP.name
+            exp.mkdir()
+            (sim / "vco-tuning-range").symlink_to(SIM / "vco-tuning-range", target_is_directory=True)
+            (exp / "corners").symlink_to(CORNERS, target_is_directory=True)
+            for source in (TB, EXP / "testbench-dyn", EXP / "testbench-vpre"):
+                shutil.copytree(source, exp / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+            cal = exp / "vctrl_cal.csv"
+            with cal.open("w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(("corner_id", "bundle", "temp_c", "vdd_v", "fref_hz", "vctrl_cal_v"))
+                for row in op.vpre_points():
+                    writer.writerow([row[key] for key in ("id", "bundle", "temp", "vdd", "fref", "vpred")])
+
+            script = exp / "testbench" / "op_points.py"
+            for option, folder, points, legacy in (
+                ("--emit-steady", "testbench", 52, "tb_supply_lock.sp"),
+                ("--emit-dyn", "testbench-dyn", 9, "tb_supply_dyn.sp"),
+            ):
+                with self.subTest(folder=folder):
+                    target = exp / folder
+                    self.assertFalse((target / "tb.json").exists())
+                    result = subprocess.run([sys.executable, str(script), option, "--vctrl-cal", str(cal), "--write"],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = tb_mod.load(target)
+                    self.assertEqual(len(manifest.declared_grid()), points)
+                    self.assertEqual(tuple(manifest.raw_measures), _legacy_names(legacy))
+                    self.assertTrue(manifest.netlist.is_file())
+                    self.assertTrue(manifest.derived.tables)
+            result = subprocess.run([sys.executable, str(script), "--check", "--vctrl-cal", str(cal)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_the_retired_heuristic_differs_from_the_rule_at_exactly_ff_27c(self):
         notes = op.rule_disagreements(op.op_table(100e6))
@@ -347,6 +388,41 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
         self.assertEqual(sum(r["inside_window"] == "no" for r in rows), 0)
         self.assertEqual(_table(self.tables, "vctrl_window").verdict, "pass")
 
+    def test_missing_steady_measurements_leave_both_tables_incomplete(self):
+        point = SimpleNamespace(**vars(self.points[0]))
+        point.measurements = {}
+        tables = steady.derive_tables(_run_view([point]))
+        for name in ("supply_steady", "vctrl_window"):
+            table = _table(tables, name)
+            self.assertEqual(table.verdict, "incomplete")
+            self.assertEqual(table.rows, ())
+        self.assertIn(point.corner_id, _table(tables, "supply_steady").notes[-1])
+
+    def test_a_single_measured_rail_cannot_grade_budget_two(self):
+        point = next(p for p in self.points if p.vdd == 2.97)
+        table = _table(steady.derive_tables(_run_view([point])), "vctrl_window")
+        self.assertEqual(table.verdict, "incomplete")
+        self.assertEqual(table.rows, ())
+        self.assertIn("3.63V", table.notes[-1])
+
+    def test_a_failed_simulation_stays_in_the_harness_coverage(self):
+        points = [p for p in self.points if p.corner == "typical" and p.temp_c == 27
+                  and p.params["fref"] == "12.5e6"]
+        measurements = dict(points[0].measurements, ferr=0, phi_b=0, fout=1e8, nmeas=8, lock_lvl=3.3)
+        results = []
+        for point in points:
+            simulated = SimpleNamespace(**(vars(point) | {"corner": SimpleNamespace(name=point.corner)}))
+            status = "error" if point.vdd == 3.63 else "ok"
+            results.append(SimpleNamespace(point=simulated, status=status, measurements=measurements, raw_files={}))
+        tb = SimpleNamespace(
+            experiment=EXP.name, measure_names=STEADY_NAMES, params={},
+            derived=DerivedSpec(module_path=TB / "derive.py", tables=repin.STEADY_TABLES),
+        )
+        tables = build_derived_tables(tb, results, [])
+        for name in ("supply_steady", "vctrl_window"):
+            self.assertEqual(_table(tables, name).verdict, "incomplete")
+        self.assertIn("f100_typical_27c_3.63v", _table(tables, "supply_steady").notes[-1])
+
     def test_the_derived_point_measures_match_the_frozen_summary_columns(self):
         names = STEADY_NAMES
         for log in _legacy_logs(FROZEN, "f100_typical_27c_*.log"):
@@ -441,15 +517,24 @@ class TestDynTraceReduction(unittest.TestCase):
                                (4.0e-6, 1.0, 0.1, 3.63, 0.0), (5.0e-6, 1.0, 3.6, 3.63, 0.0),
                                (6.0e-6, 1.0, 3.6, 3.63, 0.0)]}
         # 0.9 * v_hi = 3.267: first held from 5 us, i.e. 4.3 us after the 0.7 us edge end.
-        self.assertAlmostEqual(dyn.reassert_time(trace, 3.267, 0.7e-6), 4.3e-6)
+        self.assertAlmostEqual(dyn.reassert_time(trace, 0.7e-6), 4.3e-6)
         trace["decimated"][-1] = (6.0e-6, 1.0, 0.0, 3.63, 0.0)
-        self.assertIsNone(dyn.reassert_time(trace, 3.267, 0.7e-6))
+        self.assertIsNone(dyn.reassert_time(trace, 0.7e-6))
 
-    def test_the_row_verdict_grades_the_high_plateau_first(self):
-        self.assertEqual(dyn.row_verdict({"ferr_hi": 1e-4, "ferr_end": -2e-4}), "stays-locked")
-        self.assertEqual(dyn.row_verdict({"ferr_hi": 3.5e-3, "ferr_end": -2e-4}), "high-plateau-unsettled")
-        self.assertEqual(dyn.row_verdict({"ferr_hi": 1e-4, "ferr_end": 1.7e-3}), "end-plateau-unsettled")
-        self.assertEqual(dyn.row_verdict({"ferr_end": 1e-4}), "high-plateau-unsettled")
+    def test_reassertion_stays_valid_through_a_falling_rail(self):
+        trace = {"decimated": [(6e-6, 1.0, 0.0, 3.63, 0.0),
+                               (8e-6, 1.0, 3.6, 3.63, 0.0),
+                               (18e-6, 1.0, 3.2, 3.2, 0.0),
+                               (24e-6, 1.0, 2.97, 2.97, 0.0)]}
+        self.assertAlmostEqual(dyn.reassert_time(trace, 5.7e-6), 2.3e-6)
+
+    def test_the_row_verdict_grades_all_three_plateaus(self):
+        passing = {"ferr_lo": 0, "ferr_hi": 1e-4, "ferr_end": -2e-4}
+        self.assertEqual(dyn.row_verdict(passing), "stays-locked")
+        self.assertEqual(dyn.row_verdict(passing | {"ferr_lo": 0.01}), "low-plateau-unsettled")
+        self.assertEqual(dyn.row_verdict(passing | {"ferr_hi": 3.5e-3}), "high-plateau-unsettled")
+        self.assertEqual(dyn.row_verdict(passing | {"ferr_end": 1.7e-3}), "end-plateau-unsettled")
+        self.assertEqual(dyn.row_verdict({"ferr_lo": 0, "ferr_end": 1e-4}), "high-plateau-unsettled")
 
     def test_the_frozen_dyn_plateau_readings_are_what_the_verdict_reads(self):
         """The frozen record's own numbers through the ported grading: all
@@ -530,6 +615,40 @@ class TestLedgerComparisonTool(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             repin.new_tables("20260101-000000-abc1234")
 
+    def test_cli_outputs_complete_deltas_and_flips_from_separate_records(self):
+        frozen = repin.legacy_tables()
+        before = frozen["supply_steady"][0]
+        after = "FAIL:fout" if before["verdict_frozen_phi"] == "PASS" else "PASS"
+        corner = repin.key_label((before["bundle"], before["temp_c"], before["vdd_v"]))
+        old = before["verdict_frozen_phi"]
+        before["verdict_frozen_phi"] = after
+        with tempfile.TemporaryDirectory() as directory:
+            steady_dir, dyn_dir = [Path(directory) / name for name in ("steady", "dynamic")]
+            for folder in (steady_dir, dyn_dir):
+                folder.mkdir()
+            for name, rows in frozen.items():
+                with (steady_dir / f"{name}.csv").open("w", newline="") as handle:
+                    writer = csv.DictWriter(handle, fieldnames=tuple(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+            dyn_rows = [dict(row, bundle=bundle, temp_c=temp, best_row="yes",
+                             criterion3_verdict=row["row_verdict"], flag_hi_asserted="yes",
+                             lock_reassert_s="nan", phi_last_ns="nan")
+                        for (bundle, temp), row in repin.legacy_dyn_best().items()]
+            with (dyn_dir / "supply_dynamic.csv").open("w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=tuple(dyn_rows[0]))
+                writer.writeheader()
+                writer.writerows(dyn_rows)
+            command = [sys.executable, str(TB / "repin_delta.py"), "--steady", str(steady_dir),
+                       "--dyn", str(dyn_dir), "--cal", "calibration"]
+            out = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+            data = json.loads(out)
+            self.assertEqual((data["split"]["n"], data["window"]["n"], data["dyn"]["n"]), (9, 15, 3))
+            self.assertEqual(data["flips_frozen"][0][:3], [corner, old, after])
+            self.assertIn("99.9e6, max=100.1e6", data["steady"]["rows"][0]["limit"])
+            md = subprocess.run(command + ["--markdown"], capture_output=True, text=True, check=True).stdout
+            self.assertIn(f"| `{corner}` | {old} | {after} |", md)
+
 
 # --------------------------------------------------------------------------
 # the per-job provenance table
@@ -587,7 +706,27 @@ class TestJobProvenance(unittest.TestCase):
         self._job(record, "vpre0_ss_27c_3.63v_f100b5vc2p3581", b"job log\n", b"other bytes\n", "f6eeac7" + "0" * 57)
         row = provenance.collect(record)[0]
         self.assertEqual(row["log_match"], "no")
+        self.assertEqual(row["problem"], "no matching job log")
         self.assertNotEqual(row["committed_log_sha256"], row["job_log_sha256"])
+
+    def test_adopted_phase_requires_matching_job_evidence_before_writing(self):
+        record = "successor"
+        pdk = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
+        fresh, adopted = "vpre0_typical_27c_3.30v_f100", "vpre1_typical_27c_3.30v_f100"
+        self._job(record, fresh, b"fresh output\n", b"fresh output\n", pdk)
+        adopted_id = self._job("older-attempt", adopted, b"adopted output\n", None, pdk)
+        record_dir = self.exp / "corners" / record
+        (record_dir / f"{adopted}.log").write_bytes(b"adopted output\n")
+        command = ["job_provenance.py", record, "--write"]
+        with patch.object(sys, "argv", command):
+            self.assertEqual(provenance.main(), 1)
+        table = record_dir / "executing-job-provenance.csv"
+        self.assertFalse(table.exists())
+        with patch.object(sys, "argv", command + ["--job-work-dir", str(self.exp / "work" / "older-attempt")]):
+            self.assertEqual(provenance.main(), 0)
+        rows = _csv(table)
+        self.assertEqual([row["corner_id"] for row in rows], [fresh, adopted])
+        self.assertEqual(rows[1]["job_id"], adopted_id)
 
     def test_a_job_that_never_ran_is_skipped_and_the_table_is_append_only(self):
         record = "20261221-043939-92957f4"

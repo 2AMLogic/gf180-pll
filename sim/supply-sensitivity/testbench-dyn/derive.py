@@ -118,14 +118,16 @@ def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> di
     }
 
 
-def reassert_time(trace: dict, level: float, edge_end: float) -> float | None:
-    """When the flag first sits at >= ``level`` after ``edge_end`` and never
-    leaves it again, in seconds after the edge ends; None if it never does."""
+def reassert_time(trace: dict, edge_end: float) -> float | None:
+    """Time after the edge when LOCK reaches 90% of the sampled rail and holds."""
     held_from = None
-    for t, _vctrl, lock, _vdd, _fb in trace["decimated"]:
+    for t, _vctrl, lock, vdd, _fb in trace["decimated"]:
         if t < edge_end:
             continue
-        held_from = t if (lock >= level and held_from is None) else (None if lock < level else held_from)
+        if lock < _c.ACC_LOCK_FRAC * vdd:
+            held_from = None
+        elif held_from is None:
+            held_from = t
     return None if held_from is None else held_from - edge_end
 
 
@@ -138,8 +140,7 @@ def _reduce_point(point) -> dict | None:
         return None
     p = point.params
     trace = reduce_trace(raw.path, float(p["v_lo"]) / 2.0, 0.5 / float(p["fref"]), seconds(p["tstop"]))
-    trace["reassert"] = reassert_time(
-        trace, _c.ACC_LOCK_FRAC * float(p["v_hi"]), seconds(p["t_step"]) + seconds(p["t_edge"]))
+    trace["reassert"] = reassert_time(trace, seconds(p["t_step"]) + seconds(p["t_edge"]))
     _cache[point.corner_id] = trace
     return trace
 
@@ -149,7 +150,9 @@ def within(value) -> bool:
 
 
 def row_verdict(measurements: dict) -> str:
-    """Grade one row's two plateau residuals, the high plateau first."""
+    """Grade residual frequency on all three plateaus."""
+    if not within(measurements.get("ferr_lo")):
+        return "low-plateau-unsettled"
     if not within(measurements.get("ferr_hi")):
         return "high-plateau-unsettled"
     if not within(measurements.get("ferr_end")):
@@ -174,20 +177,21 @@ def derive_point(point) -> dict:
     return out
 
 
-def _points(run):
-    return sorted(run.points, key=lambda p: (p.corner, p.temp_c, PROF_RANK[p.axes["prof"]]))
+def _points(points):
+    return sorted(points, key=lambda p: (p.corner, p.temp_c, PROF_RANK[p.axes["prof"]]))
 
 
 def supply_dynamic_table(run) -> DerivedTable:
     rows: list[dict] = []
     best: dict[tuple, dict] = {}
-    for point in _points(run):
+    failed = {point.corner_id for point in run.failed_points}
+    for point in _points((*run.points, *run.failed_points)):
         m, p = point.measurements, point.params
         prof = point.axes["prof"]
         row = {
             "point": point, "prof": prof, "rank": PROF_RANK[prof],
             "bundle": point.corner, "temp": point.temp_c, "m": m, "p": p,
-            "trace": _reduce_point(point),
+            "trace": None if point.corner_id in failed else _reduce_point(point),
         }
         rows.append(row)
         key = (point.corner, point.temp_c)
@@ -228,12 +232,13 @@ def supply_dynamic_table(run) -> DerivedTable:
             "LOCK flag and per-domain current on each plateau, and the two disturbance windows. "
             "prof is dflt (hold to 30.4 us), xhi (the #253 high-plateau escalation, 55.5 us) or "
             "xend (the #255 end-plateau escalation, 84.3 us). row_verdict grades that row's "
-            "ferr_hi and ferr_end against ACC_FERR = 1e-3; best_row marks each corner's longest "
+            "ferr_lo, ferr_hi and ferr_end against ACC_FERR = 1e-3; best_row marks each corner's longest "
             "hold, at which criterion3_verdict is read -- run.sh's own rule, applied after the "
             "fact because a manifest cannot branch. flag_hi_asserted is lock_hi >= 0.90 of the "
             "high rail at this row. lock_last_avg / phi_last_ns are the flag and the mean phase "
             "over the last 3.2 us of the trace; lock_reassert_s is when the flag first "
-            "re-asserted after the step edge and stayed up (seconds after the edge ends; nan = "
+            "re-asserted after the step edge and held at 90% or more of the sampled rail "
+            "(seconds after the edge ends; nan = "
             "it never did). The campaign verdict is FAIL if any corner is not stays-locked at "
             "its longest hold."
         ),
@@ -243,7 +248,7 @@ def supply_dynamic_table(run) -> DerivedTable:
                     "lock_reassert_s", "n_trace_cycles", "row_verdict", "best_row",
                     "flag_hi_asserted", "criterion3_verdict")),
         rows=tuple(with_verdict),
-        verdict="fail" if (not_locked or missing) else "pass",
+        verdict="fail" if (not_locked or missing) else "pass" if rows else "incomplete",
         notes=tuple(
             [f"{not_locked} of {len(best)} corner(s) not stays-locked at their longest hold"]
             + ([f"trace missing for {', '.join(missing)}"] if missing else [])),
@@ -251,8 +256,9 @@ def supply_dynamic_table(run) -> DerivedTable:
 
 
 def sequence_tables(run) -> list[DerivedTable]:
-    transient, phase, missing = [], [], []
-    for point in _points(run):
+    transient, phase = [], []
+    missing = [point.corner_id for point in run.failed_points]
+    for point in _points(run.points):
         trace = _reduce_point(point)
         if trace is None:
             missing.append(point.corner_id)

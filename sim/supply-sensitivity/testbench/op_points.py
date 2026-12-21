@@ -22,6 +22,13 @@ number in any of the three manifests is typed by hand:
     python3 op_points.py --emit-dyn    --vctrl-cal <corners/<id>/vctrl_cal.csv> [--write]
     python3 op_points.py --check       --vctrl-cal <...>   # diff tb.json vs this script
 
+``--write`` builds each successor tb.json from its committed tb_manifest.json
+and the solved operating points. From the repository root, plan the steady
+grid with ``python3 sim/run_corners.py supply-sensitivity --backend batch``.
+Plan the step/ramp grid with ``python3 sim/run_corners.py
+supply-sensitivity/testbench-dyn --backend batch --subset-reason
+"Replay the predecessor's three step/ramp corners at their nominal starting rail."``.
+
 It reads only committed CSV. No simulator, no PDK, no network.
 
 THE FROZEN OPERATING POINT.  The band code per (bundle, temperature) is the
@@ -69,6 +76,7 @@ VCO_TUNING = SIM / "vco-tuning-range" / "corners" / VCO_RECORD / "vco_tuning.csv
 
 #: The predecessor records whose committed log headers freeze the band table.
 FROZEN_RECORDS = ("20260901-155456-46b92f8", "20260920-180604-0f91a9b")
+FROZEN_LOG_COUNTS = (45, 6)
 
 BUNDLES = ("typical", "ff", "ss", "fs", "sf")
 TEMPS = (-40, 27, 125)
@@ -509,12 +517,10 @@ STEADY_TB_JSON = HERE / "tb.json"
 DYN_TB_JSON = HERE.parent / "testbench-dyn" / "tb.json"
 
 
-def _write_fragment(path: Path, fragment: dict) -> None:
-    """Replace a manifest's `sweeps` and `grid`, leaving every other key as written."""
-    manifest = json.loads(path.read_text())
-    for key, value in fragment.items():
-        manifest[key] = value
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
+def _manifest(path: Path, fragment: dict) -> dict:
+    """Use the committed static definitions for both calibrated successors."""
+    source = path if path == VPRE_TB_JSON else path.with_name("tb_manifest.json")
+    return json.loads(source.read_text()) | fragment
 
 
 def _check(path: Path, fragment: dict, label: str) -> int:
@@ -523,6 +529,12 @@ def _check(path: Path, fragment: dict, label: str) -> int:
         print(f"FAIL: {label}: no manifest at {path}", file=sys.stderr)
         return 1
     manifest = json.loads(path.read_text())
+    if path != VPRE_TB_JSON:
+        if manifest != _manifest(path, fragment):
+            print(f"FAIL: {label}: differs from the static manifest and calibration grid", file=sys.stderr)
+            return 1
+        print(f"PASS: {label}: matches the static manifest and calibration grid")
+        return 0
     bad = 0
     for axis, spec in fragment["sweeps"].items():
         have = (manifest.get("sweeps") or {}).get(axis) or {}
@@ -548,13 +560,14 @@ def _check(path: Path, fragment: dict, label: str) -> int:
 def check_frozen_bands(table: dict) -> int:
     """The heuristic band table must be exactly what the predecessor logs ran."""
     bad = seen = 0
-    for record in FROZEN_RECORDS:
+    for record, expected in zip(FROZEN_RECORDS, FROZEN_LOG_COUNTS):
+        checked = 0
         for (bundle, temp), row in table.items():
             for vdd in SUPPLIES:
-                log = EXP / "corners" / record / f"f100_{bundle}_{temp}c_{vdd}v.log"
+                log = EXP / "corners" / record / f"f100_{bundle}_{temp}c_{vdd:.2f}v.log"
                 if not log.is_file():
                     continue
-                seen += 1
+                checked += 1
                 header = log.read_text(errors="replace").split("\n.end")[0]
                 params = dict(line[len(".param "):].split("=", 1) for line in header.splitlines()
                               if line.startswith(".param ") and "=" in line)
@@ -563,6 +576,10 @@ def check_frozen_bands(table: dict) -> int:
                     print(f"FAIL: {log.name} ran band {band}, the heuristic table says "
                           f"{row['heuristic']}", file=sys.stderr)
                     bad += 1
+        if checked != expected:
+            print(f"FAIL: {record}: checked {checked} of {expected} frozen band logs", file=sys.stderr)
+            bad += 1
+        seen += checked
     if bad == 0:
         print(f"PASS: the heuristic band table reproduces all {seen} committed predecessor band codes")
     return bad
@@ -587,7 +604,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true",
                         help="diff all three manifests against this script")
     parser.add_argument("--write", action="store_true",
-                        help="write the emitted fragment into its manifest (default: print it)")
+                        help="write the runnable tb.json manifest (default: print its grid fragment)")
     parser.add_argument("--vctrl-cal", metavar="CSV",
                         help="a calibration record's corners/<id>/vctrl_cal.csv")
     args = parser.parse_args()
@@ -610,9 +627,11 @@ def main() -> int:
             fragments.append((STEADY_TB_JSON, emit_steady(cal)))
         if args.emit_dyn or args.check:
             fragments.append((DYN_TB_JSON, emit_dyn(cal)))
+    if bad:
+        return 1
     for path, fragment in fragments:
         if args.write:
-            _write_fragment(path, fragment)
+            path.write_text(json.dumps(_manifest(path, fragment), indent=2) + "\n")
         elif not args.check:
             print(json.dumps(fragment, indent=2))
     if args.check:

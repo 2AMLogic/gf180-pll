@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Old-vs-new deltas for the supply-sensitivity re-pin (#828).
 
-    python3 repin_delta.py --steady <steady-record-id> --dyn <dyn-record-id> [--markdown]
+    python3 repin_delta.py --steady <record-id-or-dir> --dyn <record-id-or-dir> --cal <record-id> [--markdown]
 
 `sim/lib/record_delta.py` grades one harness record against the record it
 supersedes by reading both Markdown records. That does not reach this campaign:
@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 import sys
+from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -60,7 +62,7 @@ TODAY_PAIR = ("verdict", "verdict")
 #: measurement -> (group, stated limit or None). Limits are the campaign's own
 #: (settings.sh); the static-phase bound is quoted at both readings.
 STEADY_MEASURES = (
-    ("fout_hz", "lock", "min=99.0e6, max=101.0e6 (|ferr_out| <= 1e-3)"),
+    ("fout_hz", "lock", "min=99.9e6, max=100.1e6 (abs(ferr_out) <= 1e-3)"),
     ("fdev_ppm", "lock", None),
     ("ferr", "lock", "min=-1e-3, max=1e-3"),
     ("phi_b_s", "lock", "min=-1e-9, max=1e-9 (frozen: +-1.6e-9)"),
@@ -143,7 +145,7 @@ def _ld_join() -> dict[str, JoinTable]:
 
 def _run_view(points) -> SimpleNamespace:
     joins = _ld_join()
-    return SimpleNamespace(points=tuple(points), joins=joins, join=joins.__getitem__)
+    return SimpleNamespace(points=tuple(points), failed_points=(), joins=joins, join=joins.__getitem__)
 
 
 def legacy_tables(record: str = FROZEN, logs: str = "f*_*.log") -> dict[str, list[dict[str, str]]]:
@@ -184,10 +186,15 @@ def legacy_dyn_best() -> dict[tuple[str, str], dict]:
     return best
 
 
-def new_tables(record: str) -> dict[str, list[dict[str, str]]]:
-    folder = EXP / "corners" / record
-    return {name: _csv(folder / f"{name}.csv")
-            for name in ("supply_steady", "vctrl_window", "power_split", "window_crossing", "supply_dynamic")}
+STEADY_TABLES = ("supply_steady", "vctrl_window", "power_split", "window_crossing")
+DYNAMIC_TABLES = ("supply_dynamic",)
+
+
+def new_tables(record: str, tables=STEADY_TABLES) -> dict[str, list[dict[str, str]]]:
+    folder = Path(record)
+    if not folder.is_dir():
+        folder = EXP / "corners" / record
+    return {name: _csv(folder / f"{name}.csv") for name in tables}
 
 
 # --------------------------------------------------------------------------
@@ -196,9 +203,10 @@ def new_tables(record: str) -> dict[str, list[dict[str, str]]]:
 
 def _num(value):
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
         return None
+    return parsed if isfinite(parsed) else None
 
 
 def _fmt(x: float) -> str:
@@ -206,7 +214,18 @@ def _fmt(x: float) -> str:
     return "%.6g" % x
 
 
-def compare(old: dict[tuple, dict], new: dict[tuple, dict], measures, label) -> dict:
+def key_label(key: tuple) -> str:
+    """Format a PVT key. Supply and settling window are optional."""
+    bundle, temp, *rest = key
+    label = f"{bundle}_{temp}c"
+    if rest:
+        label += f"_{float(rest[0]):.2f}v"
+    if len(rest) == 2:
+        label += f" ({rest[1]})"
+    return label
+
+
+def compare(old: dict[tuple, dict], new: dict[tuple, dict], measures, label, *, format_key=key_label) -> dict:
     """Per measurement over the shared keys: ranges, largest absolute and
     relative changes (each tracked independently), and the worst corner."""
     shared = sorted(set(old) & set(new))
@@ -222,7 +241,7 @@ def compare(old: dict[tuple, dict], new: dict[tuple, dict], measures, label) -> 
         pairs = [(a, b, k) for a, b, k in pairs if a is not None and b is not None]
         if not pairs:
             continue
-        max_abs, max_rel, worst_abs, worst_rel = 0.0, 0.0, "—", "—"
+        max_abs, max_rel, worst_abs, worst_rel = 0.0, 0.0, pairs[0][2], pairs[0][2]
         for a, b, k in pairs:
             delta = abs(b - a)
             if delta >= max_abs:
@@ -235,7 +254,7 @@ def compare(old: dict[tuple, dict], new: dict[tuple, dict], measures, label) -> 
             "measurement": name, "limit": limit or "—",
             "old_min": min(a for a, _b, _k in pairs), "old_max": max(a for a, _b, _k in pairs),
             "new_min": min(b for _a, b, _k in pairs), "new_max": max(b for _a, b, _k in pairs),
-            "max_abs": max_abs, "max_rel": max_rel, "worst": key_label(worst),
+            "max_abs": max_abs, "max_rel": max_rel, "worst": format_key(worst),
         })
     return {"label": label, "rows": rows, "n": len(shared)}
 
@@ -249,13 +268,6 @@ def verdict_flips(old: dict[tuple, dict], new: dict[tuple, dict], old_col: str, 
         if before != after:
             out.append((key_label(key), before, after, new[key].get(new_today, "") if new_today else ""))
     return out
-
-
-def key_label(key: tuple) -> str:
-    """`('ss', '-40', '2.97')` -> `ss_-40c_2.97v`; a 4th field (window) is appended."""
-    bundle, temp, vdd = key[0], key[1], key[2]
-    label = f"{bundle}_{temp}c_{float(vdd):.2f}v"
-    return label + (f" ({key[3]})" if len(key) > 3 else "")
 
 
 def steady_side(rows, window: str = "base") -> dict[tuple, dict]:
@@ -286,9 +298,10 @@ def window_summary(rows: list[dict]) -> dict:
     margins = [(_num(r["margin_mv"]), f"{r['bundle']}_{r['temp_c']}C") for r in rows]
     return {
         "cells": len(rows),
-        "over_budget2": sum(_num(r["budget2_over"] == "yes" or 0) if False else (r["budget2_over"] == "yes") for r in rows),
+        "over_budget2": sum(r["budget2_over"] == "yes" for r in rows),
         "over_legacy": sum(r["legacy06_over"] == "yes" for r in rows),
-        "worst_travel": max(travel), "tightest_margin": min(margins),
+        "worst_travel": max((pair for pair in travel if pair[0] is not None), default=None),
+        "tightest_margin": min((pair for pair in margins if pair[0] is not None), default=None),
         "cells_outside": sum(r["inside_window"] == "no" for r in rows),
     }
 
@@ -300,12 +313,17 @@ def _frozen_headers(record: str = FROZEN) -> dict[str, str]:
     return out
 
 
+def absolute_values(rows: dict[tuple, dict], measure: str) -> list[float]:
+    return [abs(value) for row in rows.values() if (value := _num(row.get(measure))) is not None]
+
+
 def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     """Everything the ledger section states, as data."""
     frozen = legacy_tables()
     trimmed = legacy_tables(FROZEN_TRIMMED, "f100*_*c_*.log")
     new = new_tables(steady_id)
-    new_dyn = new_tables(dyn_id)
+    new_dyn = dyn_side(new_tables(dyn_id, DYNAMIC_TABLES)["supply_dynamic"])
+    old_dyn = legacy_dyn_best()
     old_steady = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
     old_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in trimmed["supply_steady"]}
     new_base = steady_side(new["supply_steady"])
@@ -320,20 +338,20 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
         "old_frozen": sum(r["verdict_frozen_phi"] != "PASS" for r in old_steady.values()),
         "new_frozen": sum(r["verdict_frozen_phi"] != "PASS" for r in new_base.values()),
         "new_today": sum(r["verdict"] != "PASS" for r in new_base.values()),
-        "old_over_1ns": sum(abs(_num(r["phi_b_s"])) > campaign.ACC_PHI_S for r in old_steady.values()),
-        "new_over_1ns": sum(abs(_num(r["phi_b_s"])) > campaign.ACC_PHI_S for r in new_base.values()),
+        "old_over_1ns": sum(v > campaign.ACC_PHI_S for v in absolute_values(old_steady, "phi_b_s")),
+        "new_over_1ns": sum(v > campaign.ACC_PHI_S for v in absolute_values(new_base, "phi_b_s")),
     }
     out["settled_old"] = settled_violations(old_steady)
     out["settled_new"] = settled_violations(new_base)
     out["frequency_content"] = {
-        "old_worst_fdev_ppm": max(abs(_num(r["fdev_ppm"])) for r in old_steady.values()),
-        "new_worst_fdev_ppm": max(abs(_num(r["fdev_ppm"])) for r in new_base.values()),
-        "old_worst_ferr": max(abs(_num(r["ferr"])) for r in old_steady.values()),
-        "new_worst_ferr": max(abs(_num(r["ferr"])) for r in new_base.values()),
+        "old_worst_fdev_ppm": max(absolute_values(old_steady, "fdev_ppm"), default=None),
+        "new_worst_fdev_ppm": max(absolute_values(new_base, "fdev_ppm"), default=None),
+        "old_worst_ferr": max(absolute_values(old_steady, "ferr"), default=None),
+        "new_worst_ferr": max(absolute_values(new_base, "ferr"), default=None),
     }
     out["split"] = compare({(r["vdd_v"], r["domain"]): r for r in frozen["power_split"]},
                            {(r["vdd_v"], r["domain"]): r for r in new["power_split"]},
-                           SPLIT_MEASURES, "power split")
+                           SPLIT_MEASURES, "power split", format_key=lambda key: f"{float(key[0]):.2f}v_{key[1]}")
     out["window"] = compare({(r["bundle"], r["temp_c"]): r for r in frozen["vctrl_window"]},
                             {(r["bundle"], r["temp_c"]): r for r in new["vctrl_window"]},
                             WINDOW_MEASURES, "vctrl window")
@@ -341,18 +359,19 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     out["window_new"] = window_summary(new["vctrl_window"])
     out["trimmed"] = compare(old_trim, new_trim, STEADY_MEASURES, "0f91a9b")
     out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *VERDICT_PAIR, "verdict")
-    out["dyn"] = compare(legacy_dyn_best(), dyn_side(new_dyn["supply_dynamic"]), DYN_MEASURES, "dyn")
+    out["dyn"] = compare(old_dyn, new_dyn, DYN_MEASURES, "dyn")
+    out["dyn_flips"] = verdict_flips(old_dyn, new_dyn, "row_verdict", "criterion3_verdict")
     out["dyn_best"] = {f"{k[0]}_{k[1]}c": {"prof": row["prof"], "verdict": row["criterion3_verdict"],
                                            "flag_hi": row["flag_hi_asserted"], "ferr_hi": row["ferr_hi"],
                                            "ferr_end": row["ferr_end"], "lock_hi": row["lock_hi"],
                                            "phi07": row["phi07"], "phi08": row["phi08"],
                                            "lock_reassert_s": row["lock_reassert_s"],
                                            "phi_last_ns": row["phi_last_ns"]}
-                       for k, row in dyn_side(new_dyn["supply_dynamic"]).items()}
+                       for k, row in new_dyn.items()}
     out["dyn_legacy"] = {f"{k[0]}_{k[1]}c": {"verdict": row["row_verdict"], "prof": row["prof"],
                                            "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
                                            "lock_hi": "%.6g" % row["lock_hi"]}
-                         for k, row in legacy_dyn_best().items()}
+                         for k, row in old_dyn.items()}
     out["crossing"] = {
         "old": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in trimmed["window_crossing"]},
         "new": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in new["window_crossing"]},
@@ -385,13 +404,28 @@ def markdown(data: dict) -> str:
         out.append("")
         out += _table(data[name])
         out.append("")
+    for name, title, show_today in (
+        ("flips_frozen", "Steady-state verdict flips at the frozen phase bound", True),
+        ("flips_today", "Steady-state verdict flips at the ratified phase bound", False),
+        ("trimmed_flips", "Trimmed-subset verdict flips at the frozen phase bound", True),
+        ("dyn_flips", "Step/ramp verdict flips at each corner's longest hold", False),
+    ):
+        out.extend((f"**{title}**", ""))
+        if data[name]:
+            out.append("| corner | old verdict | new verdict |" + (" new at ratified bound |" if show_today else ""))
+            out.append("|---|---|---|" + ("---|" if show_today else ""))
+            for corner, before, after, today in data[name]:
+                out.append(f"| `{corner}` | {before} | {after} |" + (f" {today} |" if show_today else ""))
+        else:
+            out.append("None.")
+        out.append("")
     return "\n".join(out)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--steady", required=True, metavar="RECORD_ID")
-    parser.add_argument("--dyn", required=True, metavar="RECORD_ID")
+    parser.add_argument("--steady", required=True, metavar="RECORD_ID_OR_DIR")
+    parser.add_argument("--dyn", required=True, metavar="RECORD_ID_OR_DIR")
     parser.add_argument("--cal", required=True, metavar="RECORD_ID")
     parser.add_argument("--markdown", action="store_true")
     args = parser.parse_args()
@@ -399,8 +433,7 @@ def main() -> int:
     if args.markdown:
         print(markdown(data))
         return 0
-    import json
-    print(json.dumps(data, indent=1, default=str)[:4000])
+    print(json.dumps(data, indent=2, allow_nan=False))
     return 0
 
 

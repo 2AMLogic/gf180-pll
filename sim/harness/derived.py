@@ -302,6 +302,8 @@ class RunView:
     measure_names: tuple[str, ...]
     points: tuple[PointView, ...]
     joins: dict[str, JoinTable] = field(default_factory=dict)
+    #: Planned points whose simulation failed, for reductions that grade coverage.
+    failed_points: tuple[PointView, ...] = ()
 
     def join(self, alias: str) -> JoinTable:
         if alias not in self.joins:

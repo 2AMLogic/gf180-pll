@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import csv
 import sys
+from math import isfinite
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -100,7 +101,7 @@ def _row(point) -> dict | None:
     m, p = point.measurements, point.params
     needed = ("fout", "ffb", "nmeas", "ferr", "phi_b", "vctrl_avg", "vctrl_min",
               "vctrl_max", "lock_lvl", "i_core", "i_vco", "i_div")
-    if any(m.get(k) is None for k in needed):
+    if any(m.get(k) is None or not isfinite(m[k]) for k in needed):
         return None
     n, fref = int(float(p["nratio"])), float(p["fref"])
     return {
@@ -110,7 +111,7 @@ def _row(point) -> dict | None:
         "window": "x368" if _seconds(p["tstop"]) > 20e-6 else "base",
         "tstop": p["tstop"], "ta": _seconds(p["ta"]), "tb": _seconds(p["tb"]),
         "fout": m["fout"], "ffb": m["ffb"], "nmeas": m["nmeas"], "ferr": m["ferr"],
-        "phi_b": m["phi_b"], "phi_a": m["phi_a"],
+        "phi_b": m["phi_b"], "phi_a": m.get("phi_a"),
         "skews": [m.get(f"skew{i}") for i in (1, 2, 3)],
         "wup": m.get("wup1"), "wdn": m.get("wdn1"),
         "vctrl_avg": m["vctrl_avg"], "vctrl_min": m["vctrl_min"], "vctrl_max": m["vctrl_max"],
@@ -138,14 +139,14 @@ def _mean(xs):
 # whole run
 # --------------------------------------------------------------------------
 
-def supply_steady_table(rows: list[dict]) -> DerivedTable:
+def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
     hundred = [r for r in rows if abs(r["fref"] - F100) < 1.0]
     nominal = {(r["bundle"], r["temp"]): r["fout"] for r in hundred
                if r["window"] == "base" and abs(r["vdd"] - 3.30) < 0.005}
     out, fails_now, fails_frozen = [], 0, 0
     for r in sorted(hundred, key=lambda r: (r["window"], r["bundle"], r["temp"], r["vdd"])):
         fn = nominal.get((r["bundle"], r["temp"]))
-        dev = (r["fout"] - fn) / fn * 1e6 if fn else 0.0
+        dev = (r["fout"] - fn) / fn * 1e6 if fn else None
         skews = r["skews"]
         sk = _mean(skews)
         spread = (max(skews) - min(skews)) if None not in skews else None
@@ -185,18 +186,24 @@ def supply_steady_table(rows: list[dict]) -> DerivedTable:
                  "lock_lvl_v", "i_core_a", "i_vco_a", "i_div_a", "p_tot_w", "verdict",
                  "verdict_frozen_phi", "dphi_win_ns"),
         rows=tuple(out),
-        verdict="fail" if fails_now else "pass",
+        verdict="fail" if fails_now else "incomplete" if missing or not base else "pass",
         notes=(f"{fails_now} of {base} base row(s) fail at today's criteria",
-               f"{fails_frozen} of {base} base row(s) fail at the frozen records' static-phase threshold"),
+               f"{fails_frozen} of {base} base row(s) fail at the frozen records' static-phase threshold")
+        + ((f"required measurements missing for {', '.join(missing)}",) if missing else ()),
     )
 
 
-def vctrl_window_table(rows: list[dict]) -> DerivedTable:
+def vctrl_window_table(rows: list[dict], expected_cells: set[tuple]) -> DerivedTable:
     hundred = {(r["bundle"], r["temp"], round(r["vdd"], 2)): r for r in rows
                if abs(r["fref"] - F100) < 1.0 and r["window"] == "base"}
     out, over, over_legacy, worst, worst_id, tight, tight_id, outside = [], 0, 0, -1.0, "", None, "", 0
-    for (bundle, temp) in sorted({(b, t) for b, t, _ in hundred}):
-        lo, mid, hi = (hundred.get((bundle, temp, v)) for v in (ACC_RAIL_LO, 3.30, 3.63))
+    missing_rails = []
+    rails = (ACC_RAIL_LO, 3.30, ACC_RAIL_HI)
+    for bundle, temp in sorted(expected_cells):
+        lo, mid, hi = (hundred.get((bundle, temp, v)) for v in rails)
+        for rail, row in zip(rails, (lo, mid, hi)):
+            if row is None:
+                missing_rails.append(f"{bundle}/{temp:g}C/{rail:.2f}V")
         if lo is None or hi is None:
             continue
         span = abs(hi["vctrl_avg"] - lo["vctrl_avg"])
@@ -237,12 +244,13 @@ def vctrl_window_table(rows: list[dict]) -> DerivedTable:
                  "dvctrl_dvdd", "budget2_over", "legacy06_over", "ripple_min_v", "ripple_max_v",
                  "inside_window", "margin_mv", "fdev_hi_ppm"),
         rows=tuple(out),
-        verdict="fail" if (over or outside) else "pass",
+        verdict="fail" if (over or outside) else "incomplete" if missing_rails or not out else "pass",
         notes=(f"{over} of {len(out)} cell(s) exceed Budget 2 at {ACC_BUDGET2_V} V (worst "
                f"{_f(worst, '%.4g')} V at {worst_id})",
                f"{over_legacy} of {len(out)} cell(s) exceed the superseded {ACC_BUDGET2_LEGACY_V} V figure",
                f"{outside} point(s) with ripple peaks outside {ACC_VCTRL_LO}-{ACC_VCTRL_HI} V; "
-               f"tightest margin {_f(tight * 1e3 if tight is not None else None, '%.1f')} mV at {tight_id}"),
+               f"tightest margin {_f(tight * 1e3 if tight is not None else None, '%.1f')} mV at {tight_id}")
+        + ((f"required rails missing for {', '.join(missing_rails)}",) if missing_rails else ()),
     )
 
 
@@ -341,10 +349,20 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
 
 
 def derive_tables(run) -> list[DerivedTable]:
-    rows = [r for r in (_row(point) for point in run.points) if r is not None]
+    rows, missing = [], []
+    expected_cells = set()
+    for point in (*run.points, *run.failed_points):
+        row = _row(point)
+        if abs(float(point.params["fref"]) - F100) < 1.0:
+            if _seconds(point.params["tstop"]) <= 20e-6:
+                expected_cells.add((point.corner, point.temp_c))
+            if row is None:
+                missing.append(point.corner_id)
+        if row is not None:
+            rows.append(row)
     return [
-        supply_steady_table(rows),
-        vctrl_window_table(rows),
+        supply_steady_table(rows, missing),
+        vctrl_window_table(rows, expected_cells),
         power_split_table(rows),
         window_crossing_table(rows, run),
     ]

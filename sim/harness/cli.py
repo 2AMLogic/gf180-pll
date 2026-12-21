@@ -490,27 +490,27 @@ def build_derived_tables(tb, results, join_args: list[str]) -> list:
         if not path.is_absolute():
             path = SIM_DIR / rel
         joins[alias] = derived_mod.read_join_csv(alias, path)
+    points, failed_points = [], []
+    for result in results:
+        point = result.point
+        succeeded = result.status == "ok"
+        entry = derived_mod.PointView(
+            corner=point.corner.name,
+            corner_id=point.corner_id,
+            temp_c=point.temp_c,
+            vdd=point.vdd,
+            axes=point.axes,
+            params={**{str(k): str(v) for k, v in tb.params.items()}, **point.params},
+            measurements=dict(result.measurements) if succeeded else {},
+            raw_files=dict(result.raw_files) if succeeded else {},
+        )
+        (points if succeeded else failed_points).append(entry)
     view = derived_mod.RunView(
         experiment=tb.experiment,
         measure_names=tuple(tb.measure_names),
-        points=tuple(
-            derived_mod.PointView(
-                corner=r.point.corner.name,
-                corner_id=r.point.corner_id,
-                temp_c=r.point.temp_c,
-                vdd=r.point.vdd,
-                axes=r.point.axes,
-                params={
-                    **{str(k): str(v) for k, v in tb.params.items()},
-                    **r.point.params,
-                },
-                measurements=dict(r.measurements),
-                raw_files=dict(r.raw_files),
-            )
-            for r in results
-            if r.status == "ok"
-        ),
+        points=tuple(points),
         joins=joins,
+        failed_points=tuple(failed_points),
     )
     return derived_mod.derive_run_tables(spec, view)
 

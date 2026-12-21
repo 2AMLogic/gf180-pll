@@ -393,10 +393,18 @@
       ]
     },
     {
-      "cold_start": "python3 sim/run_corners.py supply-sensitivity",
+      "cold_start": "python3 sim/run_corners.py supply-sensitivity/testbench-vpre",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "supply-sensitivity",
       "testbenches": [
+        {
+          "content_hash": "sha256:6b8d404a88aca9d8f086e9b75f20ff14a3290adbfaa3ac52afab7d7582691f7b",
+          "path": "sim/supply-sensitivity/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:21eac18078b3cc85e8031626c5248b9784b8ae2a45189df0a760bcc013a467e3",
+          "path": "sim/supply-sensitivity/testbench/tb_manifest.json"
+        },
         {
           "content_hash": "sha256:624a8bb21052ebfe92027d4ed8a6fc8f9e964c88d36c40cf344fd7c88e210086",
           "path": "sim/supply-sensitivity/testbench/tb_supply_dyn.sp"
@@ -408,6 +416,14 @@
         {
           "content_hash": "sha256:28d2dd0e7087277b9f198b421f236b39ee31dc32438c1cb9b9d0816414f3cc43",
           "path": "sim/supply-sensitivity/testbench/tb_supply_lock_batch.sp"
+        },
+        {
+          "content_hash": "sha256:94b1a38b46eb7825bf503d264827a2e1bac205418e16172a157c134b793801a8",
+          "path": "sim/supply-sensitivity/testbench-dyn/derive.py"
+        },
+        {
+          "content_hash": "sha256:09ec6bf687bc7600a5e361bff2aef228b4ba8ce186916e82e5efb4db14f2abed",
+          "path": "sim/supply-sensitivity/testbench-dyn/tb_manifest.json"
         },
         {
           "content_hash": "sha256:f91147ba84bb0567fc72646972f171727a9ed2bdfe7ccf0e447dd5b1a4f8c9bb",
