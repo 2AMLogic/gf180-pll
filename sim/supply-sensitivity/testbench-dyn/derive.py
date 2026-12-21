@@ -56,6 +56,11 @@ PLATEAU = (
     "i_core_end", "i_vco_end", "i_div_end",
 )
 PROBES = tuple(f"phi{i:02d}" for i in range(1, 13))
+UNSETTLED_VERDICTS = {
+    "ferr_lo": "low-plateau-unsettled",
+    "ferr_hi": "high-plateau-unsettled",
+    "ferr_end": "end-plateau-unsettled",
+}
 WINDOW_FIELDS = ("tstop", "t_step", "t_edge", "t_ramp", "t_rend") + tuple(f"p{i}" for i in range(1, 13))
 
 _cache: dict[str, tuple[tuple, dict | None]] = {}
@@ -173,18 +178,13 @@ def _reduce_point(point) -> dict | None:
     return trace
 
 
-def within(value) -> bool:
-    return value is not None and abs(value) <= _c.ACC_FERR
-
-
 def row_verdict(measurements: dict) -> str:
     """Grade residual frequency on all three plateaus."""
-    if not within(measurements.get("ferr_lo")):
-        return "low-plateau-unsettled"
-    if not within(measurements.get("ferr_hi")):
-        return "high-plateau-unsettled"
-    if not within(measurements.get("ferr_end")):
-        return "end-plateau-unsettled"
+    if any(measurements.get(key) is None or not isfinite(measurements[key]) for key in UNSETTLED_VERDICTS):
+        return "incomplete-measurements"
+    for key, verdict in UNSETTLED_VERDICTS.items():
+        if abs(measurements[key]) > _c.ACC_FERR:
+            return verdict
     return "stays-locked"
 
 
@@ -227,12 +227,16 @@ def supply_dynamic_table(run) -> DerivedTable:
         if key not in best or row["rank"] > best[key]["rank"]:
             best[key] = row
     missing = [r["point"].corner_id for r in rows if r["trace"] is None]
-    not_locked = sum(row["verdict"] != "stays-locked" for row in best.values())
+    not_locked = sum(row["verdict"] in UNSETTLED_VERDICTS.values() for row in best.values())
+    missing_residuals = [r["point"].corner_id for r in rows if r["verdict"] == "incomplete-measurements"]
     out = []
     for row in rows:
         m, p, trace = row["m"], row["p"], row["trace"] or {}
         v_hi = float(p["v_hi"])
         flag_hi = m.get("lock_hi")
+        asserted = "unknown"
+        if flag_hi is not None and isfinite(flag_hi):
+            asserted = "yes" if flag_hi >= _c.ACC_LOCK_FRAC * v_hi else "no"
         best_row = best[(row["bundle"], row["temp"])] is row
         out.append(tuple(
             [row["point"].corner_id, row["bundle"], "%g" % row["temp"], row["prof"], row["rank"],
@@ -244,7 +248,7 @@ def supply_dynamic_table(run) -> DerivedTable:
                _f(trace.get("lock_last_avg"), "%.4g"), _f(trace.get("phi_last_ns"), "%.4g"),
                _f(trace.get("reassert"), "%.6g"), len(trace["phase"]) if trace else "nan",
                row["verdict"], "yes" if best_row else "no",
-               "yes" if (flag_hi is not None and flag_hi >= _c.ACC_LOCK_FRAC * v_hi) else "no",
+               asserted,
                row["verdict"] if best_row else ""]
         ))
     return DerivedTable(
@@ -258,12 +262,13 @@ def supply_dynamic_table(run) -> DerivedTable:
             "ferr_lo, ferr_hi and ferr_end against ACC_FERR = 1e-3; best_row marks each corner's longest "
             "hold, at which criterion3_verdict is read -- run.sh's own rule, applied after the "
             "fact because a manifest cannot branch. flag_hi_asserted is lock_hi >= 0.90 of the "
-            "high rail at this row. lock_last_avg / phi_last_ns are the flag and the mean phase "
+            "high rail at this row, or unknown when lock_hi is unmeasured. lock_last_avg / "
+            "phi_last_ns are the flag and the mean phase "
             "over the last 3.2 us of the trace; lock_reassert_s is when the flag first "
             "re-asserted after the step edge and held at 90% or more of the sampled rail "
             "(seconds after the edge ends; nan = "
-            "it never did). The campaign verdict is FAIL if any corner is not stays-locked at "
-            "its longest hold."
+            "it never did). An unsettled plateau at a corner's longest hold fails the campaign. "
+            "Missing traces or residuals leave the evidence incomplete."
         ),
         columns=(("corner_id", "bundle", "temp_c", "prof", "rank", "vctrl0_v", "band", "trim_code")
                  + WINDOW_FIELDS + PROBES + PLATEAU
@@ -271,10 +276,11 @@ def supply_dynamic_table(run) -> DerivedTable:
                     "lock_reassert_s", "n_trace_cycles", "row_verdict", "best_row",
                     "flag_hi_asserted", "criterion3_verdict")),
         rows=tuple(out),
-        verdict="fail" if (not_locked or missing) else "pass" if rows else "incomplete",
+        verdict="fail" if not_locked else "incomplete" if missing or missing_residuals or not rows else "pass",
         notes=tuple(
-            [f"{not_locked} of {len(best)} corner(s) not stays-locked at their longest hold"]
-            + ([f"trace missing or incomplete for {', '.join(missing)}"] if missing else [])),
+            [f"{not_locked} of {len(best)} corner(s) measured unsettled at their longest hold"]
+            + ([f"trace missing or incomplete for {', '.join(missing)}"] if missing else [])
+            + ([f"plateau residuals missing for {', '.join(missing_residuals)}"] if missing_residuals else [])),
     )
 
 

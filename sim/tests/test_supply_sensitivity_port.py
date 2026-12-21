@@ -29,12 +29,14 @@ SIM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(SIM / "tests"))
 
-from harness import artifacts  # noqa: E402
+from _fixtures import fake_pdk  # noqa: E402
+from harness import artifacts, batch, runner  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.cli import _adopt_stored_points, build_derived_tables  # noqa: E402
 from harness.derived import DerivedSpec, JoinTable, load_module  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
 from test_artifact_manifests import MERGE_KLT  # noqa: E402
+from test_execution_backend import _FakeTransport, _config  # noqa: E402
 
 EXP = SIM / "supply-sensitivity"
 TB = EXP / "testbench"
@@ -639,7 +641,8 @@ class TestDynTraceReduction(unittest.TestCase):
         self.assertEqual(dyn.row_verdict(passing | {"ferr_lo": 0.01}), "low-plateau-unsettled")
         self.assertEqual(dyn.row_verdict(passing | {"ferr_hi": 3.5e-3}), "high-plateau-unsettled")
         self.assertEqual(dyn.row_verdict(passing | {"ferr_end": 1.7e-3}), "end-plateau-unsettled")
-        self.assertEqual(dyn.row_verdict({"ferr_lo": 0, "ferr_end": 1e-4}), "high-plateau-unsettled")
+        for absent in (None, float("nan"), float("inf")):
+            self.assertEqual(dyn.row_verdict(passing | {"ferr_hi": absent}), "incomplete-measurements")
 
     def test_the_frozen_dyn_plateau_readings_are_what_the_verdict_reads(self):
         """The frozen record's own numbers through the ported grading: all
@@ -837,6 +840,57 @@ class TestLedgerComparisonTool(unittest.TestCase):
         self.assertEqual((gaps["typical_27c"]["old"]["p1"], gaps["typical_27c"]["new"]["p1"]), ("2.4", "3"))
         self.assertEqual(gaps["ff_125c"]["new"]["p9"], "missing")
 
+    def test_failed_holds_are_missing_comparisons_in_the_published_tables(self):
+        failed = [_legacy_point(log, DYN_NAMES, {"prof": "xend"})
+                  for log in _legacy_logs(FROZEN, "dynend_*.log")]
+        for point in failed:
+            point.measurements = {}
+        dynamic = _run_view([])
+        dynamic.failed_points = failed
+        dyn_table = dyn.supply_dynamic_table(dynamic)
+        self.assertEqual(dyn_table.verdict, "incomplete")
+        self.assertTrue(all(row["flag_hi_asserted"] == "unknown" for row in _rows(dyn_table)))
+
+        points = [_legacy_point(log, STEADY_NAMES)
+                  for log in _legacy_logs(FROZEN_TRIMMED, "f100*_*c_*.log")]
+        escalation = next(p for p in points if p.corner_id == "f100x_typical_-40c_3.63v")
+        run = _run_view([p for p in points if p is not escalation], _ld_join())
+        run.failed_points = (escalation,)
+        with tempfile.TemporaryDirectory() as directory:
+            for table in [*steady.derive_tables(run), dyn_table]:
+                with (Path(directory) / f"{table.name}.csv").open("w", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(table.columns)
+                    writer.writerows(table.rows)
+            data = repin.build(directory, directory, "cal")
+        self.assertEqual((data["dyn"]["n"], data["dyn"]["rows"], data["dyn_flips"]), (0, [], []))
+        self.assertEqual(len(data["dyn_missing_comparisons"]), 3)
+        self.assertTrue(all(r["new_evidence"] == "incomplete-trace" for r in data["dyn_missing_comparisons"]))
+        self.assertEqual(data["dyn_best"]["typical_27c"]["flag_hi"], "unknown")
+        self.assertEqual(data["crossing_flips"], [])
+        self.assertEqual(data["crossing_missing_comparisons"],
+                         [{"corner": "typical_-40c_3.63v (x368)", "old": "measured", "new": "incomplete"}])
+        md = repin.markdown(data)
+        self.assertEqual(md.count("| measured | incomplete-trace |"), 3)
+        self.assertIn("| `typical_-40c_3.63v (x368)` | measured | incomplete |", md)
+
+    def test_only_measured_plateau_changes_flip_in_a_partially_measured_record(self):
+        points = [_legacy_point(log, DYN_NAMES, {"prof": "xend"}) for log in _legacy_logs(FROZEN, "dynend_*.log")]
+        next(p for p in points if p.corner == "typical").measurements["ferr_lo"] = 0.01
+        with patch.object(dyn, "_reduce_point", return_value={"phase": []}):
+            rows = _rows(dyn.supply_dynamic_table(_run_view(points)))
+        # An older reducer called an absent residual unsettled and an absent flag low.
+        ff = next(row for row in rows if row["bundle"] == "ff")
+        ff.update(ferr_hi="nan", criterion3_verdict="high-plateau-unsettled", lock_hi="nan", flag_hi_asserted="no")
+        with patch.object(repin, "new_tables", side_effect=[repin.legacy_tables(), {"supply_dynamic": rows}]):
+            data = repin.build("steady", "dynamic", "cal")
+        self.assertEqual(data["dyn"]["n"], 2)
+        self.assertEqual(data["dyn_flips"], [("typical_27c", "stays-locked", "low-plateau-unsettled", "")])
+        gap, = data["dyn_missing_comparisons"]
+        self.assertEqual((gap["corner"], gap["new_evidence"]), ("ff_125c", "incomplete-measurements"))
+        self.assertEqual(data["dyn_best"]["ff_125c"]["verdict"], "incomplete-measurements")
+        self.assertEqual(data["dyn_best"]["ff_125c"]["flag_hi"], "unknown")
+
     def test_power_and_nominal_rail_deviation_cross_independently_of_lock_verdicts(self):
         points = [_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN, "f*_*.log")]
         by_id = {p.corner_id: p for p in points}
@@ -931,6 +985,14 @@ class TestJobProvenance(unittest.TestCase):
         provenance.EXP = self._old_exp
         self.tmp.cleanup()
 
+    @staticmethod
+    def _worker_env(pdk: str) -> str:
+        return (
+            "== ngspice\n******\n** ngspice-47 : Circuit level simulation program\n"
+            "== spiceinit\nd6efd5b23e4c9bcb6d97e0516269077b983e81ac453ca7ec74f412cfc0efd385  .spiceinit\n"
+            f"== pdk_variant_dir /opt/pdk/gf180mcuD\nopen_pdks {pdk}\n== image manifest\n"
+            '{"built_at": "2026-12-15T03:25:41Z"}\n')
+
     def _job(self, record: str, stem: str, log: bytes, committed: bytes | None, pdk: str,
              *, raw=False, suffix="0c017bb6") -> str:
         job_id = f"gf180-pll-sim-{stem}-{suffix}"
@@ -943,11 +1005,7 @@ class TestJobProvenance(unittest.TestCase):
         (outputs / "pll_top.spice").write_text("* DUT upload\n")
         (outputs / "ngspice.log").write_bytes(log)
         (outputs / "ngspice.host").write_text("ip-172-31-75-26\n")
-        (outputs / "ngspice.env").write_text(
-            "== ngspice\n******\n** ngspice-47 : Circuit level simulation program\n"
-            "== spiceinit\nd6efd5b23e4c9bcb6d97e0516269077b983e81ac453ca7ec74f412cfc0efd385  .spiceinit\n"
-            f"== pdk_variant_dir /opt/pdk/gf180mcuD\nopen_pdks {pdk}\n== image manifest\n{{\n"
-            '  "built_at": "2026-12-15T03:25:41Z"\n}}\n')
+        (outputs / "ngspice.env").write_text(self._worker_env(pdk))
         if committed is not None:
             (self.exp / "corners" / record).mkdir(parents=True, exist_ok=True)
             (self.exp / "corners" / record / f"{stem}.log").write_bytes(committed)
@@ -981,11 +1039,44 @@ class TestJobProvenance(unittest.TestCase):
     def test_published_fresh_and_adopted_phases_require_matching_worker_logs(self):
         record = "successor"
         pdk = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
-        fresh, adopted = "vpre0_typical_27c_3.30v_f100", "vpre1_typical_27c_3.30v_f100"
-        fresh_id = self._job(record, fresh, b"fresh output\n", b"fresh output\n", pdk)
-        adopted_id = self._job("older-attempt", adopted, b"adopted output\n", None, pdk)
+        tb = tb_mod.load(EXP / "testbench-vpre")
+        fresh, adopted = tb.declared_grid()[:2]
+        worker = (b"Reference value: 0.1\rReference value: 0.2\r\n"
+                  b"tclkn0 = 1e-6\nf_at_v0 = 8.5e7\ntclkn1 = 9e-7\nf_at_v1 = 9.5e7\n")
+        legacy = worker.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        worker_sha = hashlib.sha256(worker).hexdigest()
+        legacy_sha = hashlib.sha256(legacy).hexdigest()
+        self.assertNotEqual(worker_sha, legacy_sha)
+        model = fake_pdk(self.root / "gf180mcuD")
+        transport = _FakeTransport(["done"], outputs={
+            batch.LOG_NAME: worker.decode(), batch.ENV_NAME: self._worker_env(pdk), batch.RC_NAME: "0"})
+        backend = batch.BatchBackend(pdk_variant_dir=model.path, pdk_variant=model.variant,
+                                     config=_config(self.root), apply=True, runner=transport)
+        work = self.exp / "work" / record
         record_dir = self.exp / "corners" / record
-        (record_dir / f"{adopted}.log").write_bytes(b"adopted output\n")
+        self.assertEqual(runner.run_point(tb, model, fresh, work, log_dir=record_dir, backend=backend).status, "ok")
+        expected = {}
+        for phase, job in zip(tb.run_phases, backend.jobs, strict=True):
+            stem = phase.run_id(fresh.corner_id)
+            self.assertEqual((record_dir / f"{stem}.log").read_bytes(), worker)
+            expected[stem] = (job.job_id, worker_sha, worker_sha, "raw")
+
+        stored = {}
+        for phase in tb.run_phases:
+            stem = phase.run_id(adopted.corner_id)
+            job_id = self._job("older-attempt", stem, worker, None, pdk)
+            stored[stem] = legacy_sha
+            expected[stem] = (job_id, worker_sha, legacy_sha, "legacy-newlines")
+
+        def fetch(sha, dest):
+            self.assertEqual(sha, legacy_sha)
+            dest.write_bytes(legacy)
+            return True
+
+        with patch.object(artifacts, "lookup_stored_points", return_value=({adopted.corner_id: stored}, ["older-attempt"])), \
+                patch.object(artifacts, "fetch_stored_log", side_effect=fetch):
+            replay, _ = _adopt_stored_points(tb, [adopted], work, record_dir, "fingerprint")
+        self.assertEqual(replay[adopted.corner_id].status, "ok")
         (record_dir / "raw_measures.csv").write_text("measurements\n")
         older_work = self.exp / "work" / "older-attempt"
         before = provenance.collect(record, (older_work,))
@@ -1008,15 +1099,16 @@ class TestJobProvenance(unittest.TestCase):
         table = record_dir / "executing-job-provenance.csv"
         self.assertFalse(table.exists())
         with patch.object(sys, "argv", command + ["--job-work-dir", str(older_work)]):
-            worker_log = older_work / f".batch-{adopted_id}/outputs/ngspice.log"
+            adopted_job = expected[tb.run_phases[0].run_id(adopted.corner_id)][0]
+            worker_log = older_work / f".batch-{adopted_job}/outputs/ngspice.log"
             worker_log.write_bytes(b"wrong worker log")
             self.assertEqual(provenance.main(), 1)
             self.assertFalse(table.exists())
-            worker_log.write_bytes(b"adopted output\n")
+            worker_log.write_bytes(worker)
             self.assertEqual(provenance.main(), 0)
         rows = _csv(table)
-        self.assertEqual([row["corner_id"] for row in rows], [fresh, adopted])
-        self.assertEqual([row["job_id"] for row in rows], [fresh_id, adopted_id])
+        self.assertEqual({r["corner_id"]: (r["job_id"], r["job_log_sha256"],
+                                           r["committed_log_sha256"], r["log_match_mode"]) for r in rows}, expected)
 
     def test_a_job_that_never_ran_is_skipped_and_the_table_is_append_only(self):
         record = "20261221-043939-92957f4"
@@ -1032,13 +1124,13 @@ class TestJobProvenance(unittest.TestCase):
         pdk = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
         fresh, adopted = "typical_27c_3.30v_xend", "ss_-40c_3.30v_dflt"
         fresh_id = self._job("current", fresh, b"fresh", b"fresh", pdk, raw=True)
-        adopted_id = self._job("earlier", adopted, b"adopted", None, pdk, raw=True)
-        (self.exp / "corners/current" / f"{adopted}.log").write_bytes(b"adopted")
+        adopted_id = self._job("earlier", adopted, b"adopted\r\n", None, pdk, raw=True)
+        (self.exp / "corners/current" / f"{adopted}.log").write_bytes(b"adopted\n")
         earlier = self.exp / "work/earlier"
         rows = provenance.collect("current", (earlier,))
         self.assertEqual({(r["job_id"], r["log_match"], r["problem"]) for r in rows},
                          {(fresh_id, "yes", ""), (adopted_id, "yes", "")})
-        other_id = self._job("current", adopted, b"adopted", None, pdk, suffix="deadbeef")
+        other_id = self._job("current", adopted, b"adopted\n", None, pdk, suffix="deadbeef")
         row = next(r for r in provenance.collect("current", (earlier,)) if r["corner_id"] == adopted)
         self.assertIn("multiple matching jobs", row["problem"])
         self.assertIn(adopted_id, row["problem"])

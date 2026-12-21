@@ -332,6 +332,28 @@ def dyn_window(row: dict | None) -> dict | None:
                for name in dyn.WINDOW_FIELDS}}
 
 
+def dynamic_evidence(row: dict | None, verdict_col: str) -> str:
+    if row is None:
+        return "missing row"
+    verdict = row.get(verdict_col)
+    if verdict == "incomplete-trace":
+        return verdict
+    if any(_num(row.get(name)) is None for name in dyn.UNSETTLED_VERDICTS):
+        return "incomplete-measurements"
+    if verdict == "stays-locked" or verdict in dyn.UNSETTLED_VERDICTS.values():
+        return "measured"
+    return "incomplete verdict"
+
+
+def crossing_evidence(row: dict | None) -> str:
+    if row is None:
+        return "missing row"
+    if (row.get("verdict") in ("confirmed", "refuted", "moved")
+            and row.get("lock_asserted") in ("yes", "no") and _num(row.get("lock_lvl_v")) is not None):
+        return "measured"
+    return "incomplete"
+
+
 def settled_violations(rows: dict[tuple, dict]) -> list[tuple]:
     """Rows over the ratified 1 ns bound whose phase is settled: DR-012's
     grading (#394) -- |phi_b| > 1e-9 and |dphi_win| <= 0.1 ns (a tenth of the
@@ -420,24 +442,28 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     # at different profiles or different windows is not a measurement delta.
     matched = {}
     out["dyn_missing_comparisons"] = []
+    out["dyn_best"] = {}
     for key in sorted(set(old_dyn) | set(new_dyn)):
-        old_profile = dyn_window(old_dyn.get(key))
-        new_profile = dyn_window(new_dyn.get(key))
-        if old_profile == new_profile:
+        before, after = old_dyn.get(key), new_dyn.get(key)
+        old_profile, new_profile = dyn_window(before), dyn_window(after)
+        old_evidence = dynamic_evidence(before, "row_verdict")
+        new_evidence = dynamic_evidence(after, "criterion3_verdict")
+        if after is not None:
+            out["dyn_best"][key_label(key)] = {
+                **{name: after[name] for name in ("prof", "ferr_hi", "ferr_end", "lock_hi", "phi07", "phi08",
+                                                  "lock_reassert_s", "phi_last_ns")},
+                "verdict": after["criterion3_verdict"] if new_evidence == "measured" else new_evidence,
+                "flag_hi": after["flag_hi_asserted"] if _num(after["lock_hi"]) is not None else "unknown",
+            }
+        if old_profile == new_profile and old_evidence == new_evidence == "measured":
             matched[key] = new_dyn[key]
         else:
             out["dyn_missing_comparisons"].append({
                 "corner": key_label(key), "old": old_profile, "new": new_profile,
+                "old_evidence": old_evidence, "new_evidence": new_evidence,
             })
     out["dyn"] = compare(old_dyn, matched, DYN_MEASURES, "dyn")
     out["dyn_flips"] = verdict_flips(old_dyn, matched, "row_verdict", "criterion3_verdict")
-    out["dyn_best"] = {f"{k[0]}_{k[1]}c": {"prof": row["prof"], "verdict": row["criterion3_verdict"],
-                                           "flag_hi": row["flag_hi_asserted"], "ferr_hi": row["ferr_hi"],
-                                           "ferr_end": row["ferr_end"], "lock_hi": row["lock_hi"],
-                                           "phi07": row["phi07"], "phi08": row["phi08"],
-                                           "lock_reassert_s": row["lock_reassert_s"],
-                                           "phi_last_ns": row["phi_last_ns"]}
-                       for k, row in new_dyn.items()}
     out["dyn_legacy"] = {f"{k[0]}_{k[1]}c": {"verdict": row["row_verdict"], "prof": row["prof"],
                                            "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
                                            "lock_hi": "%.6g" % row["lock_hi"]}
@@ -446,7 +472,16 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                     for r in trimmed["window_crossing"]}
     new_crossing = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
                     for r in new["window_crossing"]}
-    out["crossing_flips"] = verdict_flips(old_crossing, new_crossing, "verdict", "verdict")
+    matched_crossings = {}
+    out["crossing_missing_comparisons"] = []
+    for key in sorted(old_crossing.keys() | new_crossing.keys()):
+        before = crossing_evidence(old_crossing.get(key))
+        after = crossing_evidence(new_crossing.get(key))
+        if before == after == "measured":
+            matched_crossings[key] = new_crossing[key]
+        else:
+            out["crossing_missing_comparisons"].append({"corner": key_label(key), "old": before, "new": after})
+    out["crossing_flips"] = verdict_flips(old_crossing, matched_crossings, "verdict", "verdict")
     out["crossing"] = {
         "old": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in trimmed["window_crossing"]},
         "new": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in new["window_crossing"]},
@@ -508,16 +543,24 @@ def markdown(data: dict) -> str:
         else:
             out.append("None.")
         out.append("")
-    out.extend(("**Step/ramp corners without matching longest holds**", ""))
+    out.extend(("**DR-013 corners without comparable crossing evidence**", ""))
+    if data["crossing_missing_comparisons"]:
+        out.extend(("| corner and hold | old evidence | new evidence |", "|---|---|---|"))
+        for row in data["crossing_missing_comparisons"]:
+            out.append("| `{corner}` | {old} | {new} |".format(**row))
+    else:
+        out.append("None.")
+    out.extend(("", "**Step/ramp corners without comparable longest-hold evidence**", ""))
     if data["dyn_missing_comparisons"]:
-        out.extend(("| corner | old profile and times (µs) | new profile and times (µs) |",
-                    "|---|---|---|"))
+        out.extend(("| corner | old profile and times (µs) | new profile and times (µs) | old evidence | new evidence |",
+                    "|---|---|---|---|---|"))
         for row in data["dyn_missing_comparisons"]:
             windows = []
             for side in ("old", "new"):
                 profile = row[side]
                 windows.append(", ".join(f"{k}={v}" for k, v in profile.items()) if profile else "missing")
-            out.append(f"| `{row['corner']}` | {windows[0]} | {windows[1]} |")
+            out.append(f"| `{row['corner']}` | {windows[0]} | {windows[1]} | "
+                       f"{row['old_evidence']} | {row['new_evidence']} |")
     else:
         out.append("None.")
     out.append("")
