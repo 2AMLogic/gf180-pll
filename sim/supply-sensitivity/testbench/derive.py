@@ -161,7 +161,7 @@ def supply_steady_table(rows: list[dict]) -> DerivedTable:
             _f(r["nmeas"], "%.6g"), _f(r["vctrl_avg"], "%.4g"), _f(r["vctrl_min"], "%.4g"),
             _f(r["vctrl_max"], "%.4g"), _f(r["lock_lvl"], "%.4g"), _f(r["i_core"], "%.6g"),
             _f(r["i_vco"], "%.6g"), _f(r["i_div"], "%.6g"), _f(r["p_tot_w"], "%.6g"),
-            now, frozen, _f(abs(r["ferr"]) * (r["tb"] - r["ta"]), "%.4g"),
+            now, frozen, _f(abs(r["ferr"]) * (r["tb"] - r["ta"]) * 1e9, "%.4g"),
         ))
     base = sum(1 for r in hundred if r["window"] == "base")
     return DerivedTable(
