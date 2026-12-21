@@ -1,0 +1,251 @@
+{
+  "name": "supply-sensitivity",
+  "description": "Steady-state supply sensitivity on the 100 MHz PVT grid, with 50 MHz power-split points and the frozen settling escalations.",
+  "claim": "#14 criteria 1, 2 and 4: supply sensitivity of the locked frequency, static phase, control voltage and power.",
+  "methodology": [
+    "Start at the per-point voltage solved by testbench-vpre. Replay the frozen band codes and apply the rule-selected lock-detector trim.",
+    "The derived tables score the steady lock criteria at both the ratified and frozen phase bounds, measure Budget 2 over the supply rails, and report the power split and lock-window crossings."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-13",
+    "vntol=1e-6"
+  ],
+  "netlist": "tb_supply_lock_batch.sp",
+  "params": {
+    "tstep": "20n",
+    "tmax": "100p",
+    "rforce": "1e15"
+  },
+  "analyses": [
+    "tran {tstep} {tstop} 0 {tmax}"
+  ],
+  "raw_measures": {
+    "phi_a": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=1 td='ta'"
+    },
+    "phi_b": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=1 td='tb'"
+    },
+    "dphi": {
+      "analysis": "tran",
+      "expr": "param='phi_b-phi_a'"
+    },
+    "ferr": {
+      "analysis": "tran",
+      "expr": "param='-(phi_b-phi_a)/(tb-ta)'"
+    },
+    "tup_r1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tup_f1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb'",
+      "optional": true
+    },
+    "tdn_r1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tdn_f1": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb'",
+      "optional": true
+    },
+    "wup1": {
+      "analysis": "tran",
+      "expr": "param='tup_f1-tup_r1'",
+      "optional": true
+    },
+    "wdn1": {
+      "analysis": "tran",
+      "expr": "param='tdn_f1-tdn_r1'",
+      "optional": true
+    },
+    "skew1": {
+      "analysis": "tran",
+      "expr": "param='(tup_f1-tup_r1)-(tdn_f1-tdn_r1)'",
+      "optional": true
+    },
+    "tup_r2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tup_f2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tdn_r2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "tdn_f2": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb+2/fref'",
+      "optional": true
+    },
+    "skew2": {
+      "analysis": "tran",
+      "expr": "param='(tup_f2-tup_r2)-(tdn_f2-tdn_r2)'",
+      "optional": true
+    },
+    "tup_r3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' rise=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tup_f3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.up)='vdd_val/2' fall=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tdn_r3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' rise=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "tdn_f3": {
+      "analysis": "tran",
+      "expr": "when v(xdut.dn)='vdd_val/2' fall=1 td='tb+4/fref'",
+      "optional": true
+    },
+    "skew3": {
+      "analysis": "tran",
+      "expr": "param='(tup_f3-tup_r3)-(tdn_f3-tdn_r3)'",
+      "optional": true
+    },
+    "tclkn": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='vdd_val/2' rise=1 td='tb' targ v(clk) val='vdd_val/2' rise=101 td='tb'"
+    },
+    "fout": {
+      "analysis": "tran",
+      "expr": "param='100/tclkn'"
+    },
+    "tfb20": {
+      "analysis": "tran",
+      "expr": "trig v(fb) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=11 td='tb'"
+    },
+    "ffb": {
+      "analysis": "tran",
+      "expr": "param='10/tfb20'"
+    },
+    "nmeas": {
+      "analysis": "tran",
+      "expr": "param='fout/ffb'"
+    },
+    "vctrl_avg": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='ta' to='tstop'"
+    },
+    "vctrl_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='tb' to='tstop'"
+    },
+    "vctrl_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='tb' to='tstop'"
+    },
+    "vctrl_a": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='ta'"
+    },
+    "vctrl_b": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='tb'"
+    },
+    "lock_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='tb' to='tstop'"
+    },
+    "i_core": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='ta' to='tstop'"
+    },
+    "i_vco": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='ta' to='tstop'"
+    },
+    "i_div": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='ta' to='tstop'"
+    },
+    "i_gvco": {
+      "analysis": "tran",
+      "expr": "avg i(vgndvco) from='ta' to='tstop'"
+    },
+    "i_vss": {
+      "analysis": "tran",
+      "expr": "avg i(vvss)    from='ta' to='tstop'"
+    },
+    "i_core_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvdd)    from='ta' to='tstop'"
+    },
+    "i_vco_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvddvco) from='ta' to='tstop'"
+    },
+    "i_div_pk": {
+      "analysis": "tran",
+      "expr": "min i(vvdddiv) from='ta' to='tstop'"
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "skew_s",
+      "skew_spread_s",
+      "p_tot_w",
+      "p_tot_mw",
+      "lock_frac",
+      "fout_rel_err",
+      "dphi_win_s"
+    ],
+    "tables": [
+      "supply_steady",
+      "vctrl_window",
+      "power_split",
+      "window_crossing"
+    ],
+    "joins": {
+      "ld_raw": "lock-detector/corners/20260919-002812-1b12179/raw_measures.csv"
+    }
+  },
+  "checks": {
+    "ferr": {
+      "min": -0.001,
+      "max": 0.001
+    },
+    "fout_rel_err": {
+      "max": 0.001
+    },
+    "nmeas": {
+      "min": 7.99,
+      "max": 8.01
+    }
+  }
+}

@@ -98,6 +98,13 @@ class T1AttestNegativeControls(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("derive.py", r.stderr)
 
+    def test_shared_supply_grading_criteria_are_attested(self):
+        module = self.tree / "sim/supply-sensitivity/testbench/campaign.py"
+        module.write_text(module.read_text().replace("ACC_PHI_S = 1e-9", "ACC_PHI_S = 10e-9"))
+        r = run(self.tree, "--check")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("testbench-inventory-analog.json", r.stderr)
+
     def test_edited_license_makes_check_fail(self):
         with (self.tree / "LICENSE").open("a") as f:
             f.write("\n")
