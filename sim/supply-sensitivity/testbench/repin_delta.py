@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Old-vs-new deltas for the supply-sensitivity re-pin (#828).
+
+    python3 repin_delta.py --steady <steady-record-id> --dyn <dyn-record-id> [--markdown]
+
+`sim/lib/record_delta.py` grades one harness record against the record it
+supersedes by reading both Markdown records. That does not reach this campaign:
+its frozen predecessors were minted by `report.sh`, in its own CSV shapes, not
+the harness's. This script does the same job on both sides' *derived tables*:
+
+- the OLD side is not read from the legacy CSVs but rebuilt: every committed
+  per-corner log of the frozen records is replayed through the ported
+  reductions (`testbench/derive.py`, `testbench-dyn/derive.py`), which
+  `sim/tests/test_supply_sensitivity_port.py` holds to the committed legacy CSVs
+  digit for digit. Both sides therefore come out in one column vocabulary, and
+  a column can only be compared because the same code computed it twice.
+- the NEW side is read from the successor records' committed `corners/<id>/*.csv`.
+
+With ``--markdown`` it prints the ledger section's delta tables and verdict
+flips; `sim/tests/test_repin_deltas_closed_loop.py` asserts that what
+`sim/REPIN-DELTAS-f6eeac7-closed-loop.md` prints is what this prints, so no
+number in the ledger is typed by hand.
+
+It reads only committed files. No simulator, no PDK, no network.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+EXP = HERE.parent
+SIM = EXP.parent
+sys.path.insert(0, str(SIM))
+
+from harness.derived import JoinTable, load_module  # noqa: E402
+from harness.runner import parse_measurements  # noqa: E402
+
+steady = load_module(HERE / "derive.py")
+campaign = load_module(HERE / "campaign.py")
+dyn = load_module(EXP / "testbench-dyn" / "derive.py")
+
+FROZEN = "20260901-155456-46b92f8"
+FROZEN_TRIMMED = "20260920-180604-0f91a9b"
+LD_RAW = SIM / "lock-detector" / "corners" / "20260919-002812-1b12179" / "raw_measures.csv"
+
+#: Both sides carry the verdict word twice -- at the static-phase threshold the
+#: frozen records were judged at (0.02 of a reference period; the committed
+#: legacy `verdict` column, `verdict_frozen_phi` once rebuilt) and at today's
+#: ratified 1 ns bound (`verdict`). The like-for-like pairing, in which a flip
+#: is a measurement change rather than #394's threshold, is frozen vs frozen.
+VERDICT_PAIR = ("verdict_frozen_phi", "verdict_frozen_phi")
+TODAY_PAIR = ("verdict", "verdict")
+
+#: measurement -> (group, stated limit or None). Limits are the campaign's own
+#: (settings.sh); the static-phase bound is quoted at both readings.
+STEADY_MEASURES = (
+    ("fout_hz", "lock", "min=99.0e6, max=101.0e6 (|ferr_out| <= 1e-3)"),
+    ("fdev_ppm", "lock", None),
+    ("ferr", "lock", "min=-1e-3, max=1e-3"),
+    ("phi_b_s", "lock", "min=-1e-9, max=1e-9 (frozen: +-1.6e-9)"),
+    ("nmeas", "lock", "min=7.99, max=8.01"),
+    ("lock_lvl_v", "lock", "min=0.9*VDD"),
+    ("skew_s", "phase-mechanism", None),
+    ("skew_spread_s", "phase-mechanism", None),
+    ("wup_s", "phase-mechanism", None),
+    ("wdn_s", "phase-mechanism", None),
+    ("vctrl_avg_v", "control-node", None),
+    ("vctrl_min_v", "control-node", "min=0.9 (ripple peak)"),
+    ("vctrl_max_v", "control-node", "max=2.7 (ripple peak)"),
+    ("i_core_a", "power", None),
+    ("i_vco_a", "power", None),
+    ("i_div_a", "power", None),
+    ("p_tot_w", "power", "max=5e-3"),
+)
+SPLIT_MEASURES = ("i_at_100mhz_a", "i_at_50mhz_a", "i_quiescent_a", "i_dynamic_a",
+                  "p_quiescent_w", "p_dynamic_w")
+WINDOW_MEASURES = (("travel_v", "max=1.2 (Budget 2, DR-037; superseded 0.6 reported)"),
+                   ("dvctrl_dvdd", None), ("ripple_min_v", None), ("ripple_max_v", None),
+                   ("margin_mv", None), ("fdev_hi_ppm", None))
+DYN_MEASURES = tuple(
+    [(f"phi{i:02d}", None) for i in range(1, 13)]
+    + [("ferr_lo", "min=-1e-3, max=1e-3"), ("ferr_hi", "min=-1e-3, max=1e-3"),
+       ("ferr_end", "min=-1e-3, max=1e-3"), ("fout_lo", None), ("fout_hi", None), ("fout_end", None),
+       ("fout_s", None), ("fout_r", None),
+       ("vc_lo", None), ("vc_hi", None), ("vc_end", None), ("vc_smax", None), ("vc_smin", None),
+       ("vc_rmax", None), ("vc_rmin", None), ("vc_all_max", None), ("vc_all_min", None),
+       ("lock_lo", None), ("lock_stp", None), ("lock_hi", None), ("lock_rmp", None), ("lock_end", None),
+       ("lock_min", None)]
+    + [f"{d}_{p}" for p in ("lo", "hi", "end") for d in ("i_core", "i_vco", "i_div")]
+)
+
+
+# --------------------------------------------------------------------------
+# reading both sides
+# --------------------------------------------------------------------------
+
+def _csv(path: Path) -> list[dict[str, str]]:
+    with path.open() as handle:
+        return list(csv.DictReader(line for line in handle if not line.startswith("#")))
+
+
+def _rows(tables, name) -> list[dict[str, str]]:
+    table = next(t for t in tables if t.name == name)
+    return [dict(zip(table.columns, row)) for row in table.rows]
+
+
+def _legacy_names(deck: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"^\.meas tran (\w+)", (HERE / deck).read_text(), flags=re.MULTILINE))
+
+
+def _bundle_of(text: str) -> str:
+    libs = [lib for lib in re.findall(r'sm141064\.ngspice" (\S+)', text)
+            if lib not in ("res_typical", "moscap_typical", "mimcap_typical")]
+    return libs[0] if libs else "typical"
+
+
+def _header_params(log: Path) -> dict[str, str]:
+    header = log.read_text(errors="replace").split("\n.end")[0]
+    return dict(line[len(".param "):].split("=", 1) for line in header.splitlines()
+                if line.startswith(".param ") and "=" in line)
+
+
+def _legacy_point(log: Path, names: tuple[str, ...]) -> SimpleNamespace:
+    text = log.read_text(errors="replace")
+    params = _header_params(log)
+    return SimpleNamespace(
+        corner=_bundle_of(text), corner_id=log.stem, temp_c=int(float(params["sim_temp"])),
+        vdd=float(params["vsup"]), axes={}, params=params,
+        measurements=parse_measurements(text, list(names)),
+    )
+
+
+def _ld_join() -> dict[str, JoinTable]:
+    rows = _csv(LD_RAW)
+    return {"ld_raw": JoinTable(alias="ld_raw", path=LD_RAW, columns=tuple(rows[0]), rows=tuple(rows))}
+
+
+def _run_view(points) -> SimpleNamespace:
+    joins = _ld_join()
+    return SimpleNamespace(points=tuple(points), joins=joins, join=joins.__getitem__)
+
+
+def legacy_tables(record: str = FROZEN, logs: str = "f*_*.log") -> dict[str, list[dict[str, str]]]:
+    """The frozen record's tables, rebuilt from its committed logs."""
+    names = _legacy_names("tb_supply_lock.sp")
+    points = [_legacy_point(log, names) for log in sorted(EXP.joinpath("corners", record).glob(logs))]
+    return {t.name: _rows([t], t.name) for t in steady.derive_tables(_run_view(points))}
+
+
+def legacy_dyn_rows() -> dict[tuple[str, str], dict]:
+    """(bundle, temp) -> {profile: row} from the frozen dyn logs, in the
+    successor table's column vocabulary. A corner's best-resolved row is its
+    longest hold (run.sh's rule), which is what report.sh's supply_dynamic.csv
+    printed one row per corner for."""
+    names = _legacy_names("tb_supply_dyn.sp")
+    out: dict[tuple[str, str], dict] = {}
+    for prefix, prof in (("dyn", "dflt"), ("dynx", "xhi"), ("dynend", "xend")):
+        for log in sorted(EXP.joinpath("corners", FROZEN).glob(f"{prefix}_*.log")):
+            text = log.read_text(errors="replace")
+            params = _header_params(log)
+            key = (_bundle_of(text), "%g" % int(float(params["sim_temp"])))
+            row = parse_measurements(text, list(names))
+            row.update({"prof": prof, "tstop": params["tstop"], "vctrl0_v": params["vctrl0"],
+                        "p7": params["p7"], "p8": params["p8"], "p11": params["p11"], "p12": params["p12"]})
+            row["row_verdict"] = dyn.row_verdict(row)
+            out.setdefault(key, {})[prof] = row
+    return out
+
+
+def legacy_dyn_best() -> dict[tuple[str, str], dict]:
+    best = {}
+    for key, profiles in legacy_dyn_rows().items():
+        prof = max(profiles, key=lambda p: dyn.PROF_RANK[p])
+        row = dict(profiles[prof])
+        # the legacy column names fout_s / fout_r carried: fout_step / fout_ramp
+        row["fout_s"], row["fout_r"] = row.get("fout_s"), row.get("fout_r")
+        best[key] = row
+    return best
+
+
+def new_tables(record: str) -> dict[str, list[dict[str, str]]]:
+    folder = EXP / "corners" / record
+    return {name: _csv(folder / f"{name}.csv")
+            for name in ("supply_steady", "vctrl_window", "power_split", "window_crossing", "supply_dynamic")}
+
+
+# --------------------------------------------------------------------------
+# comparing
+# --------------------------------------------------------------------------
+
+def _num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt(x: float) -> str:
+    """record_delta.py's number format, so the ledger reads alike throughout."""
+    return "%.6g" % x
+
+
+def compare(old: dict[tuple, dict], new: dict[tuple, dict], measures, label) -> dict:
+    """Per measurement over the shared keys: ranges, largest absolute and
+    relative changes (each tracked independently), and the worst corner."""
+    shared = sorted(set(old) & set(new))
+    rows = []
+    for measure in measures:
+        if isinstance(measure, tuple) and len(measure) == 3:
+            name, _group, limit = measure
+        elif isinstance(measure, tuple):
+            name, limit = measure
+        else:
+            name, limit = measure, None
+        pairs = [(_num(old[k].get(name)), _num(new[k].get(name)), k) for k in shared]
+        pairs = [(a, b, k) for a, b, k in pairs if a is not None and b is not None]
+        if not pairs:
+            continue
+        max_abs, max_rel, worst_abs, worst_rel = 0.0, 0.0, "—", "—"
+        for a, b, k in pairs:
+            delta = abs(b - a)
+            if delta >= max_abs:
+                max_abs, worst_abs = delta, k
+            rel = delta / abs(a) * 100 if a != 0 else 0.0
+            if rel >= max_rel:
+                max_rel, worst_rel = rel, k
+        worst = worst_rel if max_rel > 0 else worst_abs
+        rows.append({
+            "measurement": name, "limit": limit or "—",
+            "old_min": min(a for a, _b, _k in pairs), "old_max": max(a for a, _b, _k in pairs),
+            "new_min": min(b for _a, b, _k in pairs), "new_max": max(b for _a, b, _k in pairs),
+            "max_abs": max_abs, "max_rel": max_rel, "worst": key_label(worst),
+        })
+    return {"label": label, "rows": rows, "n": len(shared)}
+
+
+def verdict_flips(old: dict[tuple, dict], new: dict[tuple, dict], old_col: str, new_col: str,
+                  new_today: str | None = None) -> list[tuple[str, str, str, str]]:
+    """(corner, old verdict, new verdict, new verdict at today's criteria)."""
+    out = []
+    for key in sorted(set(old) & set(new)):
+        before, after = old[key].get(old_col), new[key].get(new_col)
+        if before != after:
+            out.append((key_label(key), before, after, new[key].get(new_today, "") if new_today else ""))
+    return out
+
+
+def key_label(key: tuple) -> str:
+    """`('ss', '-40', '2.97')` -> `ss_-40c_2.97v`; a 4th field (window) is appended."""
+    bundle, temp, vdd = key[0], key[1], key[2]
+    label = f"{bundle}_{temp}c_{float(vdd):.2f}v"
+    return label + (f" ({key[3]})" if len(key) > 3 else "")
+
+
+def steady_side(rows, window: str = "base") -> dict[tuple, dict]:
+    return {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in rows if r.get("window", "base") == window}
+
+
+def dyn_side(rows) -> dict[tuple, dict]:
+    """Each corner's best-resolved row, keyed (bundle, temp)."""
+    return {(r["bundle"], r["temp_c"]): r for r in rows if r["best_row"] == "yes"}
+
+
+def settled_violations(rows: dict[tuple, dict]) -> list[tuple]:
+    """Rows over the ratified 1 ns bound whose phase is settled: DR-012's
+    grading (#394) -- |phi_b| > 1e-9 and |dphi_win| <= 0.1 ns (a tenth of the
+    criterion, settings.sh ACC_PHI_SETTLE_S)."""
+    out = []
+    for key, row in sorted(rows.items()):
+        phi, moved = _num(row["phi_b_s"]), _num(row["dphi_win_ns"])
+        if phi is None or moved is None:
+            continue
+        if abs(phi) > campaign.ACC_PHI_S:
+            out.append((key_label(key), phi * 1e9, moved, "settled" if moved <= 0.1 else "moving"))
+    return out
+
+
+def window_summary(rows: list[dict]) -> dict:
+    travel = [(_num(r["travel_v"]), f"{r['bundle']}_{r['temp_c']}C") for r in rows]
+    margins = [(_num(r["margin_mv"]), f"{r['bundle']}_{r['temp_c']}C") for r in rows]
+    return {
+        "cells": len(rows),
+        "over_budget2": sum(_num(r["budget2_over"] == "yes" or 0) if False else (r["budget2_over"] == "yes") for r in rows),
+        "over_legacy": sum(r["legacy06_over"] == "yes" for r in rows),
+        "worst_travel": max(travel), "tightest_margin": min(margins),
+        "cells_outside": sum(r["inside_window"] == "no" for r in rows),
+    }
+
+
+def _frozen_headers(record: str = FROZEN) -> dict[str, str]:
+    out = {}
+    for log in sorted(EXP.joinpath("corners", record).glob("f*_*.log")):
+        out[log.stem] = _header_params(log)["vctrl0"]
+    return out
+
+
+def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
+    """Everything the ledger section states, as data."""
+    frozen = legacy_tables()
+    trimmed = legacy_tables(FROZEN_TRIMMED, "f100*_*c_*.log")
+    new = new_tables(steady_id)
+    new_dyn = new_tables(dyn_id)
+    old_steady = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
+    old_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in trimmed["supply_steady"]}
+    new_base = steady_side(new["supply_steady"])
+    new_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in new["supply_steady"]
+                if (r["bundle"], r["temp_c"], r["vdd_v"], r["window"]) in old_trim}
+
+    out = {"steady_id": steady_id, "dyn_id": dyn_id, "cal_id": cal_id}
+    out["steady"] = compare(old_steady, new_base, STEADY_MEASURES, "steady")
+    out["flips_frozen"] = verdict_flips(old_steady, new_base, *VERDICT_PAIR, "verdict")
+    out["flips_today"] = verdict_flips(old_steady, new_base, *TODAY_PAIR)
+    out["fail_counts"] = {
+        "old_frozen": sum(r["verdict_frozen_phi"] != "PASS" for r in old_steady.values()),
+        "new_frozen": sum(r["verdict_frozen_phi"] != "PASS" for r in new_base.values()),
+        "new_today": sum(r["verdict"] != "PASS" for r in new_base.values()),
+        "old_over_1ns": sum(abs(_num(r["phi_b_s"])) > campaign.ACC_PHI_S for r in old_steady.values()),
+        "new_over_1ns": sum(abs(_num(r["phi_b_s"])) > campaign.ACC_PHI_S for r in new_base.values()),
+    }
+    out["settled_old"] = settled_violations(old_steady)
+    out["settled_new"] = settled_violations(new_base)
+    out["frequency_content"] = {
+        "old_worst_fdev_ppm": max(abs(_num(r["fdev_ppm"])) for r in old_steady.values()),
+        "new_worst_fdev_ppm": max(abs(_num(r["fdev_ppm"])) for r in new_base.values()),
+        "old_worst_ferr": max(abs(_num(r["ferr"])) for r in old_steady.values()),
+        "new_worst_ferr": max(abs(_num(r["ferr"])) for r in new_base.values()),
+    }
+    out["split"] = compare({(r["vdd_v"], r["domain"]): r for r in frozen["power_split"]},
+                           {(r["vdd_v"], r["domain"]): r for r in new["power_split"]},
+                           SPLIT_MEASURES, "power split")
+    out["window"] = compare({(r["bundle"], r["temp_c"]): r for r in frozen["vctrl_window"]},
+                            {(r["bundle"], r["temp_c"]): r for r in new["vctrl_window"]},
+                            WINDOW_MEASURES, "vctrl window")
+    out["window_old"] = window_summary(frozen["vctrl_window"])
+    out["window_new"] = window_summary(new["vctrl_window"])
+    out["trimmed"] = compare(old_trim, new_trim, STEADY_MEASURES, "0f91a9b")
+    out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *VERDICT_PAIR, "verdict")
+    out["dyn"] = compare(legacy_dyn_best(), dyn_side(new_dyn["supply_dynamic"]), DYN_MEASURES, "dyn")
+    out["dyn_best"] = {f"{k[0]}_{k[1]}c": {"prof": row["prof"], "verdict": row["criterion3_verdict"],
+                                           "flag_hi": row["flag_hi_asserted"], "ferr_hi": row["ferr_hi"],
+                                           "ferr_end": row["ferr_end"], "lock_hi": row["lock_hi"],
+                                           "phi07": row["phi07"], "phi08": row["phi08"],
+                                           "lock_reassert_s": row["lock_reassert_s"],
+                                           "phi_last_ns": row["phi_last_ns"]}
+                       for k, row in dyn_side(new_dyn["supply_dynamic"]).items()}
+    out["dyn_legacy"] = {f"{k[0]}_{k[1]}c": {"verdict": row["row_verdict"], "prof": row["prof"],
+                                           "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
+                                           "lock_hi": "%.6g" % row["lock_hi"]}
+                         for k, row in legacy_dyn_best().items()}
+    out["crossing"] = {
+        "old": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in trimmed["window_crossing"]},
+        "new": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in new["window_crossing"]},
+    }
+    return out
+
+
+# --------------------------------------------------------------------------
+# markdown
+# --------------------------------------------------------------------------
+
+def _table(block: dict) -> list[str]:
+    lines = ["| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |",
+             "|---|---|---|---|---|---|---|"]
+    for row in block["rows"]:
+        lines.append("| `%s` | %s | %s..%s | %s..%s | %s | %.4g | `%s` |" % (
+            row["measurement"], row["limit"], _fmt(row["old_min"]), _fmt(row["old_max"]),
+            _fmt(row["new_min"]), _fmt(row["new_max"]), _fmt(row["max_abs"]), row["max_rel"], row["worst"]))
+    return lines
+
+
+def markdown(data: dict) -> str:
+    out = []
+    for name, title in (("steady", "Steady-state grid, 45 base points vs `20260901-155456-46b92f8`"),
+                        ("split", "Power split vs the same record"),
+                        ("window", "Control-voltage window vs the same record"),
+                        ("trimmed", "The trimmed subset's ten points vs `20260920-180604-0f91a9b`"),
+                        ("dyn", "Step/ramp, each corner's best-resolved row vs the same record")):
+        out.append(f"**{title}** ({data[name]['n']} shared point(s))")
+        out.append("")
+        out += _table(data[name])
+        out.append("")
+    return "\n".join(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--steady", required=True, metavar="RECORD_ID")
+    parser.add_argument("--dyn", required=True, metavar="RECORD_ID")
+    parser.add_argument("--cal", required=True, metavar="RECORD_ID")
+    parser.add_argument("--markdown", action="store_true")
+    args = parser.parse_args()
+    data = build(args.steady, args.dyn, args.cal)
+    if args.markdown:
+        print(markdown(data))
+        return 0
+    import json
+    print(json.dumps(data, indent=1, default=str)[:4000])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

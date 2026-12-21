@@ -12,6 +12,7 @@ No PDK, no ngspice, no network: every input is a committed file.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import subprocess
@@ -35,6 +36,8 @@ campaign = load_module(TB / "campaign.py")
 steady = load_module(TB / "derive.py")
 vpre = load_module(TB.parent / "testbench-vpre" / "derive.py")
 dyn = load_module(TB.parent / "testbench-dyn" / "derive.py")
+repin = load_module(TB / "repin_delta.py")
+provenance = load_module(TB / "job_provenance.py")
 
 FROZEN = "20260901-155456-46b92f8"
 FROZEN_TRIMMED = "20260920-180604-0f91a9b"
@@ -470,6 +473,131 @@ class TestDynTraceReduction(unittest.TestCase):
                                 raw=lambda name: SimpleNamespace(exists=lambda: False))
         self.assertEqual(dyn.derive_point(point), {})
         self.assertIsNone(dyn._reduce_point(point))
+
+
+# --------------------------------------------------------------------------
+# the ledger's comparison tool, on the frozen records alone
+# --------------------------------------------------------------------------
+
+class TestLedgerComparisonTool(unittest.TestCase):
+    """repin_delta.py rebuilds the OLD side of the re-pin delta from the frozen
+    records' logs. Until the successor records exist that is all it can be
+    graded on: against itself it must be zero, and its reading of the frozen
+    grid must be the reading the decision records already committed to."""
+
+    def test_the_frozen_grid_against_itself_is_zero_deltas(self):
+        frozen = repin.legacy_tables()
+        old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
+        block = repin.compare(old, old, repin.STEADY_MEASURES, "steady")
+        self.assertEqual(block["n"], 45)
+        self.assertEqual(len(block["rows"]), len(repin.STEADY_MEASURES))
+        self.assertTrue(all(row["max_abs"] == 0 and row["max_rel"] == 0 for row in block["rows"]))
+        self.assertEqual(repin.verdict_flips(old, old, "verdict", "verdict"), [])
+        # ... and no verdict flips when the frozen word is read back at the
+        # frozen threshold: that pairing is the like-for-like one the ledger uses.
+        self.assertEqual(repin.verdict_flips(old, old, *repin.VERDICT_PAIR), [])
+
+    def test_its_reading_of_the_frozen_grid_is_the_decision_records(self):
+        """DR-012's settled violations, DR-021's frequency content and Budget 2
+        numbers, and the criterion-3 verdicts -- as the committed record states them."""
+        frozen = repin.legacy_tables()
+        old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
+        settled = repin.settled_violations(old)
+        self.assertEqual((len(settled), sum(s[3] == "settled" for s in settled)), (17, 2))
+        self.assertEqual([(s[0], round(s[1], 3)) for s in settled if s[3] == "settled"],
+                         [("ff_27c_3.63v", 1.227), ("typical_-40c_3.63v", 1.049)])
+        window = repin.window_summary(frozen["vctrl_window"])
+        self.assertEqual((window["cells"], window["over_budget2"], window["over_legacy"]), (15, 0, 9))
+        self.assertAlmostEqual(window["worst_travel"][0], 0.846, places=3)
+        self.assertEqual(window["worst_travel"][1], "ss_-40C")
+        self.assertAlmostEqual(window["tightest_margin"][0], 53.0, places=0)
+        self.assertEqual(window["cells_outside"], 0)
+        best = repin.legacy_dyn_best()
+        self.assertEqual({k: v["row_verdict"] for k, v in best.items()}, {
+            ("ff", "125"): "stays-locked", ("typical", "27"): "stays-locked",
+            ("ss", "-40"): "end-plateau-unsettled"})
+        self.assertTrue(all(v["prof"] == "xend" for v in best.values()))
+
+    def test_the_markdown_table_is_the_ledgers_shape(self):
+        frozen = repin.legacy_tables()
+        old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
+        lines = repin._table(repin.compare(old, old, repin.STEADY_MEASURES, "steady"))
+        self.assertEqual(lines[0].split("|")[1].strip(), "measurement")
+        self.assertTrue(any(line.startswith("| `phi_b_s` | min=-1e-9, max=1e-9 (frozen: +-1.6e-9) |") for line in lines))
+        self.assertTrue(all("`typical_27c_3.63v`" in line for line in lines[2:]), lines[2])
+
+    def test_it_refuses_to_name_a_record_that_is_not_committed(self):
+        with self.assertRaises(FileNotFoundError):
+            repin.new_tables("20260101-000000-abc1234")
+
+
+# --------------------------------------------------------------------------
+# the per-job provenance table
+# --------------------------------------------------------------------------
+
+class TestJobProvenance(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.exp = Path(self.tmp.name)
+        self._old_exp = provenance.EXP
+        provenance.EXP = self.exp
+
+    def tearDown(self):
+        provenance.EXP = self._old_exp
+        self.tmp.cleanup()
+
+    def _job(self, record: str, stem: str, log: bytes, committed: bytes | None, pdk: str) -> str:
+        job_id = f"gf180-pll-sim-{stem}-0c017bb6"
+        outputs = self.exp / "work" / record / f".batch-{job_id}" / "outputs"
+        outputs.mkdir(parents=True)
+        (outputs / f"{stem}.spice").write_text("* deck\n")
+        (outputs / "pll_top.spice").write_text("* DUT upload\n")
+        (outputs / "ngspice.log").write_bytes(log)
+        (outputs / "ngspice.host").write_text("ip-172-31-75-26\n")
+        (outputs / "ngspice.env").write_text(
+            "== ngspice\n******\n** ngspice-47 : Circuit level simulation program\n"
+            "== spiceinit\nd6efd5b23e4c9bcb6d97e0516269077b983e81ac453ca7ec74f412cfc0efd385  .spiceinit\n"
+            f"== pdk_variant_dir /opt/pdk/gf180mcuD\nopen_pdks {pdk}\n== image manifest\n{{\n"
+            '  "built_at": "2026-12-15T03:25:41Z"\n}}\n')
+        if committed is not None:
+            (self.exp / "corners" / record).mkdir(parents=True, exist_ok=True)
+            (self.exp / "corners" / record / f"{stem}.log").write_bytes(committed)
+        return job_id
+
+    def test_one_row_per_collected_job_with_its_own_stamp_and_a_log_match(self):
+        record = "20261221-043341-de47ed5"
+        log = b"vpre0 output\n"
+        job_id = self._job(record, "vpre0_typical_27c_3.30v_f100b5vc1p7999", log, log, "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7")
+        self._job(record, "vpre1_typical_27c_3.30v_f100b5vc1p7999", b"vpre1 output\n", b"vpre1 output\n", "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7")
+        rows = provenance.collect(record)
+        self.assertEqual([r["corner_id"] for r in rows],
+                         ["vpre0_typical_27c_3.30v_f100b5vc1p7999", "vpre1_typical_27c_3.30v_f100b5vc1p7999"])
+        row = rows[0]
+        self.assertEqual(row["job_id"], job_id)
+        self.assertEqual(row["log_match"], "yes")
+        self.assertEqual(row["committed_log_sha256"], hashlib.sha256(log).hexdigest())
+        self.assertEqual((row["executing_simulator"], row["open_pdks"], row["image_built_at"], row["host"]),
+                         ("ngspice-47", "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7", "2026-12-15T03:25:41Z", "ip-172-31-75-26"))
+        self.assertEqual(row["simulator_init_sha256"],
+                         "d6efd5b23e4c9bcb6d97e0516269077b983e81ac453ca7ec74f412cfc0efd385")
+
+    def test_a_log_that_differs_from_the_committed_one_is_a_mismatch_not_a_match(self):
+        record = "20261221-043939-92957f4"
+        self._job(record, "vpre0_ss_27c_3.63v_f100b5vc2p3581", b"job log\n", b"other bytes\n", "f6eeac7" + "0" * 57)
+        row = provenance.collect(record)[0]
+        self.assertEqual(row["log_match"], "no")
+        self.assertNotEqual(row["committed_log_sha256"], row["job_log_sha256"])
+
+    def test_a_job_that_never_ran_is_skipped_and_the_table_is_append_only(self):
+        record = "20261221-043939-92957f4"
+        outputs = self.exp / "work" / record / ".batch-gf180-pll-sim-vpre0_x_y-0c017bb6" / "outputs"
+        outputs.mkdir(parents=True)          # uploaded, never collected: no log
+        self.assertEqual(provenance.collect(record), [])
+        (self.exp / "corners" / record).mkdir(parents=True)
+        (self.exp / "corners" / record / "executing-job-provenance.csv").write_text("# record_id: x\n")
+        with self.assertRaises(SystemExit):
+            provenance.write(record, [{"corner_id": "x"}])
 
 
 def _wr(t: float, vctrl: float, lock: float, vdd: float, fb: float, ref: float) -> str:
