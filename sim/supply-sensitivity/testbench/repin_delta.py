@@ -45,7 +45,7 @@ from harness.runner import parse_measurements  # noqa: E402
 
 steady = load_module(HERE / "derive.py")
 campaign = load_module(HERE / "campaign.py")
-trim_audit = load_module(HERE / "trim_msb_audit.py")
+crossing_levels = load_module(HERE / "crossing_levels.py")
 dyn = load_module(EXP / "testbench-dyn" / "derive.py")
 
 FROZEN = "20260901-155456-46b92f8"
@@ -387,12 +387,29 @@ def dynamic_evidence(row: dict | None, verdict_col: str) -> str:
     return "incomplete verdict"
 
 
+def _saved_crossing_levels(folder: Path) -> dict:
+    path = folder / "crossing_levels.csv"
+    if not path.is_file():
+        return {}
+    jobs = {row["corner_id"]: row["job_log_sha256"]
+            for row in _csv(folder / "executing-job-provenance.csv")}
+    readings = {}
+    for row in _csv(path):
+        corner = row["corner_id"]
+        if corner in readings:
+            raise ValueError(f"{path}: duplicate corner {corner}")
+        if jobs.get(corner) != row["log_sha256"]:
+            raise ValueError(f"{path}: source digest mismatch for {corner}")
+        readings[corner] = row
+    return readings
+
+
 def crossing_rows(record: str, tables: dict) -> dict:
     """Attach the detector's effective trim to each measured corner and hold.
 
     The CSV records the commanded code. Read the four DC levels on XLD's
     actual terminals, including the disconnected MSB in the DR-026 snapshot.
-    A CSV-only directory can report verdicts but cannot establish the trim.
+    Stored runs keep these readings and their source-log digests in a CSV.
     """
     folder = record_folder(record).resolve()
     snapshot = folder.parent.parent / "netlist-snapshots" / f"{folder.name}.spice"
@@ -402,22 +419,28 @@ def crossing_rows(record: str, tables: dict) -> dict:
         wiring = re.search(r"^ *XLD +UP +DN +LOCK +VWIN +LDT0 +LDT1 +LDT2 +(LDT3|net1) +VDD +VSS +lock_detector *$",
                            netlist, re.MULTILINE | re.IGNORECASE)
     fields = ("bundle", "temp_c", "vdd_v", "window")
-    logs = {tuple(row[f] for f in fields): folder / f"{row['corner_id']}.log"
-            for row in tables["supply_steady"] if row.get("corner_id")}
+    corners = {tuple(row[f] for f in fields): row["corner_id"]
+               for row in tables["supply_steady"] if row.get("corner_id")}
+    readings = _saved_crossing_levels(folder)
+
     rows = {}
     for row in tables["window_crossing"]:
         key = tuple(row[f] for f in fields)
-        log = logs.get(key)
-        code = None
-        if wiring and log and log.is_file():
-            msb = trim_audit.PAD_NODE if wiring[1].lower() == "ldt3" else trim_audit.STRAY_NET
-            nodes = ("ldt0", "ldt1", "ldt2", msb)
-            log_text = log.read_text(errors="replace")
-            levels = [trim_audit.node_dc(log_text, node) for node in nodes]
-            if all(level is not None for level in levels):
-                threshold = float(row["vdd_v"]) / 2
-                code = sum(1 << bit for bit, level in enumerate(levels) if level > threshold)
-        rows[key] = dict(row, effective_trim_code=code)
+        corner = corners.get(key)
+        rows[key] = dict(row, effective_trim_code=None)
+        if not wiring or not corner:
+            continue
+        reading = readings.get(corner)
+        if reading is None:
+            log = folder / f"{corner}.log"
+            if not log.is_file():
+                continue
+            reading = crossing_levels.log_levels(log)
+        msb = "ldt3" if wiring[1].lower() == "ldt3" else "xdut.net1"
+        levels = [_num(reading[node]) for node in ("ldt0", "ldt1", "ldt2", msb)]
+        if all(level is not None for level in levels):
+            threshold = float(row["vdd_v"]) / 2
+            rows[key]["effective_trim_code"] = sum(1 << bit for bit, level in enumerate(levels) if level > threshold)
     return rows
 
 

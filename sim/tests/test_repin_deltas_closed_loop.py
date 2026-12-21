@@ -33,8 +33,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -862,6 +864,7 @@ class SupplySensitivityRepin(unittest.TestCase):
     def setUpClass(cls):
         sys.path.insert(0, str(SIM_DIR))
         from harness.derived import load_module
+        cls.provenance = load_module(cls.EXP / "testbench" / "job_provenance.py")
         cls.repin = load_module(cls.EXP / "testbench" / "repin_delta.py")
         cls.data = cls.repin.build(cls.STEADY, cls.DYN, cls.CAL)
 
@@ -938,11 +941,10 @@ class SupplySensitivityRepin(unittest.TestCase):
         total = 0
         for record_id, count in expected_logs.items():
             with self.subTest(record=record_id):
-                d = self.EXP / "corners" / record_id
+                digests = self.provenance.record_log_digests(record_id)
                 rows = self._csv(record_id, "executing-job-provenance")
                 self.assertEqual(len(rows), count)
-                self.assertEqual(sorted(r["corner_id"] for r in rows),
-                                 sorted(p.stem for p in d.glob("*.log")))
+                self.assertCountEqual([r["corner_id"] for r in rows], digests.keys())
                 self.assertEqual(len({r["job_id"] for r in rows}), count)
                 for r in rows:
                     self.assertRegex(
@@ -951,8 +953,9 @@ class SupplySensitivityRepin(unittest.TestCase):
                     self.assertEqual(r["log_match"], "yes")
                     self.assertEqual(r["open_pdks"], self.PIN)
                     self.assertEqual(r["executing_simulator"], "ngspice-47")
-                    digest = hashlib.sha256(
-                        (d / f"{r['corner_id']}.log").read_bytes()).hexdigest()
+                    digest = digests[r["corner_id"]]
+                    self.assertEqual(r["log_match_mode"], "raw")
+                    self.assertEqual(r["job_log_sha256"], digest)
                     self.assertEqual(r["committed_log_sha256"], digest)
                 self.assertEqual(len({r["simulator_init_sha256"] for r in rows}), 1)
                 self.assertEqual(len({r["image_built_at"] for r in rows}), 1)
@@ -1073,6 +1076,28 @@ class SupplySensitivityRepin(unittest.TestCase):
             crossing = self.data["crossing"][side]
             self.assertEqual(int(crossing["ff_27c_3.63"]["trim_code"]), 11)
             self.assertEqual(crossing["typical_-40c_3.63"]["effective_trim_code"], 7)
+
+    def test_crossing_levels_verify_without_local_phase_logs(self):
+        source = self.EXP / "corners" / self.STEADY
+        tables = self.repin.new_tables(self.STEADY)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "corners" / self.STEADY
+            folder.mkdir(parents=True)
+            snapshot = Path(tmp) / "netlist-snapshots" / f"{self.STEADY}.spice"
+            snapshot.parent.mkdir()
+            shutil.copyfile(self.EXP / "netlist-snapshots" / snapshot.name, snapshot)
+            levels = folder / "crossing_levels.csv"
+            shutil.copyfile(source / levels.name, levels)
+            shutil.copyfile(source / "executing-job-provenance.csv", folder / "executing-job-provenance.csv")
+
+            rows = self.repin.crossing_rows(str(folder), tables)
+            self.assertEqual({key: row["effective_trim_code"] for key, row in rows.items()},
+                             {("ff", "27", "3.63", "base"): 11, ("typical", "-40", "3.63", "x368"): 7})
+
+            digest = self._csv(self.STEADY, "crossing_levels")[0]["log_sha256"]
+            levels.write_text(levels.read_text().replace(digest, "0" * 64))
+            with self.assertRaisesRegex(ValueError, "source digest mismatch"):
+                self.repin.crossing_rows(str(folder), tables)
 
     def test_both_grids_use_band_five_on_all_three_slow_cold_rails(self):
         for record in (self.PREDECESSOR, self.STEADY):

@@ -820,6 +820,10 @@ calibration is 17 minutes on the fleet.
   the subset and code 11 in the re-run. The subset's snapshot wires the MSB
   to `net1`, and its 3.63 V log shows `ldt3` at the rail and `xdut.net1` at
   0 V. DR-026 Decision 2 withdrew that observation as evidence for code 11.
+  The [successor DC readings](supply-sensitivity/corners/20261221-111830-3550af2/crossing_levels.csv)
+  give the measured node voltages in volts and the producing log's SHA-256
+  for each DR-013 crossing. To regenerate the table, pass the two named
+  `<corner_id>.log` files to `testbench/crossing_levels.py` with Python 3.
 - **Frozen band table and warm start.** At −40 °C both grids used band 6
   except at `ss`, which used band 5 on all three rails, including the 3.63 V
   point that crosses 1 ns. At 125 °C all cells used band 5. At 27 °C all
