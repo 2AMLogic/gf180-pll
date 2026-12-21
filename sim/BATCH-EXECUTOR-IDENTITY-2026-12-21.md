@@ -76,7 +76,11 @@ the overlap DR-045 Decision 3 rests on.
 - Every job of the record and of its two earlier attempts on this host collected an `ngspice.env`, and all 288 name one executor: `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`, solver `SPARSE 1.3`; 0 non-zero simulator exits, 0 timestep diagnostics, 283 distinct execution hosts.
 - The harness's own lines: 8 concurrent off-host job(s) dispatched through the `batch` execution backend (sim/harness/execution.py) -- the host that minted this record ran no ngspice of i … 288 point(s) across 254 named execution host(s) -- `ip-172-31-1-141` (1), `ip-172-31-1-71` (1), `ip-172-31-10-208` (1),  …
 - The minting attempt used `--artifact-store` for the 288 logs and `raw_measures.csv`. At minting, all 288 log copies matched the SHA-256 digests in the end-of-run manifest. The copies and three derived CSVs are in `sim/reference-input-contract/corners/20261221-053627-de47ed5/`.
-- The generated end-of-run and per-point manifests are missing from `manifests/artifacts/`. Retrieving `raw_measures.csv` and verifying the stored objects from this checkout require recovery of those manifests. The end-of-run manifest is `reference-input-contract-20261221-053627-de47ed5.manifest.json`.
+- The two missing manifests were generated under `manifests/artifacts/` in the minting workspace. The Builder session was `step-builder-680-1797831126` on `host-523c5da3`. [Builder lease for #680](https://github.com/2AMLogic/gf180-pll/issues/680#issuecomment-7902674088)
+  - `reference-input-contract-20261221-053627-de47ed5.manifest.json` (end of run)
+  - `reference-input-contract-perpoint-20261221-053627-de47ed5.manifest.json` (per point)
+
+  The end-of-run manifest is needed to verify the 288 stored logs and `raw_measures.csv` with `klt artifact verify` on a broker-enabled worker.
 - The record's provenance line reads `DIRTY tree`: at minting the worktree held the earlier attempts' untracked corner logs. `git diff origin/main -- sim/reference-input-contract/testbench/` was and is empty.
 
 ## Disclosure: the grid's first submission was not deliberate

@@ -103,6 +103,13 @@ python3 sim/run_corners.py reference-input-contract --backend batch \
   The [executor note](../../sim/BATCH-EXECUTOR-IDENTITY-2026-12-21.md#the-grid-record-20261221-053627-de47ed5)
   records the mint-time hash comparison and identifies the missing store manifests.
 
+**Erratum on edge duration.** The [run record’s methodology](../../sim/reference-input-contract/records/20261221-053627-de47ed5.md#L47)
+gives the full linear ramp’s percentages for the 10–90 % edge. The 5 ns
+edge occupies 12.5 % of the 40 ns period at 25 MHz and 0.5 % of the
+1,000 ns period at 1 MHz. The full ramp takes 6.25 ns (5 ns / 0.8),
+or 15.625 % and 0.625 % of those periods, respectively. The grid ran
+at 25 MHz only.
+
 **Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured shift is 0.5198 ns, 2× inside the 1 ns bound. Duty: 0.0000 ns at 30 % and 0.0000 ns at 70 %, against the 5 ps resolution floor applied at every corner — the rising-edge-only argument holds at every corner. The `d_fb` control moved by at most 0.77 ps. `dtdv_worst` spans 2.870e-09 … 3.507e-09 s/V; the threshold model's check residual is at most 120.73 ps; `vth_off` spans -0.1399 … +0.1880 V.
 
 **Measured miss 1 — negative delay under the combined limits.** Seven of
