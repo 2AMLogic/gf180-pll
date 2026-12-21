@@ -34,6 +34,7 @@ from harness import artifacts, batch, runner  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.cli import _adopt_stored_points, build_derived_tables  # noqa: E402
 from harness.derived import DerivedSpec, JoinTable, load_module  # noqa: E402
+from harness.execution import DeckRun  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
 from test_artifact_manifests import MERGE_KLT  # noqa: E402
 from test_execution_backend import _FakeTransport, _config  # noqa: E402
@@ -509,6 +510,7 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
                     if violation:
                         measured[0].measurements["vctrl_max"] = 2.75
                     run = _run_view(measured)
+                    failed.measurements = {}
                     run.failed_points = (failed,)
                     table = _table(steady.derive_tables(run), "vctrl_window")
                     row, = _rows(table)
@@ -534,6 +536,65 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
         self.assertEqual((table.verdict, row["inside_window"], row["budget2_over"], row["window_complete"]),
                          ("fail", "no", "no", "no"))
         self.assertEqual(float(row["margin_mv"]), -50)
+
+    def test_runner_preserves_completed_control_measurements_for_the_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bench = root / "testbench"
+            shutil.copytree(TB, bench, ignore=shutil.ignore_patterns("__pycache__"))
+            calibration = SimpleNamespace(record_id="fixture", vctrl=lambda *args: 2.0)
+            manifest = op._manifest(op.STEADY_TB_JSON, op.emit_steady(calibration))
+            (bench / "tb.json").write_text(json.dumps(manifest))
+            tb = tb_mod.load(bench)
+            points = [p for p in tb.declared_grid()
+                      if p.corner.name == "typical" and p.temp_c == 27 and p.params["fref"] == "12.5e6"]
+            self.assertEqual({p.vdd for p in points}, {2.97, 3.30, 3.63})
+            pdk = fake_pdk(root / "gf180mcuD")
+            logs = {p.vdd: (CORNERS / FROZEN / f"f100_typical_27c_{p.vdd:.2f}v.log").read_text()
+                    for p in points}
+            logs[3.30] = re.sub(r"^\s*lock_lvl\s*=.*$", "", logs[3.30], flags=re.MULTILINE)
+            logs[3.30] = re.sub(r"^vctrl_max\s*=.*$", "vctrl_max = 2.75", logs[3.30],
+                                 flags=re.MULTILINE)
+
+            for outcome, aborted, wanted_status, wanted_window in (
+                ({}, False, "failed", "fail"),
+                ({"execution_failed": True, "detail": "job interrupted"}, False, "failed", "incomplete"),
+                ({"timed_out": True}, False, "error", "incomplete"),
+                ({"returncode": -15}, False, "failed", "incomplete"),
+                ({}, True, "failed", "incomplete"),
+            ):
+                with self.subTest(outcome=outcome, aborted=aborted):
+                    results = []
+                    for point in points:
+                        log = logs[point.vdd]
+                        options = {"returncode": 0, "seconds": 0}
+                        if point.vdd == 3.30:
+                            options.update(outcome)
+                            if aborted:
+                                log += "\nrun simulation(s) aborted\n"
+                        deck_run = DeckRun(output=log, **options)
+                        backend = SimpleNamespace(run_deck=lambda *args: deck_run)
+                        results.append(runner.run_point(tb, pdk, point, root / "work", backend=backend))
+
+                    nominal = next(r for r in results if r.point.vdd == 3.30)
+                    self.assertEqual(nominal.status, wanted_status)
+                    if not outcome.get("timed_out"):
+                        self.assertEqual(nominal.missing, ["lock_lvl"])
+                        self.assertEqual(nominal.measurements["vctrl_max"], 2.75)
+                    tables = build_derived_tables(tb, results, [])
+                    steady_table = _table(tables, "supply_steady")
+                    self.assertEqual(len(steady_table.rows), 2)
+                    self.assertIn(nominal.point.corner_id, steady_table.notes[-1])
+                    window = _table(tables, "vctrl_window")
+                    row, = _rows(window)
+                    self.assertEqual(window.verdict, wanted_window)
+                    if wanted_window == "fail":
+                        self.assertEqual((row["inside_window"], row["window_complete"]), ("no", "yes"))
+                        self.assertEqual(float(row["margin_mv"]), -50)
+                        self.assertIn("1 point(s) with ripple peaks outside", window.notes[2])
+                    else:
+                        self.assertEqual((row["inside_window"], row["window_complete"]), ("incomplete", "no"))
+                        self.assertGreater(float(row["margin_mv"]), 0)
 
     def test_a_failed_simulation_stays_in_the_harness_coverage(self):
         points = [p for p in self.points if p.corner == "typical" and p.temp_c == 27
@@ -835,6 +896,7 @@ class TestLedgerComparisonTool(unittest.TestCase):
                         changed = repin.build("steady", "dynamic", "cal")
                     self.assertEqual(changed["dyn"]["n"], 2)
                     self.assertEqual(len(changed["dyn_missing_comparisons"]), 1)
+                    self.assertEqual(changed["dyn"]["limit_crossings"], [])
 
     def test_ledger_reports_window_budget_and_crossing_changes(self):
         full = [_legacy_point(log, STEADY_NAMES) for log in
@@ -927,6 +989,8 @@ class TestLedgerComparisonTool(unittest.TestCase):
             data = repin.build("steady", "dynamic", "cal")
         self.assertEqual(data["dyn"]["n"], 2)
         self.assertEqual(data["dyn_flips"], [("typical_27c", "stays-locked", "low-plateau-unsettled", "")])
+        crossing, = data["dyn"]["limit_crossings"]
+        self.assertEqual((crossing["corner"], crossing["measurement"]), ("typical_27c", "ferr_lo"))
         gap, = data["dyn_missing_comparisons"]
         self.assertEqual((gap["corner"], gap["new_evidence"]), ("ff_125c", "incomplete-measurements"))
         self.assertEqual(data["dyn_best"]["ff_125c"]["verdict"], "incomplete-measurements")
@@ -961,6 +1025,7 @@ class TestLedgerComparisonTool(unittest.TestCase):
                 if violation:
                     next(p for p in cell if p.vdd == 3.30).measurements["vctrl_max"] = 2.75
                 run = _run_view(p for p in points if p is not failed)
+                failed.measurements = {}
                 run.failed_points = (failed,)
                 new = {t.name: _rows(t) for t in steady.derive_tables(run)}
                 with patch.object(repin, "new_tables", side_effect=[new, {"supply_dynamic": []}]):
@@ -1059,6 +1124,12 @@ class TestLedgerComparisonTool(unittest.TestCase):
             row["fdev_ppm"] = "999"  # the successor's base-reference column is irrelevant to this comparison
             if row["corner_id"] == "f100x_ff_27c_3.30v":
                 row["verdict"] = "PASS"
+        moving = _legacy_point(CORNERS / FROZEN / "f100_ff_125c_3.63v.log", STEADY_NAMES)
+        residual = 3.125625e-5
+        moving.measurements.update(ferr=residual, phi_a=moving.measurements["phi_b"] - residual * 3.2e-6)
+        (moving_row,) = _rows(_table(steady.derive_tables(_run_view([moving])), "supply_steady"))
+        frozen["supply_steady"] = [moving_row if row["corner_id"] == moving.corner_id else row
+                                   for row in frozen["supply_steady"]]
         with tempfile.TemporaryDirectory() as directory:
             steady_dir, dyn_dir = [Path(directory) / name for name in ("steady", "dynamic")]
             for folder in (steady_dir, dyn_dir):
@@ -1068,10 +1139,14 @@ class TestLedgerComparisonTool(unittest.TestCase):
                     writer = csv.DictWriter(handle, fieldnames=tuple(rows[0]))
                     writer.writeheader()
                     writer.writerows(rows)
-            dyn_rows = [dict(row, bundle=bundle, temp_c=temp, best_row="yes",
-                             criterion3_verdict=row["row_verdict"], flag_hi_asserted="yes",
-                             lock_reassert_s="nan", phi_last_ns="nan")
-                        for (bundle, temp), row in repin.legacy_dyn_best().items()]
+            points = [_legacy_point(log, DYN_NAMES, {"prof": "xend"})
+                      for log in _legacy_logs(FROZEN, "dynend_*.log")]
+            next(p for p in points if p.corner == "ss").measurements.update(
+                ferr_lo=0.00100001, ferr_hi=-0.002)
+            next(p for p in points if p.corner == "ff").measurements["ferr_hi"] = 0.004
+            next(p for p in points if p.corner == "typical").measurements["ferr_end"] = -0.002
+            with patch.object(dyn, "_reduce_point", return_value={"phase": []}):
+                dyn_rows = _rows(dyn.supply_dynamic_table(_run_view(points)))
             with (dyn_dir / "supply_dynamic.csv").open("w", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=tuple(dyn_rows[0]))
                 writer.writeheader()
@@ -1086,8 +1161,24 @@ class TestLedgerComparisonTool(unittest.TestCase):
             ppm = next(r for r in data["trimmed"]["rows"] if r["measurement"] == "fdev_ppm")
             self.assertEqual(ppm["max_abs"], 0)
             self.assertIn("99.9e6, max=100.1e6", data["steady"]["rows"][0]["limit"])
+            moving_result = next(row for row in data["settled_new"] if row[0] == "ff_125c_3.63v")
+            self.assertAlmostEqual(moving_result[2], 0.10002)
+            self.assertEqual(moving_result[3], "moving")
+            crossings = {(row["corner"], row["measurement"]): row
+                         for row in data["dyn"]["limit_crossings"]}
+            self.assertEqual(set(crossings), {("ss_-40c", "ferr_lo"), ("ss_-40c", "ferr_hi"),
+                                             ("ff_125c", "ferr_hi"), ("typical_27c", "ferr_end")})
+            for row in crossings.values():
+                self.assertEqual((row["old_verdict"], row["new_verdict"]), ("PASS", "FAIL"))
+            self.assertEqual(crossings[("ss_-40c", "ferr_lo")]["new"], 0.00100001)
+            high = next(row for row in data["dyn"]["rows"] if row["measurement"] == "ferr_hi")
+            self.assertEqual(high["worst"], "ff_125c")
             md = subprocess.run(command + ["--markdown"], capture_output=True, text=True, check=True).stdout
             self.assertIn(f"| `{corner}` | {old} | {after} |", md)
+            self.assertIn("Independent step/ramp plateau crossings", md)
+            for (pvt, measurement), row in crossings.items():
+                self.assertIn(f"| `{pvt}` | `{measurement}` | {row['limit']} | "
+                              f"{row['old']} | {row['new']} | PASS | FAIL |", md)
 
 
 # --------------------------------------------------------------------------

@@ -300,6 +300,19 @@ def steady_side(rows, window: str = "base") -> dict[tuple, dict]:
     return {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in rows if r.get("window", "base") == window}
 
 
+def _limit_crossing(key: tuple, old: dict, new: dict, name: str, limit: str, over) -> dict | None:
+    before, after = _num(old.get(name)), _num(new.get(name))
+    if before is None or after is None:
+        return None
+    was_over, is_over = over(before), over(after)
+    if was_over == is_over:
+        return None
+    return {"corner": key_label(key), "measurement": name, "limit": limit,
+            "old": before, "new": after,
+            "old_verdict": "FAIL" if was_over else "PASS",
+            "new_verdict": "FAIL" if is_over else "PASS"}
+
+
 def steady_limit_crossings(old: dict, new: dict, *, frozen_phase: bool = True) -> list[dict]:
     """Grade each steady-state limit even when an earlier check failed."""
     crossings = []
@@ -323,15 +336,23 @@ def steady_limit_crossings(old: dict, new: dict, *, frozen_phase: bool = True) -
             frozen_bound = campaign.frozen_phi_bound(campaign.KFREF)
             checks.append(("phi_b_s", f"abs <= {frozen_bound:g} s (frozen)", lambda v: abs(v) > frozen_bound))
         for name, limit, over in checks:
-            before, after = _num(old[key].get(name)), _num(new[key].get(name))
-            if before is None or after is None:
-                continue
-            was_over, is_over = over(before), over(after)
-            if was_over != is_over:
-                crossings.append({"corner": key_label(key), "measurement": name, "limit": limit,
-                                  "old": before, "new": after,
-                                  "old_verdict": "FAIL" if was_over else "PASS",
-                                  "new_verdict": "FAIL" if is_over else "PASS"})
+            crossing = _limit_crossing(key, old[key], new[key], name, limit, over)
+            if crossing is not None:
+                crossings.append(crossing)
+    return crossings
+
+
+def dynamic_limit_crossings(old: dict, matched: dict) -> list[dict]:
+    """Grade each plateau independently at holds matched by profile and timing."""
+    crossings = []
+    for key in sorted(matched):
+        for name in dyn.UNSETTLED_VERDICTS:
+            crossing = _limit_crossing(
+                key, old[key], matched[key], name, f"abs <= {campaign.ACC_FERR:g}",
+                lambda v: abs(v) > campaign.ACC_FERR,
+            )
+            if crossing is not None:
+                crossings.append(crossing)
     return crossings
 
 
@@ -531,6 +552,7 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                 "old_evidence": old_evidence, "new_evidence": new_evidence,
             })
     out["dyn"] = compare(old_dyn, matched, DYN_MEASURES, "dyn")
+    out["dyn"]["limit_crossings"] = dynamic_limit_crossings(old_dyn, matched)
     out["dyn_flips"] = verdict_flips(old_dyn, matched, "row_verdict", "criterion3_verdict")
     out["dyn_legacy"] = {f"{k[0]}_{k[1]}c": {"verdict": row["row_verdict"], "prof": row["prof"],
                                            "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
@@ -583,7 +605,9 @@ def markdown(data: dict) -> str:
         out += _table(data[name])
         out.append("")
         if "limit_crossings" in data[name]:
-            out.extend(("**Independent steady-state limit crossings**", ""))
+            title = ("Independent step/ramp plateau crossings" if name == "dyn"
+                     else "Independent steady-state limit crossings")
+            out.extend((f"**{title}**", ""))
             if data[name]["limit_crossings"]:
                 out.extend(("| corner | measurement | limit | old | new | old verdict | new verdict |",
                             "|---|---|---|---|---|---|---|"))

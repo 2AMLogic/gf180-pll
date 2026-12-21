@@ -495,6 +495,9 @@ def build_derived_tables(tb, results, join_args: list[str]) -> list:
     for result in results:
         point = result.point
         succeeded = result.status == "ok"
+        measured = succeeded or (
+            result.status == "failed" and result.phases and result.phases[-1].measurement_failure_only
+        )
         entry = derived_mod.PointView(
             corner=point.corner.name,
             corner_id=point.corner_id,
@@ -502,7 +505,7 @@ def build_derived_tables(tb, results, join_args: list[str]) -> list:
             vdd=point.vdd,
             axes=point.axes,
             params={**{str(k): str(v) for k, v in tb.params.items()}, **point.params},
-            measurements=dict(result.measurements) if succeeded else {},
+            measurements=dict(result.measurements) if measured else {},
             raw_files=dict(result.raw_files) if succeeded else {},
         )
         (points if succeeded else failed_points).append(entry)

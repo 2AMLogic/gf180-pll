@@ -135,6 +135,10 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
+def _phase_movement_ns(row: dict) -> str:
+    return str(abs(row["ferr"]) * (row["tb"] - row["ta"]) * 1e9)
+
+
 # --------------------------------------------------------------------------
 # whole run
 # --------------------------------------------------------------------------
@@ -163,7 +167,7 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
             str(r["nmeas"]), _f(r["vctrl_avg"], "%.4g"), str(r["vctrl_min"]),
             str(r["vctrl_max"]), str(r["lock_lvl"]), _f(r["i_core"], "%.6g"),
             _f(r["i_vco"], "%.6g"), _f(r["i_div"], "%.6g"), str(r["p_tot_w"]),
-            now, frozen, _f(abs(r["ferr"]) * (r["tb"] - r["ta"]) * 1e9, "%.4g"),
+            now, frozen, _phase_movement_ns(r),
         ))
     base = sum(1 for r in hundred if r["window"] == "base")
     return DerivedTable(
@@ -361,7 +365,7 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
         r_ns, f_ns = twin.get((r["bundle"], int(r["temp"]), round(r["vdd"], 2), f"c{r['trim']}"), (None, None))
         out.append((
             bundle, "%g" % temp, "%.2f" % r["vdd"], r["trim"], r["window"],
-            _f(r["phi_b"] * 1e9, "%.4g"), _f(abs(r["ferr"]) * (r["tb"] - r["ta"]) * 1e9, "%.4g"),
+            _f(r["phi_b"] * 1e9, "%.4g"), _phase_movement_ns(r),
             _f(r["lock_lvl"], "%.4g"), yes_no, "above" if asserted else "at-or-below",
             _f(r_ns, "%.6g"), _f(f_ns, "%.6g"), crossed, "%g" % window_ns, "%g" % offset_ns, verdict,
         ))
@@ -392,7 +396,8 @@ def derive_tables(run) -> list[DerivedTable]:
     expected_cells = set()
     expected_pairs = set()
     failed = {point.corner_id for point in run.failed_points}
-    for point in (*run.points, *run.failed_points):
+    planned = (*run.points, *run.failed_points)
+    for point in planned:
         row = None if point.corner_id in failed else _row(point)
         if float(point.params["fref"]) == F050:
             expected_pairs.add((point.corner, point.temp_c, round(point.vdd, 2)))
@@ -405,7 +410,7 @@ def derive_tables(run) -> list[DerivedTable]:
             rows.append(row)
     return [
         supply_steady_table(rows, missing),
-        vctrl_window_table((p for p in run.points if p.corner_id not in failed), expected_cells),
+        vctrl_window_table(planned, expected_cells),
         power_split_table(rows, expected_pairs),
         window_crossing_table(rows, run),
     ]

@@ -412,6 +412,9 @@ class PhaseRun:
     #: that do not agree on it are not comparable however well their decks
     #: match (#755).
     solver: str = ""
+    #: The deck completed and its evidence was saved, but a required measurement
+    #: was missing. Other scalar measurements can still support a reduction.
+    measurement_failure_only: bool = False
 
     @classmethod
     def from_output(cls, output: str, **fields) -> PhaseRun:
@@ -1075,6 +1078,11 @@ def _run_phase(
         message = ""
         status = "ok"
 
+    measurement_failure_only = bool(
+        missing and returncode == 0 and not deck_run.execution_failed
+        and not log_write_error and not capture_failures
+        and "simulation(s) aborted" not in output.lower()
+    )
     return _PhaseOutcome(
         run=PhaseRun.from_output(
             output,
@@ -1085,6 +1093,7 @@ def _run_phase(
             seconds=elapsed,
             message=message,
             host=deck_run.host,
+            measurement_failure_only=measurement_failure_only,
         ),
         measurements=measurements,
         missing=missing,

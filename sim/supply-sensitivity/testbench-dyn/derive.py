@@ -214,7 +214,8 @@ def supply_dynamic_table(run) -> DerivedTable:
     best: dict[tuple, dict] = {}
     failed = {point.corner_id for point in run.failed_points}
     for point in _points((*run.points, *run.failed_points)):
-        m, p = point.measurements, point.params
+        m = {} if point.corner_id in failed else point.measurements
+        p = point.params
         prof = point.axes["prof"]
         trace = None if point.corner_id in failed else _reduce_point(point)
         row = {
@@ -242,7 +243,9 @@ def supply_dynamic_table(run) -> DerivedTable:
             [row["point"].corner_id, row["bundle"], "%g" % row["temp"], row["prof"], row["rank"],
              "%.4f" % float(p["vctrl0"]), _c.band_of(p), _c.trim_of(p)]
             + [p[k] for k in WINDOW_FIELDS]
-            + [_f(m.get(k)) for k in PROBES + PLATEAU]
+            # Full precision for residuals graded again by the comparison tool.
+            + [str(m[k]) if k in UNSETTLED_VERDICTS and m.get(k) is not None else _f(m.get(k))
+               for k in PROBES + PLATEAU]
             + [_f(m.get("fout_lo_rel"), "%.4g"), _f(m.get("fout_hi_rel"), "%.4g"),
                _f(m.get("fout_end_rel"), "%.4g"),
                _f(trace.get("lock_last_avg"), "%.4g"), _f(trace.get("phi_last_ns"), "%.4g"),
