@@ -2160,14 +2160,18 @@ more.
    per DR-007 Amendment A1. Verdicts on those two rows in §5 are stated
    against the draft targets and say so; every other row's verdict is
    against a ratified target.
-10. **The reference input's electrical contract is measured (DR-045); the
-    numeric reference-jitter limit it does not state is still unowned, and
-    every jitter and spur number here still assumes an ideal reference** (§5). The
-    1–25 MHz frequency range is exercised as an operating condition of other
-    campaigns, but the input levels, the ≤ 5 ns edge-rate budget and the
-    30–70 % duty range are conditions no simulation has varied — every
-    testbench drives `REF` with the same ideal full-rail pulse, 200 ps
-    edges, nominal 50 % duty. A system integrating this block must budget its own reference
+10. **The reference input's open-loop waveform sweep is recorded as FAIL
+    (DR-045); the numeric reference-jitter limit is still unowned, and every
+    jitter and spur number here still assumes an ideal reference** (§5). Other
+    campaigns exercise the 1–25 MHz frequency range as an operating condition.
+    The 25 MHz open-loop `reference-input-contract` sweep exercised levels at
+    0.2·VDD and 0.8·VDD over the 2.97/3.30/3.63 V supplies, 5 ns edges
+    (10–90 %), 30 % and 70 % duty (mid-rail), and the simultaneous limits.
+    Edge rate and duty passed the sampled-instant checks at all 45 corners.
+    Levels passed at the 44 measured corners and remain unmeasured at
+    `fs_125c_3.30v`. The combined-limit delay guard and three detector-gain
+    checks missed their bounds. Closed-loop lock and phase under the legal
+    drives remain owed by #499. A system integrating this block must budget its own reference
     phase noise against the loop's 20·log₁₀(N) multiplication (12 dB at
     N = 4, 36 dB at N = 64); this proposal does not do that for it.
     `spec/pll.md` named issue #12 as this row's owed verification, but #12
@@ -2178,14 +2182,14 @@ more.
     would discharge the three electrical lines now exists as a committed,
     self-checking manifest and deck — `sim/reference-input-contract` — and
     carried no measured point until 2026-12-21, which left this gap unchanged
-    in substance and changed only in ownership. **What it is blocked on is now measured rather
-    than assumed (DR-035)**: not compute, but the batch job image's simulator.
+    in substance and changed only in ownership. **The original blocker was
+    measured in DR-035**: the batch job image's simulator.
     Of the 118 declared points that executed on the fleet, all 12 convergence failures
     were the `wedge` variant — the full-rail 6.25 ns ramp that *is* the
     5 ns edge-rate budget's binding point — on the image's ngspice-42, where
     the pinned ngspice-46 converges on the same points 6 of 6. The grid is
-    therefore unobtainable on the current image at any spend, and the
-    prerequisite is the image realigned to the pin (**#680**) — since delivered and probe-verified (DR-039). **The grid was then run to completion on 2026-12-21** on the executor's ngspice-47 (record `sim/reference-input-contract/records/20261221-053627-de47ed5.md`): 44 of 45 corners pass; -0.5198 to 0.4569 ns worst-case sampled-instant shift against the 1 ns bound over the 44 fully measured corners; 2 `fs` points unmeasured at `fs_125c_3.30v` (electrical, owned by #499); `d_ref` negative at 7 `fs` points (detector acting before the reference's mid-rail crossing, `d_ref ≥ 0` guard missed); detector gain, against its ideal-reference value, 0.5724 … 0.6658× at the 3 failing pairs and 1.0280 … 1.1650× at the 3 passing ones at a legal reference — 3 of 6 gain checks FAIL The ideal-reference premise is re-argued for a deck that varies the reference and now holds a record — it reports no jitter or spur number, so the premise survives (DR-045 Decision 2). What remains open is the *numeric reference-jitter limit*, which needs the closed-loop reference-noise methodology named above and is still unowned.
+    therefore unobtainable on that ngspice-42 image, and the prerequisite
+    was to realign the image to the pin (**#680**) — since delivered and probe-verified (DR-039). **The grid was then run to completion on 2026-12-21** on the executor's ngspice-47 (record `sim/reference-input-contract/records/20261221-053627-de47ed5.md`): 44 of 45 corners pass; -0.5198 to 0.4569 ns worst-case sampled-instant shift against the 1 ns bound over the 44 fully measured corners; 2 `fs` points unmeasured at `fs_125c_3.30v` (electrical, owned by #499); `d_ref` negative at 7 `fs` points (detector acting before the reference's mid-rail crossing, `d_ref ≥ 0` guard missed); detector gain, against its ideal-reference value, 0.5724 … 0.6658× at the 3 failing pairs and 1.0280 … 1.1650× at the 3 passing ones at a legal reference — 3 of 6 gain checks FAIL. The ideal-reference premise is re-argued for a deck that varies the reference and now holds a record — it reports no jitter or spur number, so the premise survives (DR-045 Decision 2). What remains open is the *numeric reference-jitter limit*, which needs the closed-loop reference-noise methodology named above and is still unowned.
 11. **The lock-detector window trim-code rule is normative and, on this die,
     executable only in simulation** (§4 step 4; **DR-022**, closing #501).
     `spec/pll.md`'s rule is not optional — "a part left untrimmed is outside

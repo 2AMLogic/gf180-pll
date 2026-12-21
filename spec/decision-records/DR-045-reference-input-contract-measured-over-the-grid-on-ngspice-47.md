@@ -191,12 +191,19 @@ unowned (DR-019, DR-027); and no requirement, threshold or ratified number in
 `spec/pll.md` moves.
 
 The market review compares input levels as fractions of each input supply.
-GF180 specifies low ≤0.2 and high ≥0.8 of VDD. TI’s CDCE913 accepts low
-≤0.3 and high ≥0.7 of its 1.8 V input supply. The lower reference-frequency
-limit is the GF180 range advantage at 1 MHz, compared with 8 MHz for the
-CDCE913 PLL and 2 MHz for the ICS501 clock input. Both parts extend above
-25 MHz. These interface comparisons leave the closed-loop question with
-#499. [Market review and datasheet references](https://github.com/2AMLogic/gf180-pll/pull/1205#issuecomment-7905526830)
+GF180 specifies low ≤0.2 and high ≥0.8 of VDD (≤0.66 V and ≥2.64 V at
+3.30 V). The ICS501 specifies ≤0.65 V and ≥2.65 V at 3.30 V. TI’s CDCE913
+accepts low ≤0.3 and high ≥0.7 of its 1.8 V input supply. This campaign's
+levels sweep passed at 44 of 45 corners across the 2.97/3.30/3.63 V supplies,
+with one unmeasured corner. For a linear full-swing ramp the GF180 5 ns
+10–90 % edge limit corresponds to 3.75 ns at 20–80 %, compared with the
+CDCE913's 3 ns maximum at 20–80 %. The GF180 30–70 % mid-rail duty target
+is wider than the CDCE913's 40–60 % window; the measured duty result is
+at 25 MHz in open loop. The lower reference-frequency limit is the GF180
+range advantage at 1 MHz, compared with 8 MHz for the CDCE913 PLL and
+2 MHz for the ICS501 clock input. Both parts extend above 25 MHz. These
+interface comparisons leave the closed-loop question and the contract's
+disposition with #499 and the operator. [Market review and datasheet references](https://github.com/2AMLogic/gf180-pll/pull/1205#issuecomment-7905910708)
 
 ## Alternatives considered
 
