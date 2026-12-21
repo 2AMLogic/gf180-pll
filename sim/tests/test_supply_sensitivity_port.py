@@ -1,0 +1,488 @@
+"""The supply-sensitivity batch-manifest port, graded against the frozen records.
+
+`sim/supply-sensitivity` was a `run.sh`/`report.sh` campaign until #828 ported
+it to the harness.  The port's claim is "same testbench, corner grid and
+settings", and these tests hold it to that without a simulator: the frozen
+records' committed per-corner logs are replayed through the ported reductions,
+and the committed legacy CSVs must come back out.
+
+No PDK, no ngspice, no network: every input is a committed file.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+SIM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SIM))
+
+from harness import testbench as tb_mod  # noqa: E402
+from harness.derived import JoinTable, load_module  # noqa: E402
+from harness.runner import parse_measurements  # noqa: E402
+
+EXP = SIM / "supply-sensitivity"
+TB = EXP / "testbench"
+op = load_module(TB / "op_points.py")
+campaign = load_module(TB / "campaign.py")
+steady = load_module(TB / "derive.py")
+vpre = load_module(TB.parent / "testbench-vpre" / "derive.py")
+dyn = load_module(TB.parent / "testbench-dyn" / "derive.py")
+
+FROZEN = "20260901-155456-46b92f8"
+FROZEN_TRIMMED = "20260920-180604-0f91a9b"
+CORNERS = EXP / "corners"
+
+#: `run.sh --op-table` at the committed VCO record: bundle, temp, rule band,
+#: Vctrl at 2.97 / 3.30 / 3.63 V for f_out = 100 MHz.
+LEGACY_RULE_TABLE_100M = (
+    ("typical", -40, 6, 0.9845, 1.2468, 1.4761),
+    ("typical", 27, 5, 1.7999, 2.1682, 2.4994),
+    ("typical", 125, 5, 1.5657, 1.8831, 2.1820),
+    ("ff", -40, 6, 1.1300, 1.3519, 1.5478),
+    ("ff", 27, 5, 1.9666, 2.2945, 2.5954),
+    ("ff", 125, 5, 1.7308, 2.0214, 2.2894),
+    ("ss", -40, 5, 1.7953, 2.2246, 2.6430),
+    ("ss", 27, 5, 1.6008, 1.9884, 2.3581),
+    ("ss", 125, 5, 1.3673, 1.7082, 2.0340),
+    ("fs", -40, 6, 0.9800, 1.2283, 1.4499),
+    ("fs", 27, 5, 1.7592, 2.1113, 2.4426),
+    ("fs", 125, 5, 1.5407, 1.8500, 2.1421),
+    ("sf", -40, 6, 0.9890, 1.2627, 1.4951),
+    ("sf", 27, 5, 1.8402, 2.2100, 2.5474),
+    ("sf", 125, 5, 1.5872, 1.9112, 2.2117),
+)
+#: The same table at f_out = 50 MHz for the power split's one cell.
+LEGACY_RULE_TABLE_50M_TYPICAL_27 = (4, 1.5025, 1.7949, 2.0566)
+
+DYN_LOGS = {  # log stem -> profile
+    "dyn": "dflt", "dynx": "xhi", "dynend": "xend",
+}
+
+
+def _legacy_names(deck: str) -> tuple[str, ...]:
+    """Every `.meas tran <name>` the legacy deck declares, in order."""
+    return tuple(re.findall(r"^\.meas tran (\w+)", (TB / deck).read_text(), flags=re.MULTILINE))
+
+
+STEADY_NAMES = _legacy_names("tb_supply_lock.sp")
+DYN_NAMES = _legacy_names("tb_supply_dyn.sp")
+
+def _legacy_logs(record: str, pattern: str) -> list[Path]:
+    return sorted(CORNERS.joinpath(record).glob(pattern))
+
+
+def _header_params(log: Path) -> dict[str, str]:
+    header = log.read_text(errors="replace").split("\n.end")[0]
+    return dict(line[len(".param "):].split("=", 1) for line in header.splitlines()
+                if line.startswith(".param ") and "=" in line)
+
+
+def _legacy_point(log: Path, names: tuple[str, ...], axes: dict | None = None) -> SimpleNamespace:
+    """A PointView-shaped object rebuilt from one committed legacy log."""
+    params = _header_params(log)
+    libs = re.search(r'sm141064\.ngspice" (\S+)', log.read_text(errors="replace"))
+    bundle = libs.group(1) if bundle_is_named(libs) else "typical"
+    temp = int(float(params["sim_temp"]))
+    return SimpleNamespace(
+        corner=bundle, corner_id=log.stem, temp_c=temp, vdd=float(params["vsup"]),
+        axes=axes or {}, params=params,
+        measurements=parse_measurements(log.read_text(errors="replace"), list(names)),
+    )
+
+
+def bundle_is_named(match) -> bool:
+    return bool(match and match.group(1) not in ("res_typical", "moscap_typical", "mimcap_typical"))
+
+
+def _csv(path: Path) -> list[dict[str, str]]:
+    with path.open() as handle:
+        return list(csv.DictReader(line for line in handle if not line.startswith("#")))
+
+
+def _table(tables, name):
+    return next(t for t in tables if t.name == name)
+
+
+def _rows(table) -> list[dict[str, str]]:
+    return [dict(zip(table.columns, row)) for row in table.rows]
+
+
+def _assert_close(test: unittest.TestCase, got: str, want: str, rtol: float = 2e-3, msg: str = "") -> None:
+    """Legacy CSVs carry 4 significant digits; compare as numbers, loosely."""
+    test.assertEqual(got != "nan", want != "nan", msg)
+    if got == "nan":
+        return
+    g, w = float(got), float(want)
+    test.assertAlmostEqual(g, w, delta=max(abs(w) * rtol, abs(w) * 1e-6, 1e-18), msg=msg)
+
+
+def _run_view(points, joins=None) -> SimpleNamespace:
+    """A RunView-shaped object: the points, and ``join(alias)`` over the joins."""
+    joins = joins or {}
+    return SimpleNamespace(points=tuple(points), joins=joins, join=joins.__getitem__)
+
+
+def _ld_join() -> dict[str, JoinTable]:
+    path = SIM / "lock-detector" / "corners" / "20260919-002812-1b12179" / "raw_measures.csv"
+    rows = _csv(path)
+    return {"ld_raw": JoinTable(alias="ld_raw", path=path, columns=tuple(rows[0]), rows=tuple(rows))}
+
+
+# --------------------------------------------------------------------------
+# the operating-point table and the manifests
+# --------------------------------------------------------------------------
+
+class TestOperatingPointTable(unittest.TestCase):
+
+    def test_the_rule_table_is_the_legacy_derive_op_points_output(self):
+        table = op.op_table(100e6)
+        for bundle, temp, band, v297, v330, v363 in LEGACY_RULE_TABLE_100M:
+            row = table[(bundle, temp)]
+            self.assertEqual(row["rule"], band, f"{bundle}/{temp}")
+            for got, want in zip(row["vctrl"][band], (v297, v330, v363)):
+                self.assertAlmostEqual(got, want, places=4, msg=f"{bundle}/{temp}")
+
+    def test_the_power_split_cell_is_the_legacy_output_too(self):
+        row = op.op_table(50e6)[("typical", 27)]
+        band, v297, v330, v363 = LEGACY_RULE_TABLE_50M_TYPICAL_27
+        self.assertEqual((row["rule"], row["heuristic"]), (band, band))
+        for got, want in zip(row["vctrl"][band], (v297, v330, v363)):
+            self.assertAlmostEqual(got, want, places=4)
+
+    def test_the_frozen_bands_are_every_predecessor_log_header(self):
+        self.assertEqual(op.check_frozen_bands(op.op_table(100e6)), 0)
+
+    def test_the_retired_heuristic_differs_from_the_rule_at_exactly_ff_27c(self):
+        notes = op.rule_disagreements(op.op_table(100e6))
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("ff/27 C: the band-selection rule picks B5"))
+        self.assertEqual(op.op_table(100e6)[("ff", 27)]["heuristic"], 6)
+        # ... at the band the frozen ff/27 C logs actually ran.
+        self.assertEqual(op.frozen_band(op.op_table(100e6), 100e6, "ff", 27), 6)
+
+    def test_the_calibration_grid_is_the_pvt_matrix_plus_the_split_cell(self):
+        rows = op.vpre_points()
+        self.assertEqual(len(rows), 48)
+        self.assertEqual(len({r["id"] for r in rows}), 48)
+        hundred = [r for r in rows if r["fout"] == 100e6]
+        self.assertEqual({(r["bundle"], r["temp"], r["vdd"]) for r in hundred},
+                         {(b, t, v) for b in op.BUNDLES for t in op.TEMPS for v in op.SUPPLIES})
+        fifty = [r for r in rows if r["fout"] == 50e6]
+        self.assertEqual([(r["bundle"], r["temp"], r["band"]) for r in fifty], [("typical", 27, 4)] * 3)
+        # the always-fits calibration window, per settings.sh's retry formula
+        self.assertEqual({r["tstop"] for r in hundred}, {"2.72u"})
+        self.assertEqual({r["tstop"] for r in fifty}, {"5.12u"})
+
+    def test_the_profile_probes_are_the_frozen_dyn_log_headers(self):
+        for prefix, prof in DYN_LOGS.items():
+            for log in _legacy_logs(FROZEN, f"{prefix}_*.log"):
+                params = _header_params(log)
+                want = op.profile_params(prof)
+                for key in ("t_ramp", "t_rend", "tstop", "tstep", "tmax", "t_step", "t_edge"):
+                    self.assertEqual(op._suffix_seconds(params[key]), op._suffix_seconds(want[key]), f"{log.stem} {key}")
+                for key in ("v_lo", "v_hi", "v_end"):
+                    self.assertEqual(float(params[key]), float(want[key]), f"{log.stem} {key}")
+                for i in range(1, 13):
+                    self.assertAlmostEqual(float(params[f"p{i}"]), float(want[f"p{i}"]), delta=1e-15,
+                                           msg=f"{log.stem} p{i}")
+
+    def test_the_shared_deck_is_the_legacy_deck_minus_what_the_harness_owns(self):
+        def circuit(path: Path, control: bool = False) -> list[str]:
+            out = []
+            for line in path.read_text().splitlines():
+                stripped = line.strip().lower()
+                if not line or line.startswith("*"):
+                    continue
+                if line.startswith(".control"):
+                    control = True
+                if line.startswith(".endc"):
+                    control = False
+                if control or stripped.startswith((".option", ".csparam", ".meas", ".endc")):
+                    continue
+                out.append(line.rstrip())
+            return out
+        for batch, legacy in ((TB / "tb_supply_lock_batch.sp", TB / "tb_supply_lock.sp"),
+                              (EXP / "testbench-dyn" / "tb_supply_dyn_batch.sp", TB / "tb_supply_dyn.sp")):
+            got = [line.replace("vdd_val", "vsup") for line in circuit(batch)]
+            self.assertEqual(got, circuit(legacy), batch.name)
+        # ... and the solver options the manifest declares are the deck's own.
+        for manifest_path in (EXP / "testbench-vpre" / "tb.json",):
+            options = json.loads(manifest_path.read_text())["options"]
+            self.assertEqual(".option " + " ".join(options),
+                             ".option rshunt=1e12 itl4=200 reltol=1e-3 abstol=1e-13 vntol=1e-6")
+        self.assertIn(".option rshunt=1e12 itl4=200 reltol=1e-3 abstol=1e-13 vntol=1e-6",
+                      (TB / "tb_supply_lock.sp").read_text())
+
+
+# --------------------------------------------------------------------------
+# the calibration solve
+# --------------------------------------------------------------------------
+
+class TestCalibrationSolve(unittest.TestCase):
+
+    def test_the_solve_is_run_shs_secant_with_its_clamp(self):
+        # v0 + (ft - f0)*(v1 - v0)/(f1 - f0): the legacy awk, verbatim.
+        self.assertAlmostEqual(vpre.solve(1.7999, 84.4861e6, 2.0499, 95.1196e6, 100e6), 2.16464, places=4)
+        self.assertAlmostEqual(vpre.solve(0.9845, 99.0e6, 1.2345, 121.0e6, 100e6), 0.995864, places=6)
+        # clamped to settings.sh's KVPRE_LO / KVPRE_HI
+        self.assertEqual(vpre.solve(0.5, 200e6, 0.75, 210e6, 100e6), vpre.KVPRE_LO)
+        self.assertEqual(vpre.solve(2.5, 10e6, 2.75, 11e6, 100e6), vpre.KVPRE_HI)
+
+    def test_a_point_with_no_solution_is_not_a_number_not_a_guess(self):
+        self.assertIsNone(vpre.solve(1.0, float("nan"), 1.25, 90e6, 100e6))
+        self.assertIsNone(vpre.solve(1.0, 90e6, 1.25, float("nan"), 100e6))
+        self.assertIsNone(vpre.solve(1.0, 90e6, 1.25, 90e6, 100e6))
+
+    def test_derive_point_returns_nothing_rather_than_a_prediction(self):
+        point = SimpleNamespace(params={"vpred": "1.0", "fref": "12.5e6"},
+                                measurements={"f_at_v0": 90e6},
+                                get=lambda n, d=None: {"f_at_v0": 90e6}.get(n, d))
+        self.assertEqual(vpre.derive_point(point), {})
+
+    def test_derive_point_rounds_to_the_four_decimals_the_manifests_carry(self):
+        measurements = {"f_at_v0": 84.4861e6, "f_at_v1": 95.1196e6}
+        point = SimpleNamespace(params={"vpred": "1.7999", "fref": "12.5e6"}, measurements=measurements,
+                                get=lambda n, d=None: measurements.get(n, d))
+        out = vpre.derive_point(point)
+        self.assertEqual(out["vctrl_cal"], 2.1646)
+        self.assertAlmostEqual(out["cal_minus_pred"], 0.3647, places=4)
+
+
+# --------------------------------------------------------------------------
+# the steady-state reduction, on the frozen record's own logs
+# --------------------------------------------------------------------------
+
+class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        names = STEADY_NAMES
+        cls.points = [_legacy_point(log, names) for log in _legacy_logs(FROZEN, "f1*_*.log") + _legacy_logs(FROZEN, "f050_*.log")]
+        cls.tables = steady.derive_tables(_run_view(cls.points, _ld_join()))
+        cls.steady = {r["corner_id"]: r for r in _rows(_table(cls.tables, "supply_steady"))}
+
+    def test_every_frozen_log_measured_the_whole_declared_set(self):
+        for point in self.points:
+            missing = [n for n in STEADY_NAMES if n not in point.measurements]
+            self.assertEqual(missing, [], point.corner_id)
+
+    def test_the_grid_is_the_frozen_45_plus_the_split_3(self):
+        hundred = [p for p in self.points if p.params["fref"] == "12.5e6"]
+        self.assertEqual(len(hundred), 45)
+        self.assertEqual(len(self.steady), 45)
+        self.assertEqual(len(_rows(_table(self.tables, "power_split"))), 9)
+
+    def test_every_base_row_reproduces_the_committed_supply_steady_csv(self):
+        committed = _csv(CORNERS / FROZEN / "supply_steady.csv")
+        self.assertEqual(len(committed), 45)
+        columns = ("fout_hz", "fdev_ppm", "ferr", "phi_b_s", "skew_s", "skew_spread_s", "wup_s", "wdn_s",
+                   "nmeas", "vctrl_avg_v", "vctrl_min_v", "vctrl_max_v", "lock_lvl_v", "i_core_a",
+                   "i_vco_a", "i_div_a", "p_tot_w")
+        for row in committed:
+            key = f"f100_{row['bundle']}_{row['temp_c']}c_{float(row['vdd_v']):.2f}v"
+            got = self.steady[key]
+            for column in columns:
+                _assert_close(self, got[column], row[column], msg=f"{key} {column}: {got[column]} vs {row[column]}")
+            self.assertEqual(int(got["band"]), int(row["band"]), key)
+            self.assertEqual(got["window"], "base", key)
+            self.assertEqual(got["tstop"], row["tstop"], key)
+
+    def test_the_frozen_verdict_word_is_the_first_failure_wins_chain_at_the_frozen_threshold(self):
+        """The committed `verdict` column, reproduced -- including the seven
+        rows #394 found carrying PASS over the ratified bound."""
+        committed = _csv(CORNERS / FROZEN / "supply_steady.csv")
+        over_bound_passing = 0
+        for row in committed:
+            key = f"f100_{row['bundle']}_{row['temp_c']}c_{float(row['vdd_v']):.2f}v"
+            got = self.steady[key]
+            self.assertEqual(got["verdict_frozen_phi"], row["verdict"], f"{key}: {got['verdict_frozen_phi']} vs {row['verdict']}")
+            if row["verdict"] == "PASS" and abs(float(row["phi_b_s"])) > 1e-9:
+                over_bound_passing += 1
+            # at the ratified bound the phase check can only get stricter
+            if row["verdict"] == "PASS":
+                self.assertIn(got["verdict"], ("PASS", "FAIL:phi"), key)
+            else:
+                self.assertNotEqual(got["verdict"], "PASS", key)
+        self.assertEqual(over_bound_passing, 7)
+        notes = _table(self.tables, "supply_steady").notes
+        self.assertEqual(notes[1], "10 of 45 base row(s) fail at the frozen records' static-phase threshold")
+        self.assertTrue(notes[0].startswith("17 of 45"), notes[0])
+
+    def test_the_power_split_reproduces_the_committed_table(self):
+        committed = _csv(CORNERS / FROZEN / "power_split.csv")
+        got = _rows(_table(self.tables, "power_split"))
+        self.assertEqual(len(got), len(committed))
+        for want, have in zip(sorted(committed, key=lambda r: (r["vdd_v"], r["domain"])),
+                              sorted(got, key=lambda r: (r["vdd_v"], r["domain"]))):
+            self.assertEqual((have["vdd_v"], have["domain"]), (want["vdd_v"], want["domain"]))
+            for column in ("i_at_100mhz_a", "i_at_50mhz_a", "i_quiescent_a", "i_dynamic_a",
+                           "p_quiescent_w", "p_dynamic_w"):
+                _assert_close(self, have[column], want[column], msg=f"{want['vdd_v']} {want['domain']} {column}")
+
+    def test_budget_two_and_the_window_on_the_frozen_grid(self):
+        rows = _rows(_table(self.tables, "vctrl_window"))
+        self.assertEqual(len(rows), 15)
+        by_cell = {f"{r['bundle']}/{r['temp_c']}C": r for r in rows}
+        # DR-021 / DR-037's reading of this very grid: 9 of 15 cells over the
+        # superseded 0.6 V, none over 1.2 V, worst 0.846 V at ss/-40 C, and a
+        # 53 mV ripple-peak margin at ss/-40 C.
+        self.assertEqual(sum(r["legacy06_over"] == "yes" for r in rows), 9)
+        self.assertEqual(sum(r["budget2_over"] == "yes" for r in rows), 0)
+        self.assertEqual(min(rows, key=lambda r: -float(r["travel_v"]))["bundle"], "ss")
+        self.assertAlmostEqual(float(by_cell["ss/-40C"]["travel_v"]), 0.846, places=3)
+        self.assertAlmostEqual(float(by_cell["ss/-40C"]["margin_mv"]), 53.0, places=0)
+        # against the MEASURED 0.9-2.7 V window nothing leaves it (DR-003 / DR-037);
+        # the frozen record's own "4 of 45" was graded on the superseded 0.9-2.4 V.
+        self.assertEqual(sum(r["inside_window"] == "no" for r in rows), 0)
+        self.assertEqual(_table(self.tables, "vctrl_window").verdict, "pass")
+
+    def test_the_derived_point_measures_match_the_frozen_summary_columns(self):
+        names = STEADY_NAMES
+        for log in _legacy_logs(FROZEN, "f100_typical_27c_*.log"):
+            out = steady.derive_point(_legacy_point(log, names))
+            row = next(r for r in _csv(CORNERS / FROZEN / "supply_steady.csv")
+                       if r["bundle"] == "typical" and r["temp_c"] == "27"
+                       and abs(float(r["vdd_v"]) - float(_header_params(log)["vsup"])) < 1e-9)
+            _assert_close(self, "%.6g" % out["skew_s"], row["skew_s"])
+            _assert_close(self, "%.6g" % out["skew_spread_s"], row["skew_spread_s"])
+            _assert_close(self, "%.6g" % out["p_tot_w"], row["p_tot_w"])
+
+    def test_the_crossing_table_on_the_trimmed_subset_record(self):
+        names = STEADY_NAMES
+        points = []
+        for log in _legacy_logs(FROZEN_TRIMMED, "f100*_*c_*.log"):
+            axes = {"op": "x368"} if log.stem.startswith("f100x_") else {"op": "f100"}
+            points.append(_legacy_point(log, names, axes))
+        rows = _rows(_table(steady.derive_tables(_run_view(points, _ld_join())), "window_crossing"))
+        committed = _csv(CORNERS / FROZEN_TRIMMED / "window_crossing.csv")
+        self.assertEqual(len(rows), 2)
+        for got, want in zip(rows, committed):
+            # each cell's best-resolved row: the trimmed record escalated
+            # typical/-40 C at 3.63 V but ff/27 C only at 2.97 and 3.30 V
+            window = "x368" if got["bundle"] == "typical" else "base"
+            self.assertEqual((got["bundle"], got["temp_c"], got["vdd_v"], str(got["trim_code"]), got["window"]),
+                             (want["bundle"], want["temp_c"], want["vdd_v"], want["trim_code"], window))
+            for column in ("phi_b_ns", "dphi_win_ns", "lock_lvl_v", "lock_asserted",
+                           "in_loop_window_vs_offset", "twin_r_ns", "twin_f_ns", "dr013_crossed",
+                           "dr013_window_ns", "dr013_offset_ns", "verdict"):
+                if column.endswith("_ns") or column in ("lock_lvl_v",):
+                    _assert_close(self, got[column], want[column], msg=column)
+                else:
+                    self.assertEqual(got[column], want[column], column)
+
+
+# --------------------------------------------------------------------------
+# the step/ramp trace reduction, against the awk it ports
+# --------------------------------------------------------------------------
+
+class TestDynTraceReduction(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "supply_transient_full.csv"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _synthetic(self) -> None:
+        """A 12.5 MHz REF and an FB lagging it by a phi(t) that ramps from 1 to
+        3 ns, sampled every 100 ps, with slow control / flag / rail vectors."""
+        fref, fstep = 12.5e6, 100e-12
+        with self.path.open("w") as handle:
+            t = 0.0
+            while t < 6.0e-6:
+                phi = 1e-9 + 2e-9 * min(t / 3e-6, 1.0)
+                ref = 1.65 * (1.0 + _square(t, fref, 0.0))
+                fb = 1.65 * (1.0 + _square(t, fref, phi))
+                handle.write(_wr(t, 1.5 + 0.1 * t / 6e-6, 3.3 if t > 2e-6 else 0.05,
+                                 3.3 + 0.3 * (t > 1e-6), fb, ref))
+                t += fstep
+
+    def test_phase_trace_is_phase_trace_awk(self):
+        self._synthetic()
+        awk = subprocess.run(["awk", "-v", "vth=1.65", "-v", "halfT=4e-8", "-f",
+                              str(TB / "phase_trace.awk"), str(self.path)],
+                             capture_output=True, text=True, check=True).stdout
+        want = [tuple(float(x) for x in line.split(",")) for line in awk.splitlines()]
+        got = dyn.reduce_trace(self.path, 1.65, 4e-8, 6.0e-6)["phase"]
+        self.assertEqual(len(got), len(want))
+        self.assertGreater(len(got), 50)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g[0], w[0], delta=1e-15)
+            self.assertAlmostEqual(g[1], w[1], delta=1e-6)
+            self.assertAlmostEqual(g[2], w[2], delta=abs(w[2]) * 1e-5)  # awk prints %.6g
+            self.assertAlmostEqual(g[3], w[3], delta=abs(w[3]) * 1e-5)
+            self.assertAlmostEqual(g[4], w[4], delta=abs(w[4]) * 1e-5)
+
+    def test_the_decimation_is_run_shs_nearest_sample_every_20ns(self):
+        self._synthetic()
+        awk = subprocess.run(["awk", "-v", "d=20e-9",
+                              '/^[ \\t]*[-0-9]/ { t = $1 + 0; if (t + 1e-15 >= next_t) { print $1; next_t = t + d } }',
+                              str(self.path)], capture_output=True, text=True, check=True).stdout
+        want = [float(x) for x in awk.split()]
+        got = [row[0] for row in dyn.reduce_trace(self.path, 1.65, 4e-8, 6.0e-6)["decimated"]]
+        self.assertEqual(got, want)
+        self.assertEqual(len(got), 300)
+
+    def test_the_reassert_time_is_measured_after_the_edge_and_held(self):
+        trace = {"decimated": [(0.0, 1.0, 3.3, 3.3, 0.0), (1.0e-6, 1.0, 3.3, 3.63, 0.0),
+                               (2.0e-6, 1.0, 0.0, 3.63, 0.0), (3.0e-6, 1.0, 3.0, 3.63, 0.0),
+                               (4.0e-6, 1.0, 0.1, 3.63, 0.0), (5.0e-6, 1.0, 3.6, 3.63, 0.0),
+                               (6.0e-6, 1.0, 3.6, 3.63, 0.0)]}
+        # 0.9 * v_hi = 3.267: first held from 5 us, i.e. 4.3 us after the 0.7 us edge end.
+        self.assertAlmostEqual(dyn.reassert_time(trace, 3.267, 0.7e-6), 4.3e-6)
+        trace["decimated"][-1] = (6.0e-6, 1.0, 0.0, 3.63, 0.0)
+        self.assertIsNone(dyn.reassert_time(trace, 3.267, 0.7e-6))
+
+    def test_the_row_verdict_grades_the_high_plateau_first(self):
+        self.assertEqual(dyn.row_verdict({"ferr_hi": 1e-4, "ferr_end": -2e-4}), "stays-locked")
+        self.assertEqual(dyn.row_verdict({"ferr_hi": 3.5e-3, "ferr_end": -2e-4}), "high-plateau-unsettled")
+        self.assertEqual(dyn.row_verdict({"ferr_hi": 1e-4, "ferr_end": 1.7e-3}), "end-plateau-unsettled")
+        self.assertEqual(dyn.row_verdict({"ferr_end": 1e-4}), "high-plateau-unsettled")
+
+    def test_the_frozen_dyn_plateau_readings_are_what_the_verdict_reads(self):
+        """The frozen record's own numbers through the ported grading: all
+        three corners miss the high plateau at the default hold, all three
+        resolve it at the escalation, and ss/-40 C still misses the end."""
+        names = DYN_NAMES
+        verdicts = {}
+        for prefix, prof in DYN_LOGS.items():
+            for log in _legacy_logs(FROZEN, f"{prefix}_*.log"):
+                verdicts[(log.stem.split("_")[1], prof)] = dyn.row_verdict(
+                    parse_measurements(log.read_text(errors="replace"), list(names)))
+        self.assertEqual({p: verdicts[("typical", p)] for p in ("dflt", "xhi", "xend")},
+                         {"dflt": "high-plateau-unsettled", "xhi": "end-plateau-unsettled", "xend": "stays-locked"})
+        self.assertEqual({p: verdicts[("ff", p)] for p in ("dflt", "xhi", "xend")},
+                         {"dflt": "high-plateau-unsettled", "xhi": "end-plateau-unsettled", "xend": "stays-locked"})
+        self.assertEqual({p: verdicts[("ss", p)] for p in ("dflt", "xhi", "xend")},
+                         {"dflt": "high-plateau-unsettled", "xhi": "end-plateau-unsettled", "xend": "end-plateau-unsettled"})
+
+    def test_a_point_without_its_trace_is_missing_not_empty(self):
+        point = SimpleNamespace(corner_id="x", params={}, measurements={},
+                                raw=lambda name: SimpleNamespace(exists=lambda: False))
+        self.assertEqual(dyn.derive_point(point), {})
+        self.assertIsNone(dyn._reduce_point(point))
+
+
+def _wr(t: float, vctrl: float, lock: float, vdd: float, fb: float, ref: float) -> str:
+    """One `wrdata ... v(vctrl) v(lock) v(vdd) v(fb) v(ref)` line: a (t, value)
+    pair per vector."""
+    return "%.9e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e\n" % (
+        t, vctrl, t, lock, t, vdd, t, fb, t, ref)
+
+
+def _square(t: float, f: float, delay: float) -> float:
+    """+1 for the first half of each period, -1 for the second."""
+    return 1.0 if ((t - delay) * f) % 1.0 < 0.5 else -1.0
+
+
+if __name__ == "__main__":
+    unittest.main()
