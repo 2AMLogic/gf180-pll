@@ -1,0 +1,54 @@
+# per-corner shift of the sampled phase against the ideal reference -- 45 corner(s) checked, 1 FAILED; largest shift 5.198e-10 s against the 1 ns static-phase bound
+# d_ref_ideal_s: the reference-path set delay at the ideal waveform (s) -- the anchor every shift in this row is measured against
+# shift_*_s: d_ref(variant) - d_ref(ideal) at this corner (s).  A positive shift means the phase detector acted on the reference LATER than it would have with the ideal pulse, which moves the locked loop's reference-to-output phase by the same amount.
+# dfb_dev_max_s: the largest |d_fb(variant) - d_fb(ideal)| at this corner (s).  FB is driven identically at every point, so this is the experiment's own control and is graded on the same bound the duty claim is.
+# vth_off_v: the effective switching threshold of the REF input path, measured from mid-rail (V), extracted from the ideal / 5 ns-edge slope pair.  Positive = trips above VDD/2, so a slower edge arrives later.
+# vth_model_resid_s: measured d_ref(worst) minus the value that two-parameter model predicts at the worst point's own slope (s).  This is a CHECK of the extraction against a third, independent slope at reduced levels -- not a fit residual.
+# dtdv_worst_s_per_v: 1 / slope at the worst legal reference waveform (s/V) -- the AM-to-PM coefficient an integrating system needs to turn its own reference's amplitude noise into a sampling-instant displacement.  This is the input side of the reference-source-quality exclusion; the output-referred jitter number it does not replace is named in that row's owner.
+# verdict: pass iff every shift is within the 1 ns static-phase bound of spec/pll.md's Lock criterion, AND the two duty shifts are within 1 % of d_ref (the falsifiable form of the duty row's rising-edge-only argument, floored at the deck's 5 ps crossing resolution), AND the d_fb control did not move by more than that same bound
+corner,d_ref_ideal_s,shift_levels_s,shift_edge5ns_s,shift_duty30_s,shift_duty70_s,shift_worst_s,dfb_dev_max_s,vth_off_v,vth_model_resid_s,dtdv_worst_s_per_v,verdict
+ff/-40C/2.97V,2.60468e-10,7.748e-12,-3.5641e-11,0,0,-1.41092e-10,3.34e-13,-0.01750,-8.09049e-11,3.5073e-09,pass
+ff/-40C/3.30V,2.38546e-10,7.83e-12,-2.9679e-11,0,0,-1.2664e-10,1.72e-13,-0.01619,-7.65209e-11,3.15657e-09,pass
+ff/-40C/3.63V,2.22756e-10,7.999e-12,-1.9662e-11,0,0,-1.06937e-10,1.27e-13,-0.01180,-7.37337e-11,2.86961e-09,pass
+ff/27C/2.97V,2.99175e-10,8.891e-12,-1.777e-12,0,0,-9.1457e-11,1.66e-13,-0.00087,-8.84562e-11,3.5073e-09,pass
+ff/27C/3.30V,2.7384e-10,8.5e-12,8.77e-13,0,0,-8.1979e-11,1.13e-13,0.00048,-8.346e-11,3.15657e-09,pass
+ff/27C/3.63V,2.55309e-10,8.141e-12,6.79e-12,0,0,-6.8012e-11,2.42e-13,0.00407,-7.94783e-11,2.86961e-09,pass
+ff/125C/2.97V,3.52078e-10,1.0618e-11,6.0623e-11,0,0,8.868e-12,2.89e-13,0.02976,-9.35064e-11,3.5073e-09,pass
+ff/125C/3.30V,3.22121e-10,9.911e-12,6.1583e-11,0,0,1.559e-11,2.7e-13,0.03359,-8.84055e-11,3.15657e-09,pass
+ff/125C/3.63V,2.98983e-10,9.942e-12,6.5257e-11,0,0,2.6249e-11,3.23e-13,0.03915,-8.39508e-11,2.86961e-09,pass
+fs/-40C/2.97V,3.13791e-10,4.174e-12,-2.53788e-10,0,0,-5.19827e-10,3.53e-13,-0.12459,-9.12539e-11,3.5073e-09,pass
+fs/-40C/3.30V,2.82157e-10,3.557e-12,-2.46409e-10,0,0,-5.00852e-10,4.6e-13,-0.13440,-8.47397e-11,3.15657e-09,pass
+fs/-40C/3.63V,2.59172e-10,3.516e-12,-2.33148e-10,0,0,-4.7451e-10,2.87e-13,-0.13989,-8.07918e-11,2.86961e-09,pass
+fs/27C/2.97V,3.60843e-10,5.532e-12,-2.24587e-10,0,0,-4.7753e-10,6.84e-13,-0.11025,-9.82688e-11,3.5073e-09,pass
+fs/27C/3.30V,3.24547e-10,4.607e-12,-2.17965e-10,0,0,-4.59932e-10,1.58e-13,-0.11889,-9.18534e-11,3.15657e-09,pass
+fs/27C/3.63V,2.97915e-10,4.302e-12,-2.07142e-10,0,0,-4.36874e-10,2.67e-13,-0.12429,-8.70722e-11,2.86961e-09,pass
+fs/125C/2.97V,4.24459e-10,6.852e-12,-1.73575e-10,0,0,-3.97943e-10,4.35e-13,-0.08521,-1.04826e-10,3.5073e-09,pass
+fs/125C/3.30V,3.82126e-10,,-1.6524e-10,0,0,,1.6e-14,-0.09013,,,FAIL
+fs/125C/3.63V,3.50375e-10,5.789e-12,-1.54523e-10,0,0,-3.54729e-10,7.71e-13,-0.09271,-9.37848e-11,2.86961e-09,pass
+sf/-40C/2.97V,3.05459e-10,1.3917e-11,2.14172e-10,0,0,2.71223e-10,3.41e-13,0.10514,-9.04504e-11,3.5073e-09,pass
+sf/-40C/3.30V,2.77878e-10,1.3412e-11,2.05974e-10,0,0,2.63601e-10,3.59e-13,0.11235,-8.42284e-11,3.15657e-09,pass
+sf/-40C/3.63V,2.58226e-10,1.276e-11,2.05722e-10,0,0,2.67165e-10,3.64e-13,0.12343,-8.02388e-11,2.86961e-09,pass
+sf/27C/2.97V,3.49902e-10,1.619e-11,2.58074e-10,0,0,3.38915e-10,3.91e-13,0.12669,-9.68959e-11,3.5073e-09,pass
+sf/27C/3.30V,3.18441e-10,1.4532e-11,2.46971e-10,0,0,3.26189e-10,4.03e-13,0.13471,-9.08722e-11,3.15657e-09,pass
+sf/27C/3.63V,2.95155e-10,1.3639e-11,2.4299e-10,0,0,3.24695e-10,4.41e-13,0.14579,-8.56435e-11,2.86961e-09,pass
+sf/125C/2.97V,4.11643e-10,1.8548e-11,3.31543e-10,0,0,4.56937e-10,4.55e-13,0.16276,-1.02941e-10,3.5073e-09,pass
+sf/125C/3.30V,3.74394e-10,1.6661e-11,3.19473e-10,0,0,4.42425e-10,5.14e-13,0.17426,-9.70707e-11,3.15657e-09,pass
+sf/125C/3.63V,3.46013e-10,1.6417e-11,3.13305e-10,0,0,4.36307e-10,4.74e-13,0.18798,-9.27728e-11,2.86961e-09,pass
+ss/-40C/2.97V,3.69502e-10,1.2254e-11,7.419e-12,0,0,-9.5147e-11,3.87e-13,0.00364,-1.07676e-10,3.5073e-09,pass
+ss/-40C/3.30V,3.30923e-10,9.917e-12,-4.728e-12,0,0,-1.05582e-10,3.51e-13,-0.00258,-9.75978e-11,3.15657e-09,pass
+ss/-40C/3.63V,3.0257e-10,9.318e-12,-3.887e-12,0,0,-9.87e-11,3.6e-13,-0.00233,-9.2136e-11,2.86961e-09,pass
+ss/27C/2.97V,4.23994e-10,1.4074e-11,4.5288e-11,0,0,-3.7478e-11,2.39e-13,0.02223,-1.13956e-10,3.5073e-09,pass
+ss/27C/3.30V,3.79369e-10,1.1671e-11,3.4191e-11,0,0,-4.7325e-11,1.56e-13,0.01865,-1.05064e-10,3.15657e-09,pass
+ss/27C/3.63V,3.47027e-10,1.0462e-11,3.2549e-11,0,0,-4.4041e-11,1.53e-13,0.01953,-9.90067e-11,2.86961e-09,pass
+ss/125C/2.97V,4.97774e-10,1.654e-11,1.07387e-10,0,0,6.0616e-11,4.91e-13,0.05272,-1.20729e-10,3.5073e-09,pass
+ss/125C/3.30V,4.46156e-10,1.4093e-11,9.9342e-11,0,0,5.5675e-11,4.88e-13,0.05419,-1.12084e-10,3.15657e-09,pass
+ss/125C/3.63V,4.07724e-10,1.2588e-11,9.8158e-11,0,0,5.9519e-11,4.66e-13,0.05889,-1.06241e-10,2.86961e-09,pass
+typical/-40C/2.97V,3.07051e-10,9.431e-12,-2.1093e-11,0,0,-1.27518e-10,2.58e-13,-0.01035,-9.18981e-11,3.5073e-09,pass
+typical/-40C/3.30V,2.77907e-10,8.227e-12,-2.1519e-11,0,0,-1.21777e-10,5.13e-13,-0.01174,-8.54378e-11,3.15657e-09,pass
+typical/-40C/3.63V,2.5676e-10,8.052e-12,-1.4777e-11,0,0,-1.06978e-10,1.04e-13,-0.00887,-8.2024e-11,2.86961e-09,pass
+typical/27C/2.97V,3.52747e-10,1.0276e-11,1.5992e-11,0,0,-7.3069e-11,2.37e-13,0.00785,-1.00075e-10,3.5073e-09,pass
+typical/27C/3.30V,3.18992e-10,9.699e-12,1.3925e-11,0,0,-7.0602e-11,1.72e-13,0.00760,-9.41172e-11,3.15657e-09,pass
+typical/27C/3.63V,2.94289e-10,9.314e-12,1.7499e-11,0,0,-5.9971e-11,1.72e-13,0.01050,-8.95217e-11,2.86961e-09,pass
+typical/125C/2.97V,4.15144e-10,1.2221e-11,7.9261e-11,0,0,2.8019e-11,3.47e-13,0.03891,-1.05829e-10,3.5073e-09,pass
+typical/125C/3.30V,3.75885e-10,1.1183e-11,7.7185e-11,0,0,3.068e-11,3.54e-13,0.04210,-9.96627e-11,3.15657e-09,pass
+typical/125C/3.63V,3.4606e-10,1.0871e-11,7.9441e-11,0,0,3.9368e-11,3.72e-13,0.04766,-9.47844e-11,2.86961e-09,pass

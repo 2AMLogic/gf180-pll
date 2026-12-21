@@ -9,6 +9,10 @@
 - **Revises**: DR-028 (Decisions 1, 3 and 5, in part), DR-035 (Decision 4, whose
   prerequisite is now met for the probe). Neither is rewritten; DR-028's status
   line carries a pointer to this record.
+- **Revised in part by**: DR-045 (2026-12-21) — the executor has since moved to
+  ngspice-47; Decision 3's relaxation is re-established on that build from its
+  own six-point overlap, and Decisions 4 and 5 are discharged by record
+  `20261221-053627-de47ed5`. The text below is unchanged.
 
 ## Context
 

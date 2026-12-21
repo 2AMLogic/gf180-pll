@@ -6,6 +6,11 @@
   `proposed` until that approval and merge.
 - **Date**: 2026-09-25
 - **Decided by**: Builder agent, issue #499
+- **Amended by**: DR-045 (2026-12-21) — the three electrical lines this record
+  left **budget** are measured over the full grid (record `20261221-053627-de47ed5`), and the
+  ideal-reference premise Amendment A2 narrowed is re-argued for
+  `sim/reference-input-contract`, which now holds that record. The text below
+  is unchanged.
 
 ## Context
 

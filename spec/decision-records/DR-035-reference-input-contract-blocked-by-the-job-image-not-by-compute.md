@@ -6,6 +6,9 @@
   `proposed` until that approval and merge.
 - **Date**: 2026-10-02
 - **Decided by**: Builder agent, issue #499
+- **Completed by**: DR-045 (2026-12-21) — the grid Decisions 2, 4 and 6 leave
+  owed is run in full: record `20261221-053627-de47ed5`, 288 of 288 points, on the
+  executor's ngspice-47. The text below is unchanged.
 
 ## Context
 

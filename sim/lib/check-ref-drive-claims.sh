@@ -338,6 +338,18 @@ REARGUED = {
         "spec/decision-records/"
         "DR-029-ref-phase-step-bisection-measures-the-wrong-quantity.md"
     ),
+    # #680: this campaign drives REF to each stated boundary of the Reference
+    # input contract on purpose -- it exists to measure the three electrical
+    # lines every other deck holds at their ideal values. It reports no
+    # jitter number and no spur number: set delays, pulse widths, per-cycle
+    # charge at an open loop's detector, a detector gain and an input-side
+    # AM-to-PM coefficient, graded against a phase bound. DR-045 re-argues
+    # the ideal-reference premise for it on those grounds and records the
+    # measured contract.
+    "reference-input-contract": (
+        "spec/decision-records/"
+        "DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md"
+    ),
 }
 
 #: A decision record short enough to be a placeholder is not a re-argument.
