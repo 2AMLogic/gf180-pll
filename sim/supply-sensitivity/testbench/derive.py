@@ -146,7 +146,8 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
     out, fails_now, fails_frozen = [], 0, 0
     for r in sorted(hundred, key=lambda r: (r["window"], r["bundle"], r["temp"], r["vdd"])):
         fn = nominal.get((r["bundle"], r["temp"]))
-        dev = (r["fout"] - fn) / fn * 1e6 if fn else None
+        # Keep the threshold inputs at full precision for independent ledger grading.
+        dev = str((r["fout"] - fn) / fn * 1e6) if fn else "nan"
         skews = r["skews"]
         sk = _mean(skews)
         spread = (max(skews) - min(skews)) if None not in skews else None
@@ -157,11 +158,11 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
         out.append((
             r["corner_id"], r["bundle"], "%g" % r["temp"], "%.2f" % r["vdd"], r["band"], r["trim"],
             "%.4f" % r["vctrl0"], r["window"], r["tstop"],
-            str(r["fout"]), _f(dev, "%.4g"), _f(r["ferr"], "%.4g"), _f(r["phi_b"], "%.6g"),
+            str(r["fout"]), dev, _f(r["ferr"], "%.4g"), _f(r["phi_b"], "%.6g"),
             _f(sk, "%.6g"), _f(spread, "%.6g"), _f(r["wup"], "%.6g"), _f(r["wdn"], "%.6g"),
             _f(r["nmeas"], "%.6g"), _f(r["vctrl_avg"], "%.4g"), _f(r["vctrl_min"], "%.4g"),
             _f(r["vctrl_max"], "%.4g"), _f(r["lock_lvl"], "%.4g"), _f(r["i_core"], "%.6g"),
-            _f(r["i_vco"], "%.6g"), _f(r["i_div"], "%.6g"), _f(r["p_tot_w"], "%.6g"),
+            _f(r["i_vco"], "%.6g"), _f(r["i_div"], "%.6g"), str(r["p_tot_w"]),
             now, frozen, _f(abs(r["ferr"]) * (r["tb"] - r["ta"]) * 1e9, "%.4g"),
         ))
     base = sum(1 for r in hundred if r["window"] == "base")
@@ -226,7 +227,7 @@ def vctrl_window_table(rows: list[dict], expected_cells: set[tuple]) -> DerivedT
             "yes" if span > ACC_BUDGET2_V else "no",
             "yes" if span > ACC_BUDGET2_LEGACY_V else "no",
             _f(vmin, "%.4g"), _f(vmax, "%.4g"), "yes" if inside else "no", _f(margin * 1e3, "%.1f"),
-            _f((hi["fout"] - mid["fout"]) / mid["fout"] * 1e6, "%.4g") if mid else "",
+            str((hi["fout"] - mid["fout"]) / mid["fout"] * 1e6) if mid else "",
         ))
     return DerivedTable(
         name="vctrl_window",

@@ -56,6 +56,7 @@ PLATEAU = (
     "i_core_end", "i_vco_end", "i_div_end",
 )
 PROBES = tuple(f"phi{i:02d}" for i in range(1, 13))
+WINDOW_FIELDS = ("tstop", "t_step", "t_edge", "t_ramp", "t_rend") + tuple(f"p{i}" for i in range(1, 13))
 
 _cache: dict[str, tuple[tuple, dict | None]] = {}
 
@@ -235,8 +236,8 @@ def supply_dynamic_table(run) -> DerivedTable:
         best_row = best[(row["bundle"], row["temp"])] is row
         out.append(tuple(
             [row["point"].corner_id, row["bundle"], "%g" % row["temp"], row["prof"], row["rank"],
-             "%.4f" % float(p["vctrl0"]), _c.band_of(p), _c.trim_of(p),
-             p["tstop"], p["t_ramp"], p["t_rend"], p["p7"], p["p8"], p["p11"], p["p12"]]
+             "%.4f" % float(p["vctrl0"]), _c.band_of(p), _c.trim_of(p)]
+            + [p[k] for k in WINDOW_FIELDS]
             + [_f(m.get(k)) for k in PROBES + PLATEAU]
             + [_f(m.get("fout_lo_rel"), "%.4g"), _f(m.get("fout_hi_rel"), "%.4g"),
                _f(m.get("fout_end_rel"), "%.4g"),
@@ -264,8 +265,8 @@ def supply_dynamic_table(run) -> DerivedTable:
             "it never did). The campaign verdict is FAIL if any corner is not stays-locked at "
             "its longest hold."
         ),
-        columns=(("corner_id", "bundle", "temp_c", "prof", "rank", "vctrl0_v", "band", "trim_code",
-                  "tstop", "t_ramp", "t_rend", "p7", "p8", "p11", "p12") + PROBES + PLATEAU
+        columns=(("corner_id", "bundle", "temp_c", "prof", "rank", "vctrl0_v", "band", "trim_code")
+                 + WINDOW_FIELDS + PROBES + PLATEAU
                  + ("fout_lo_rel", "fout_hi_rel", "fout_end_rel", "lock_last_avg", "phi_last_ns",
                     "lock_reassert_s", "n_trace_cycles", "row_verdict", "best_row",
                     "flag_hi_asserted", "criterion3_verdict")),

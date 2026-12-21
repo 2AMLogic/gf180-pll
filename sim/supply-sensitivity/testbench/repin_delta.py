@@ -59,11 +59,14 @@ LD_RAW = SIM / "lock-detector" / "corners" / "20260919-002812-1b12179" / "raw_me
 VERDICT_PAIR = ("verdict_frozen_phi", "verdict_frozen_phi")
 TODAY_PAIR = ("verdict", "verdict")
 
+POWER_LIMIT_W = campaign.ACC_PWR_MW / 1000
+FDEV_LIMIT = f"min=-{campaign.ACC_FDEV_PPM}, max={campaign.ACC_FDEV_PPM} ppm"
+
 #: measurement -> (group, stated limit or None). Limits are the campaign's own
 #: (settings.sh); the static-phase bound is quoted at both readings.
 STEADY_MEASURES = (
     ("fout_hz", "lock", "min=99.9e6, max=100.1e6 (abs(ferr_out) <= 1e-3)"),
-    ("fdev_ppm", "lock", None),
+    ("fdev_ppm", "lock", FDEV_LIMIT),
     ("ferr", "lock", "min=-1e-3, max=1e-3"),
     ("phi_b_s", "lock", "min=-1e-9, max=1e-9 (frozen: +-1.6e-9)"),
     ("nmeas", "lock", "min=7.99, max=8.01"),
@@ -78,7 +81,7 @@ STEADY_MEASURES = (
     ("i_core_a", "power", None),
     ("i_vco_a", "power", None),
     ("i_div_a", "power", None),
-    ("p_tot_w", "power", "max=5e-3"),
+    ("p_tot_w", "power", f"max={POWER_LIMIT_W:g} W ({campaign.ACC_PWR_MW:g} mW draft target)"),
 )
 SPLIT_MEASURES = ("i_at_100mhz_a", "i_at_50mhz_a", "i_quiescent_a", "i_dynamic_a",
                   "p_quiescent_w", "p_dynamic_w")
@@ -86,8 +89,7 @@ TRIMMED_MEASURES = tuple((name, group, "min=-1e-9, max=1e-9" if name == "phi_b_s
                          for name, group, limit in STEADY_MEASURES)
 WINDOW_MEASURES = (("travel_v", "max=1.2 (Budget 2, DR-037; superseded 0.6 reported)"),
                    ("dvctrl_dvdd", None), ("ripple_min_v", None), ("ripple_max_v", None),
-                   ("margin_mv", None), ("fdev_hi_ppm", None))
-DYN_WINDOW_FIELDS = ("tstop", "t_ramp", "t_rend", "p7", "p8", "p11", "p12")
+                   ("margin_mv", None), ("fdev_hi_ppm", FDEV_LIMIT))
 DYN_MEASURES = tuple(
     [(f"phi{i:02d}", None) for i in range(1, 13)]
     + [("ferr_lo", "min=-1e-3, max=1e-3"), ("ferr_hi", "min=-1e-3, max=1e-3"),
@@ -164,7 +166,7 @@ def trimmed_deviations(rows: list[dict]) -> list[dict]:
     adjusted = []
     for row in rows:
         ref = nominal.get((row["bundle"], row["temp_c"]))
-        ppm = "%.4g" % ((float(row["fout_hz"]) - ref) / ref * 1e6) if ref else "nan"
+        ppm = str((float(row["fout_hz"]) - ref) / ref * 1e6) if ref else "nan"
         adjusted.append(dict(row, fdev_ppm=ppm))
     return adjusted
 
@@ -193,7 +195,7 @@ def legacy_dyn_rows() -> dict[tuple[str, str], dict]:
             key = (_bundle_of(text), "%g" % int(float(params["sim_temp"])))
             row = parse_measurements(text, list(names))
             row.update({"prof": prof, "vctrl0_v": params["vctrl0"],
-                        **{name: params[name] for name in DYN_WINDOW_FIELDS}})
+                        **{name: params[name] for name in dyn.WINDOW_FIELDS}})
             row["row_verdict"] = dyn.row_verdict(row)
             out.setdefault(key, {})[prof] = row
     return out
@@ -298,6 +300,24 @@ def steady_side(rows, window: str = "base") -> dict[tuple, dict]:
     return {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in rows if r.get("window", "base") == window}
 
 
+def steady_limit_crossings(old: dict, new: dict) -> list[dict]:
+    """Grade power and nominal-rail frequency deviation independently of lock."""
+    crossings = []
+    for key in sorted(old.keys() & new.keys()):
+        for name, limit in (("p_tot_w", POWER_LIMIT_W), ("fdev_ppm", campaign.ACC_FDEV_PPM)):
+            before, after = _num(old[key].get(name)), _num(new[key].get(name))
+            if before is None or after is None:
+                continue
+            # Total power is nonnegative. Supply-relative deviation is signed.
+            was_over, is_over = abs(before) > limit, abs(after) > limit
+            if was_over != is_over:
+                crossings.append({"corner": key_label(key), "measurement": name,
+                                  "old": before, "new": after,
+                                  "old_verdict": "FAIL" if was_over else "PASS",
+                                  "new_verdict": "FAIL" if is_over else "PASS"})
+    return crossings
+
+
 def dyn_side(rows) -> dict[tuple, dict]:
     """Each corner's best-resolved row, keyed (bundle, temp)."""
     return {(r["bundle"], r["temp_c"]): r for r in rows if r["best_row"] == "yes"}
@@ -308,7 +328,8 @@ def dyn_window(row: dict | None) -> dict | None:
     if row is None:
         return None
     return {"prof": row["prof"],
-            **{name: "%.12g" % (dyn.seconds(row[name]) * 1e6) for name in DYN_WINDOW_FIELDS}}
+            **{name: "%.12g" % (dyn.seconds(row[name]) * 1e6) if row.get(name) else "missing"
+               for name in dyn.WINDOW_FIELDS}}
 
 
 def settled_violations(rows: dict[tuple, dict]) -> list[tuple]:
@@ -364,6 +385,7 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
 
     out = {"steady_id": steady_id, "dyn_id": dyn_id, "cal_id": cal_id}
     out["steady"] = compare(old_steady, new_base, STEADY_MEASURES, "steady")
+    out["steady"]["limit_crossings"] = steady_limit_crossings(old_steady, new_base)
     out["flips_frozen"] = verdict_flips(old_steady, new_base, *VERDICT_PAIR, "verdict")
     out["flips_today"] = verdict_flips(old_steady, new_base, *TODAY_PAIR)
     out["fail_counts"] = {
@@ -392,6 +414,7 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     out["window_old"] = window_summary(frozen["vctrl_window"])
     out["window_new"] = window_summary(new["vctrl_window"])
     out["trimmed"] = compare(old_trim, new_trim, TRIMMED_MEASURES, "0f91a9b")
+    out["trimmed"]["limit_crossings"] = steady_limit_crossings(old_trim, new_trim)
     out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *TODAY_PAIR)
     # Criterion 3 is read at the longest hold on each side. A comparison
     # at different profiles or different windows is not a measurement delta.
@@ -456,6 +479,17 @@ def markdown(data: dict) -> str:
         out.append("")
         out += _table(data[name])
         out.append("")
+        if "limit_crossings" in data[name]:
+            out.extend(("**Power and supply-relative frequency limit crossings**", ""))
+            if data[name]["limit_crossings"]:
+                out.extend(("| corner | measurement | old | new | old verdict | new verdict |",
+                            "|---|---|---|---|---|---|"))
+                for crossing in data[name]["limit_crossings"]:
+                    out.append("| `{corner}` | `{measurement}` | {old} | {new} | "
+                               "{old_verdict} | {new_verdict} |".format(**crossing))
+            else:
+                out.append("None.")
+            out.append("")
     for name, title, show_today in (
         ("flips_frozen", "Steady-state verdict flips at the frozen phase bound", True),
         ("flips_today", "Steady-state verdict flips at the ratified phase bound", False),

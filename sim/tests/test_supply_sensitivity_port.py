@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -26,11 +27,14 @@ from unittest.mock import patch
 
 SIM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM))
+sys.path.insert(0, str(SIM / "tests"))
 
+from harness import artifacts  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.cli import _adopt_stored_points, build_derived_tables  # noqa: E402
 from harness.derived import DerivedSpec, JoinTable, load_module  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
+from test_artifact_manifests import MERGE_KLT  # noqa: E402
 
 EXP = SIM / "supply-sensitivity"
 TB = EXP / "testbench"
@@ -812,6 +816,56 @@ class TestLedgerComparisonTool(unittest.TestCase):
         self.assertIn("| `typical_27c` | no | yes |", md)
         self.assertIn("| `ff_27c_3.63v (base)` | confirmed | moved |", md)
 
+    def test_changed_or_unrecorded_probe_time_excludes_the_dynamic_corner(self):
+        points = [_legacy_point(log, DYN_NAMES, {"prof": "xend"}) for log in _legacy_logs(FROZEN, "dynend_*.log")]
+        changed = next(p for p in points if p.corner == "typical")
+        changed.params["p1"] = "3u"
+        changed.measurements["ferr_lo"] = 0.002
+        with patch.object(dyn, "_reduce_point", return_value={"phase": []}):
+            rows = _rows(dyn.supply_dynamic_table(_run_view(points)))
+        for row, point in zip(rows, sorted(points, key=lambda p: p.corner)):
+            for name in ("t_step", "t_edge", *(f"p{i}" for i in range(1, 13))):
+                self.assertEqual(row[name], point.params[name])
+                self.assertNotEqual(repin.dyn_window(row), repin.dyn_window(dict(row, **{name: "123u"})))
+        older_row = next(row for row in rows if row["bundle"] == "ff")
+        del older_row["p9"]
+        with patch.object(repin, "new_tables", side_effect=[repin.legacy_tables(), {"supply_dynamic": rows}]):
+            data = repin.build("steady", "dynamic", "cal")
+        self.assertEqual(data["dyn"]["n"], 1)
+        self.assertEqual(data["dyn_flips"], [])
+        gaps = {r["corner"]: r for r in data["dyn_missing_comparisons"]}
+        self.assertEqual((gaps["typical_27c"]["old"]["p1"], gaps["typical_27c"]["new"]["p1"]), ("2.4", "3"))
+        self.assertEqual(gaps["ff_125c"]["new"]["p9"], "missing")
+
+    def test_power_and_nominal_rail_deviation_cross_independently_of_lock_verdicts(self):
+        points = [_legacy_point(log, STEADY_NAMES) for log in _legacy_logs(FROZEN, "f*_*.log")]
+        by_id = {p.corner_id: p for p in points}
+        by_id["f100_ff_125c_3.63v"].measurements["i_core"] = -0.002
+        by_id["f100_typical_27c_3.30v"].measurements["fout"] = 99.91e6
+        by_id["f100_typical_27c_3.63v"].measurements["fout"] = 100.09e6
+        new = {t.name: _rows(t) for t in steady.derive_tables(_run_view(points))}
+        with patch.object(repin, "new_tables", side_effect=[new, {"supply_dynamic": []}]):
+            data = repin.build("steady", "dynamic", "cal")
+        self.assertEqual(data["flips_frozen"], [])
+        self.assertEqual(data["flips_today"], [])
+        crossings = {(r["corner"], r["measurement"]): r for r in data["steady"]["limit_crossings"]}
+        for corner, measure in (("ff_125c_3.63v", "p_tot_w"), ("typical_27c_3.63v", "fdev_ppm")):
+            row = crossings[corner, measure]
+            self.assertEqual((row["old_verdict"], row["new_verdict"]), ("PASS", "FAIL"))
+            self.assertIn(f"| `{corner}` | `{measure}` |", repin.markdown(data))
+        self.assertAlmostEqual(crossings["typical_27c_3.63v", "fdev_ppm"]["new"], 1802, delta=1)
+        self.assertIn("min=-1000, max=1000 ppm", repin.markdown(data))
+        self.assertIn("5 mW draft target", repin.markdown(data))
+
+    def test_crossings_back_to_the_inclusive_bounds_and_missing_measurements(self):
+        key = ("ff", "27", "3.63", "x368")
+        over = {key: {"p_tot_w": 0.005000001, "fdev_ppm": -1000.01}}
+        edge = {key: {"p_tot_w": 0.005, "fdev_ppm": -1000}}
+        flips = repin.steady_limit_crossings(over, edge)
+        self.assertEqual([(r["corner"], r["measurement"], r["old_verdict"], r["new_verdict"]) for r in flips],
+                         [("ff_27c_3.63v (x368)", name, "FAIL", "PASS") for name in ("p_tot_w", "fdev_ppm")])
+        self.assertEqual(repin.steady_limit_crossings(over, {key: {"fdev_ppm": "nan"}}), [])
+
     def test_cli_outputs_complete_deltas_and_flips_from_separate_records(self):
         frozen = repin.legacy_tables()
         before = frozen["supply_steady"][0]
@@ -865,7 +919,11 @@ class TestJobProvenance(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.exp = Path(self.tmp.name)
+        self.root = Path(self.tmp.name)
+        self.exp = self.root / "sim" / "supply-sensitivity"
+        manifest_dir = patch.object(artifacts, "MANIFEST_DIR", self.root / "manifests" / "artifacts")
+        manifest_dir.start()
+        self.addCleanup(manifest_dir.stop)
         self._old_exp = provenance.EXP
         provenance.EXP = self.exp
 
@@ -920,24 +978,45 @@ class TestJobProvenance(unittest.TestCase):
         self.assertEqual(row["problem"], "no matching job log")
         self.assertNotEqual(row["committed_log_sha256"], row["job_log_sha256"])
 
-    def test_adopted_phase_requires_matching_job_evidence_before_writing(self):
+    def test_published_fresh_and_adopted_phases_require_matching_worker_logs(self):
         record = "successor"
         pdk = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
         fresh, adopted = "vpre0_typical_27c_3.30v_f100", "vpre1_typical_27c_3.30v_f100"
-        self._job(record, fresh, b"fresh output\n", b"fresh output\n", pdk)
+        fresh_id = self._job(record, fresh, b"fresh output\n", b"fresh output\n", pdk)
         adopted_id = self._job("older-attempt", adopted, b"adopted output\n", None, pdk)
         record_dir = self.exp / "corners" / record
         (record_dir / f"{adopted}.log").write_bytes(b"adopted output\n")
+        (record_dir / "raw_measures.csv").write_text("measurements\n")
+        older_work = self.exp / "work" / "older-attempt"
+        before = provenance.collect(record, (older_work,))
+        # Publish through the end-of-run writer. Only klt's object store is stubbed.
+        writer = self.root / "sim/lib/artifact-put.sh"
+        writer.parent.mkdir()
+        shutil.copy2(artifacts.PUT_SCRIPT, writer)
+        klt = self.root / "klt"
+        klt.write_text(MERGE_KLT)
+        klt.chmod(0o755)
+        with patch.object(artifacts, "STAGE_DIR", self.root / "sim/.artifact-stage"), patch.dict(
+            os.environ, {"PATH": f"{self.root}:{os.environ['PATH']}", "KLT_ARTIFACT_BROKER": "local-fixture"}
+        ):
+            self.assertEqual(artifacts.store(self.exp.name, record, sorted(record_dir.iterdir()), writer), 0)
+        self.assertEqual(list(record_dir.iterdir()), [])
+        self.assertEqual(provenance.collect(record, (older_work,)), before)
         command = ["job_provenance.py", record, "--write"]
         with patch.object(sys, "argv", command):
             self.assertEqual(provenance.main(), 1)
         table = record_dir / "executing-job-provenance.csv"
         self.assertFalse(table.exists())
-        with patch.object(sys, "argv", command + ["--job-work-dir", str(self.exp / "work" / "older-attempt")]):
+        with patch.object(sys, "argv", command + ["--job-work-dir", str(older_work)]):
+            worker_log = older_work / f".batch-{adopted_id}/outputs/ngspice.log"
+            worker_log.write_bytes(b"wrong worker log")
+            self.assertEqual(provenance.main(), 1)
+            self.assertFalse(table.exists())
+            worker_log.write_bytes(b"adopted output\n")
             self.assertEqual(provenance.main(), 0)
         rows = _csv(table)
         self.assertEqual([row["corner_id"] for row in rows], [fresh, adopted])
-        self.assertEqual(rows[1]["job_id"], adopted_id)
+        self.assertEqual([row["job_id"] for row in rows], [fresh_id, adopted_id])
 
     def test_a_job_that_never_ran_is_skipped_and_the_table_is_append_only(self):
         record = "20261221-043939-92957f4"
