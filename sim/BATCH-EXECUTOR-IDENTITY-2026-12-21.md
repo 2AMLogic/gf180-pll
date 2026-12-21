@@ -34,7 +34,8 @@ by tabulating them per job; no value here is read from the submitting host.
 
 ## The pilot (six points, 2026-12-21 05:44:31–05:54:57 UTC)
 
-Run first and deliberately, `--no-write`, 625 s, **6 of 6 converged**:
+Run after the premature first grid submission and before the deliberate
+grid resumption, `--no-write`, 625 s, **6 of 6 converged**:
 
 ```bash
 python3 sim/run_corners.py reference-input-contract \
@@ -45,12 +46,12 @@ python3 sim/run_corners.py reference-input-contract \
 
 | point | job id | execution host | rc | timestep diagnostics | `d_ref` (s) | DR-039 image / DR-035 pin |
 |---|---|---|---|---|---|---|
-| `typical_-40c_2.97v_wedge_p0` | `gf180-pll-sim-typical_-40c_2.97v_wedge_p0-b3f573c3` | `ip-172-31-70-64` | 0 | 0 | 2.859580e-10 | 2.859580e-10 |
-| `typical_-40c_3.30v_wedge_p0` | `gf180-pll-sim-typical_-40c_3.30v_wedge_p0-6098028f` | `ip-172-31-78-93` | 0 | 0 | 2.563880e-10 | 2.563880e-10 |
-| `typical_-40c_3.63v_wedge_p0` | `gf180-pll-sim-typical_-40c_3.63v_wedge_p0-b1db6f45` | `ip-172-31-67-244` | 0 | 0 | 2.419830e-10 | 2.419830e-10 |
-| `ff_-40c_2.97v_wedge_p0` | `gf180-pll-sim-ff_-40c_2.97v_wedge_p0-56e2dde0` | `ip-172-31-44-11` | 0 | 0 | 2.248270e-10 | 2.248270e-10 |
-| `ff_-40c_3.30v_wedge_p0` | `gf180-pll-sim-ff_-40c_3.30v_wedge_p0-d921beeb` | `ip-172-31-47-172` | 0 | 0 | 2.088670e-10 | 2.088670e-10 |
-| `ff_-40c_3.63v_wedge_p0` | `gf180-pll-sim-ff_-40c_3.63v_wedge_p0-badd327b` | `ip-172-31-42-175` | 0 | 0 | 2.030940e-10 | 2.030940e-10 |
+| `typical_-40c_2.97v_wedge_p0` | `gf180-pll-sim-typical_-40c_2.97v_wedge_p0-b3f573c3` | `ip-172-31-70-64` | 0 | 0 | 2.85958e-10 | 2.85958e-10 |
+| `typical_-40c_3.30v_wedge_p0` | `gf180-pll-sim-typical_-40c_3.30v_wedge_p0-6098028f` | `ip-172-31-78-93` | 0 | 0 | 2.56388e-10 | 2.56388e-10 |
+| `typical_-40c_3.63v_wedge_p0` | `gf180-pll-sim-typical_-40c_3.63v_wedge_p0-b1db6f45` | `ip-172-31-67-244` | 0 | 0 | 2.41983e-10 | 2.41983e-10 |
+| `ff_-40c_2.97v_wedge_p0` | `gf180-pll-sim-ff_-40c_2.97v_wedge_p0-56e2dde0` | `ip-172-31-44-11` | 0 | 0 | 2.24827e-10 | 2.24827e-10 |
+| `ff_-40c_3.30v_wedge_p0` | `gf180-pll-sim-ff_-40c_3.30v_wedge_p0-d921beeb` | `ip-172-31-47-172` | 0 | 0 | 2.08867e-10 | 2.08867e-10 |
+| `ff_-40c_3.63v_wedge_p0` | `gf180-pll-sim-ff_-40c_3.63v_wedge_p0-badd327b` | `ip-172-31-42-175` | 0 | 0 | 2.03094e-10 | 2.03094e-10 |
 
 All six jobs reported one identical executor:
 
@@ -64,9 +65,9 @@ All six jobs reported one identical executor:
 | staged `.spiceinit` | `sha256:d6efd5b23e4c9bcb6d97e0516269077b983e81ac453ca7ec74f412cfc0efd385` (DR-040's reference configuration) |
 | active solver | `SPARSE 1.3` |
 
-The `d_ref` column is identical to all seven printed digits to the two
-ngspice-46 columns DR-039 tabulated, which is the overlap DR-045 Decision 3
-rests on.
+The `d_ref` column agrees with the ngspice-46 values DR-039 tabulated
+to the six significant digits printed in the raw ngspice-47 logs. This is
+the overlap DR-045 Decision 3 rests on.
 
 ## The grid (record 20261221-053627-de47ed5)
 
@@ -98,20 +99,20 @@ Accounting, read from the job store after the fact:
   prefix with no ledger record and no `status.json` as settled and does not
   launch it.
 
-The pilot above was then run as the issue requires, and only after it passed
-was the grid resumed **under the same reservation**, `--resume
-20261221-053627-de47ed5`, so the 31 points the two earlier attempts had
-already completed on this executor (15 from the first, 16 from a second
-attempt stopped to enable the artifact store) were replayed through the
-harness's parser and qualification gate instead of re-simulated. The record
+The pilot above passed at 05:54:57 UTC. The second grid attempt began at
+05:56:35 UTC **under the same reservation**, `--resume
+20261221-053627-de47ed5`, and was stopped to enable the artifact store.
+The minting attempt replayed 31 points on this executor (15 collected from
+the first, pre-pilot attempt and 16 from the second, post-pilot attempt)
+through the harness's parser and qualification gate. The record
 therefore carries id `20261221-053627-de47ed5`, whose timestamp is that of the
 premature first attempt, and discloses the replay on its face (`resumed`,
 replayed points marked). Two consequences a reader should know: the replayed
 points' executing hosts are reported `unattributed` by the harness's
 conservative rule, although their `ngspice.host` files are among the 31
-tabulated below and name real instances; and the order of operations the
-issue prescribes — pilot, then grid — was not the order in which the first
-31 points were taken.
+tabulated below and name real instances; and 15 of the 31 replayed points
+were collected before the pilot passed. A total of 18 jobs launched before
+the pilot, including the three that finished uncollected.
 
 ## What this does not establish
 
