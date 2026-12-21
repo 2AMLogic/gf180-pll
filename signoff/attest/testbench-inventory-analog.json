@@ -115,6 +115,18 @@
           "path": "sim/devchar-passives/testbench/tb_res.sp"
         },
         {
+          "content_hash": "sha256:5e1eccf35af2aff2e5b0c2a2c4e063154cac7d4195104270201468ea5e825bcb",
+          "path": "sim/devchar-passives/testbench-c2-optionb/derive.py"
+        },
+        {
+          "content_hash": "sha256:39e0dc06dd332da60a2f0cc59bcb128e718c3b40d38e6ad3ee92ce98d7a09a35",
+          "path": "sim/devchar-passives/testbench-c2-optionb/tb.json"
+        },
+        {
+          "content_hash": "sha256:5eb6d104962a101bb61de78a5bdc2d2b4ded6e4b99ac086689367e2726eb10d9",
+          "path": "sim/devchar-passives/testbench-c2-optionb/tb_c2_optionb.spice"
+        },
+        {
           "content_hash": "sha256:1ce0d948922146d7672e763d6060fd8324d4066d6f898def86c4e8332496b785",
           "path": "sim/devchar-passives/testbench-res/tb.json"
         },
@@ -125,13 +137,25 @@
       ]
     },
     {
-      "cold_start": "sim/lock-time/testbench/run.sh",
+      "cold_start": "python3 sim/run_corners.py lock-time",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "lock-time",
       "testbenches": [
         {
+          "content_hash": "sha256:c8ff4e9890b2fb776411164cbf1d437f3b881456aa81927bf356e1730ec21328",
+          "path": "sim/lock-time/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:5528ed2c1fd74908f9202697d3f258d875496da6c391cb3f9ff9b9f21cdb926e",
+          "path": "sim/lock-time/testbench/tb.json"
+        },
+        {
           "content_hash": "sha256:a55814c2739788335c4edb266eadef32e41dc6fc6b86001b8e6c8179bf0cea71",
           "path": "sim/lock-time/testbench/tb_lock_time.sp"
+        },
+        {
+          "content_hash": "sha256:d9499fb4e43b921cf0f32f41cbb120e4eee1498ce26f070ec694dbcf9e879e71",
+          "path": "sim/lock-time/testbench/tb_lock_time_batch.sp"
         }
       ]
     },
@@ -141,11 +165,11 @@
       "experiment": "loop-dynamics",
       "testbenches": [
         {
-          "content_hash": "sha256:0c0882cfacfaff6eaafd6ea2830901168dfed55f2f33f9d8754111be3a54ef6e",
+          "content_hash": "sha256:9221328af5e231534dd3c3837aa3ea97da4771d38ca03ba9fa4444841e2bf116",
           "path": "sim/loop-dynamics/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:9faa47334cd68050d25fc31b30cfa4d018a02bffd7c1a375da10be00936a83a3",
+          "content_hash": "sha256:369369dc79972dbffb9ab48ae019455cd7002bb611ff27f5dc68a389d8655797",
           "path": "sim/loop-dynamics/testbench/tb.json"
         },
         {
@@ -210,11 +234,11 @@
       "experiment": "output-range",
       "testbenches": [
         {
-          "content_hash": "sha256:1a2e965f0edf90f448419d39da574d303d9a5afe742840b0a007c1183735574d",
+          "content_hash": "sha256:29b45657437a14e6d72716fa6c8b29d7639b2177e2e3135df6b284210db48f9f",
           "path": "sim/output-range/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:efad34367eaf8efc0cf49b6d834a3e9ff6dddee79f33c0f4338dced99e399eba",
+          "content_hash": "sha256:0a809674a7eec8c88a83cefaf11524e270427befd6689835a975717b6e479de1",
           "path": "sim/output-range/testbench/tb.json"
         },
         {
@@ -243,6 +267,25 @@
         {
           "content_hash": "sha256:8f5bc267f243f70fceb4d7e5e6288aa9d4c302c8dfbca4c15e9cb6c9ada2727b",
           "path": "sim/period-jitter/testbench/tb_period_jitter.sp"
+        }
+      ]
+    },
+    {
+      "cold_start": "python3 sim/run_corners.py period-jitter-band-top",
+      "disclosed_in": "sim/CHARACTERIZATION.md",
+      "experiment": "period-jitter-band-top",
+      "testbenches": [
+        {
+          "content_hash": "sha256:14e7fc9343679651c26f2edb6aa3880f4f91bc280323704547867b2ac9f16758",
+          "path": "sim/period-jitter-band-top/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:8b005f5eda21f1bd09957f4d19321bc451c2bc9c82072f3b12e2e93ce9b5be60",
+          "path": "sim/period-jitter-band-top/testbench/tb.json"
+        },
+        {
+          "content_hash": "sha256:c63c93721aba07e38b1aa6beb3f21e0425004c3e026198fad3e2e267edd3615f",
+          "path": "sim/period-jitter-band-top/testbench/tb_period_jitter_band_top.sp"
         }
       ]
     },
@@ -331,6 +374,25 @@
       ]
     },
     {
+      "cold_start": "python3 sim/run_corners.py reference-spur-band-top",
+      "disclosed_in": "sim/CHARACTERIZATION.md",
+      "experiment": "reference-spur-band-top",
+      "testbenches": [
+        {
+          "content_hash": "sha256:21cd2caf268186cbb0630d3e829631c170b2bb26d5246eb1f5fe4a4f3bb1cef6",
+          "path": "sim/reference-spur-band-top/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:6ba5de32206bccc6ccdaa9c703707c0463294ce0d42e0536137e8fbc50a7209a",
+          "path": "sim/reference-spur-band-top/testbench/tb.json"
+        },
+        {
+          "content_hash": "sha256:9da0b8d632cfd8ccab690dfd4312b8f09e4e7fa669eb89e224dd0bd2f8303be2",
+          "path": "sim/reference-spur-band-top/testbench/tb_reference_spur_band_top.sp"
+        }
+      ]
+    },
+    {
       "cold_start": "sim/supply-sensitivity/testbench/run.sh",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "supply-sensitivity",
@@ -366,7 +428,7 @@
       "experiment": "vco-tuning-range",
       "testbenches": [
         {
-          "content_hash": "sha256:6bf4012debfb27404571157c7973970527c44580f45fd388a19591350010fa1f",
+          "content_hash": "sha256:ee22f61b1c01fb78d5a1f3b034b88a0fbf746803dc92f4d8279c2a44fe2e0f8f",
           "path": "sim/vco-tuning-range/testbench/derive.py"
         },
         {
@@ -428,6 +490,18 @@
         {
           "content_hash": "sha256:0b8295b1663d8aa59cbb8c020b10014e42d7fdd2e1ac5e073343ae0e22f499c2",
           "path": "sim/vco-tuning-range/testbench-supply/tb_vco_supply_jitter.spice"
+        },
+        {
+          "content_hash": "sha256:c378167fe0693cb343d8ee1fd12f07cc143b1b372ed9f053fe11296e84c60611",
+          "path": "sim/vco-tuning-range/testbench-tightband1/derive.py"
+        },
+        {
+          "content_hash": "sha256:8807607d7dcfd8a765bc74b38bc22d1850c972e99f5d2dc60ccb696203d26bae",
+          "path": "sim/vco-tuning-range/testbench-tightband1/tb.json"
+        },
+        {
+          "content_hash": "sha256:624b041a5c808020e4d9ec615c3714995db3b20cdf6ce6ecdd123f24890e739d",
+          "path": "sim/vco-tuning-range/testbench-tightband1/tb_vco_tuning.spice"
         }
       ]
     }
@@ -448,7 +522,7 @@
   "tool_versions": {
     "klt": {
       "pinned_in": ".github/workflows/ci.yml",
-      "version": "0.8.0"
+      "version": "0.9.2"
     },
     "ngspice": {
       "note": "CI installs apt's ngspice; each evidence record states the version it ran on",

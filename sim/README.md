@@ -96,13 +96,13 @@ sim/
   | `lock-time` | closed-loop lock acquisition | #12 |
   | `output-range` | closed-loop output-band coverage | #12 |
   | `period-jitter` | period jitter (deterministic + random), at 150 MHz / band 6 / N = 6 | #13 minted the six committed records (deterministic half, 45/45); the random half is **bounded, not estimated**, at all 45 points and full scope — ≤ 0.338 % RMS (DR-032, the VCO's own generators and the loop-filter resistor) plus ≤ 0.0249 % RMS (DR-033, the charge pump, PFD, divider and lock detector DR-032 does not inject), ≤ 0.3388 % RMS combined against the 0.50 % allocation; the disposition that no analysis here *estimates* it is DR-020's, narrowed by DR-023, and the ISF route's three ingredients are built and validated by DR-030 and DR-031 but not assembled. Five sub-directories here are **method directories, not campaigns**, and none has a `records/`: `noise-toolchain-probe/` (what ngspice can and cannot do, DR-023), `isf-bringup/` (the impulse-sensitivity-function extraction, DR-030), `sid-trajectory/` (the generator PSDs and the trajectory, DR-031), `random-bound/` (the 45-point VCO-side upper bound, DR-032 — committed results, several decks per point with a reduction between them, so it runs outside `sim/harness`) and `in-band-bound/` (the 45-point in-band upper bound, DR-033, the same shape) |
-  | `period-jitter-band-top` | the same deterministic period jitter at the **200 MHz top of the ratified band** — N = 8, and the VCO band code per corner because `spec/pll.md`'s band-selection rule splits this grid across bands 6 and 7 | **#503** (the campaign run); declared by #13, which is closed |
+  | `period-jitter-band-top` | the same deterministic period jitter at the **200 MHz top of the ratified band** — N = 8, and the VCO band code per corner because `spec/pll.md`'s band-selection rule splits this grid across bands 6 and 7. **Measured 2026-11-29**: the mandated 45-point grid ran on the batch backend (record `sim/period-jitter-band-top/records/20261129-120623-f196fea.md`) — 45 of 45 points inside the 1.0 % RMS line, `tj_rms` 0.0628–0.3825 % of period, worst `sf`/−40 °C/3.30 V | **#503** (the campaign run); declared by #13, which is closed |
   | `reference-input-contract` | the `REF` electrical contract itself — levels, 10–90 % edge rate and duty cycle driven to each boundary `spec/pll.md` states, graded as the per-corner shift of the PFD's reference-path set delay. **Declared, not measured**: manifest, deck and reduction are committed and self-checking, zero of 288 declared points have run | #499 → DR-019 |
   | `reference-phase-transfer` | the closed-loop REF-to-output **phase transfer** — a single known reference phase step, read out through the loop's own REF-vs-FB static phase error **differentially against a paired control run**, compared against `spec/pll.md`'s `20·log₁₀(N)` reference-source-quality exclusion. A different question from `reference-input-contract` above (waveform *shape* at a fixed phase, not phase *in time*), and the first deck in this tree to displace the reference edge in time at all. **Measured at N = 6**, 5/5 corners PASS: 15.529 … 16.366 dB against the stated 15.563 dB, plus the roll-off above the loop bandwidth at one frequency. The campaign holds three records and its supersession chain is the method's own history — see "Two decks per point, one record" below | #509 → DR-027 |
   | `supply-sensitivity` | supply pushing, quiescent/dynamic power | #14 |
   | `mc-cp-mismatch` | charge-pump mismatch distribution, Monte Carlo combined with a **21-point corner axis** — nominal plus all 20 vertices of the process × temperature × supply box, so every MOS bundle appears at both temperature and both supply extremes (#597 widened this from a 3-point diagonal subset; `fs`/`sf` are visited from that record on) | #15, #146, #482, #597 |
   | `reference-spur` | closed-loop reference spur measured directly, as the ±f_ref sidebands of the locked output spectrum, at 150 MHz / band 6 / N = 6 | #145 minted the one committed record (5 of the 45 PVT points); the binding-frequency grid is the row below |
-  | `reference-spur-band-top` | the same sidebands at the **200 MHz binding top of the ratified band**, where `spec/pll.md`'s −55 dBc line is stated — N = 8, and the VCO band code per corner because the band-selection rule splits this grid across bands 6 and 7. **Declared, not measured**: manifest, deck, per-corner operating-point derivation and reduction are committed and self-checking, zero of 45 declared points have run | **#533** (the campaign run) → DR-024 |
+  | `reference-spur-band-top` | the same sidebands at the **200 MHz binding top of the ratified band**, where `spec/pll.md`'s −55 dBc line is stated — N = 8, and the VCO band code per corner because the band-selection rule splits this grid across bands 6 and 7. **Measured 2026-11-22**: the mandated 45-point grid ran on the batch backend (record `sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md`) — 34 of 45 pass, 11 miss the −55 dBc line, worst −49.69 dBc (`sf`/−40 °C/3.30 V) | **#533** (the campaign run) → DR-024 |
   | `output-driver` | loaded buffered-output duty cycle, levels and drive-strength (edge rate) at the two extremes of the ratified band/Vctrl window | #144 |
 
   **`supply-sensitivity`'s HIGH-plateau `not-locked` verdict, disambiguated
@@ -231,6 +231,14 @@ sim/
   comparable until one of them is re-measured where the other lives. Reaching
   for a sibling slug there would split one claim across two directories; the
   second manifest keeps the comparison inside one.
+
+  **A second *device pair* under a second claim — `devchar-passives` grows
+`testbench-c2-optionb/` (#753, DR-042 Decision 3.1).** Neither a second analysis
+nor a second operating point: the parent manifest compares ten capacitors at one
+equal drawn area, and this one puts the two 2 fF/µm² MIM devices the loop
+filter's C2 can be drawn as side by side at the 31.4 × 31.4 µm DR-042 draws it,
+so `C2_B / C2_A` is taken between two branches of one solved circuit. Both
+manifests write into the same `records/`, and neither supersedes the other.
 
 - **`<record-id>`** — unique and traceable:
   `<YYYYMMDD>-<HHMMSS>-<short-git-sha>` (e.g. `20260730-142500-3f1c9ab`),
@@ -942,6 +950,11 @@ stay ignored. Anyone adding a new committed-evidence artifact type that collides
 with an ignore rule must extend that negation in the same narrow way — never by
 `git add -f`, which leaves the next run's logs silently untracked again.
 
+`layout/evidence/` is un-ignored as one tree: `!layout/evidence/**/*.log`
+covers every proof directory beneath it, so a new layout proof directory
+needs no new line (the scratch tree `layout/evidence/work/` stays ignored
+through its own directory rule).
+
 **Waveform rule.** When a waveform is itself the evidence — a lock
 transient, a control-line ripple trace, a startup sequence — do **not**
 commit the rawfile. Commit a **downsampled CSV of the specific signal(s)**
@@ -1250,8 +1263,14 @@ and DR-035 were written; as re-verified on 2026-10-08 its corner logs sign off
 converge 6 of 6 with `d_ref` equal to the pin's to seven digits. A matching
 version string is **not** a blanket equivalence: the 2026-10-08 diagnostic
 (`BATCH-IMAGE-DIAGNOSIS-2026-10-08.md`, #533/#503) found other decks reaching a
-different DC state on the image than on the pinned local binary, cause
-unresolved. What DR-039 leaves in force for a reader of a batch-executed record:
+different DC state on the image than on the pinned local binary. **That
+particular cause is now resolved** — it was the simulator init file
+(`set wnflag=1`), which neither backend staged, and both now do
+([DR-040](../spec/decision-records/DR-040-simulator-init-file-is-repository-staged-per-job-on-both-backends.md),
+#755). On the one deck and point where it was measured, the two backends are
+now bit-identical (`BATCH-LOCAL-EQUIVALENCE-PILOT-2026-11-14.md`). That is one
+point on one deck, not a blanket equivalence either, and the quarantine below
+is unchanged by it. What DR-039 leaves in force for a reader of a batch-executed record:
 
 - **It is a comparability limit, not an impeachment.** Those grids converge and
   pass their own guards, and the pin's known defect (#153) is an ngspice-**47**
@@ -1288,6 +1307,19 @@ unresolved. What DR-039 leaves in force for a reader of a batch-executed record:
   of the 20 corners reached, every −40 °C point among them (DR-035). On the
   ngspice-46 image all six −40 °C points converge (DR-039, #680). The full
   288-point grid is #499's, not yet run.
+
+**The version-plus-re-pin question has since been measured at one row of the
+`output-range` grid**
+([#1176](https://github.com/2AMLogic/gf180-pll/issues/1176);
+[`sim/output-range/divergence-probe/README.md`](output-range/divergence-probe/README.md)).
+At `ff` / −40 °C / 2.97 V / `hi` of record `20261111-184929-73837b9`,
+switching open_pdks `c6d73a35…` ↔ `f6eeac7d…`, or the simulator init file,
+changes no printed number; the simulator build moves `vctrl_final` by
+−0.01 to +111 mV; and the rest of that row's divergence from its August
+baseline is reproduced to every printed digit by four nodes that connect to
+nothing in the loop. That is one row of one deck and bounds nothing else.
+What it says about the record's 5 mV row comparison is
+[#1180](https://github.com/2AMLogic/gf180-pll/issues/1180).
 
 **`sim/harness` is the convention for every new campaign — `sim/lib/simenv.sh`
 is legacy.** The interim shim and the campaigns still built on it remain the

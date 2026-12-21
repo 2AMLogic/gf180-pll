@@ -318,7 +318,8 @@ class PvTools:
             )
         except (subprocess.SubprocessError, OSError) as exc:  # pragma: no cover
             return f"unknown ({exc})"
-        return (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr) else "unknown"
+        lines = (out.stdout.strip() or out.stderr.strip()).splitlines()
+        return lines[0] if out.returncode == 0 and lines else "unknown"
 
     def klayout_version_warning(self) -> str | None:
         """Advisory-only: see ``klayout_version_mismatch_warning()``."""
@@ -348,6 +349,7 @@ def run_pv_command(
     timeout: int,
     env: dict,
     log_path: Path,
+    log_header: str = "",
 ) -> tuple[subprocess.CompletedProcess, str]:
     """Run a PV-deck subprocess, capture combined stdout+stderr, and persist the log.
 
@@ -369,7 +371,7 @@ def run_pv_command(
         env=env,
     )
     log = (completed.stdout or "") + (completed.stderr or "")
-    log_path.write_text(log)
+    log_path.write_text(log_header + log)
     return completed, log
 
 

@@ -446,12 +446,40 @@ batch `ngspice.env` additionally records the checksum and content of the
 `.spiceinit` present on the instance. `LocalBackend(stage_init=False)` /
 `BatchBackend(stage_init=False)` stage nothing: the no-init negative control.
 
+**The active solver is recorded on the same terms.** The init file is not the
+only property of the *run* (rather than of the deck) that moves the DC
+solution: the diagnosis measured 204 of 414 initial-solution node values
+differing between SPARSE 1.3 and KLU on this very deck. So each point also
+carries `solver: <name>`, read out of the deck's own
+`Using <name> as Direct Linear Solver` line, and the Environment provenance
+renders an `Active solver:` line. A point whose output named no solver is
+`unattributed` rather than credited with whatever the *submitting* host's
+build would have chosen — which, under `--backend batch`, ran no deck at all.
+Unlike the init file, one silent point does not make the whole run
+unattributed: not naming a solver is missing evidence about that point, not
+evidence that a different solver ran.
+
 Pilot procedure (do this before any 45-point submission): run the one point
 ff / −40 °C / 3.63 V, `op=b7vs1p886`, on `--backend local` and on
-`--backend batch --batch-apply`, then compare `init`, the executing simulator
-and PDK, the DC state (`fb`, `lock_lvl`, no gmin stepping) and the spur. The
-numerical matching tolerance is the testbench owner's to record; the −55 dBc
-threshold is not an equivalence tolerance.
+`--backend batch --batch-apply`, at least twice on each so the within-backend
+run-to-run spread is *measured* rather than assumed, then compare `init`, the
+executing simulator and PDK, the DC state (`fb`, `lock_lvl`, no gmin stepping)
+and the spur. The numerical matching tolerance is the testbench owner's and is
+recorded in DR-040 Decision 5: the local-versus-batch difference must not
+exceed the measured within-backend spread, with 1 mV on the operating-point
+nodes and ±0.5 dB on the spur as a **ceiling** on that gate rather than an
+allowance. The −55 dBc threshold is not an equivalence tolerance and may not
+be substituted for one.
+
+**It has been run** (2026-11-14, #755): two local and two batch repeats of
+that point, on the same `ngspice-47p1` build and the same pinned PDK on both
+sides, came back bit-identical on every reported quantity — zero spread within
+each backend and zero difference between them. Comparison, environments and
+the commands to re-derive each number:
+[`../BATCH-LOCAL-EQUIVALENCE-PILOT-2026-11-14.md`](../BATCH-LOCAL-EQUIVALENCE-PILOT-2026-11-14.md).
+Read its "What this does *not* establish" section before citing it: it covers
+one deck, one point and one pair of builds, and it does not re-establish the
+ngspice-46-era −61.71 dBc figure at that point.
 
 ## Writing a testbench
 
@@ -565,10 +593,12 @@ key: a measurement not declared in `measure`, `raw_measures`, a phase or
 `derived.measures`; a limit key other than the six above; an entry that is not
 an object; an entry with no limit (empty or all `null`); a non-numeric,
 boolean or non-finite threshold; a coverage limit that is not a non-negative
-integer; and contradictory bounds (`min` > `max`, and likewise for the
-coverage and spread pairs). Negative `min`/`max` are allowed. An `optional`
-measurement is an ordinary check target; its absence at run time and the
-singleton-grid `min_spread_pct` exemption are unchanged.
+integer; contradictory bounds (`min` > `max`, and likewise for the
+coverage and spread pairs); a `min_measured_points` larger than the manifest's
+own declared grid (see the coverage note under `optional`). Negative
+`min`/`max` are allowed. An `optional` measurement is an ordinary check target;
+its absence at run time and the singleton-grid `min_spread_pct` exemption are
+unchanged.
 
 `min_spread_pct` is a harness-integrity check: if `.temp` or a `.lib` section
 silently failed to apply, a strongly PVT-sensitive measurement would come back
@@ -962,6 +992,23 @@ Mark those measurements `optional` and an absent result becomes data:
 | `max_measured_points` | at most N points may produce this measurement — `0` is "this must never assert" |
 | `min_measured_points` | at least N points must produce it — "this must always assert" |
 
+`min_measured_points` is not applicable to an executed grid with fewer than N
+points, which cannot meet it even when every point measures — a
+`--corners typical --temps 27 --supply-tol 0` debugging run against a 205-point
+claim reads `PASS`, not `CHECK FAIL`. It is still enforced on any grid with N
+or more points, and `max_measured_points` applies to every grid.
+
+Because that exemption keys on the *executed* grid, a minimum larger than the
+grid the manifest itself declares would be inapplicable to every run — the
+complete campaign included — and could publish `PASS` with the coverage check
+never applied. The loader therefore refuses it, with the same status as any
+other malformed `checks` entry: each `min_measured_points` is compared against
+the full declared grid (the manifest's `corners`, `temperatures_c`, supplies,
+`sweeps` and `grid` blocks, with an overlapping block's shared points counted
+once), and a larger limit is rejected naming the measurement, the limit and the
+grid size. A limit at or below the declared grid can then only be inapplicable
+to a narrowed run, which is what the exemption is for.
+
 ### The deck's own waveform: `raw_files` (optional)
 
 Both measurement mechanisms above report **scalars**. A whole class of claim
@@ -1129,7 +1176,11 @@ def derive_tables(run):
   not-measured, for the same reason an `optional` `.measure` is.
 - Derived **tables** are written to `corners/<record-id>/<name>.csv` (append-only,
   like every other artefact there) and rendered into the record's **Result**
-  field ahead of the raw per-point table, with a link.
+  field ahead of the raw per-point table, with a link. A table can grade a
+  whole-run criterion through its optional `verdict`. Use `pass` when the
+  criterion holds, `fail` for a measured violation, and `incomplete` when the
+  required data are missing. A failure makes the record FAIL and an incomplete
+  comparison makes it ERROR. The runner returns the corresponding exit code.
 - Returning an **undeclared** name, or failing to return a **declared** table,
   is an error — a record that silently omits a declared derived quantity is
   weaker than the record it replaces, and a name the record has no column for

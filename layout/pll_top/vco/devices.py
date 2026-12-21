@@ -163,7 +163,7 @@ DRC_METAL1_MIN_WIDTH_UM = 0.23  # M1.1
 DRC_METAL1_MIN_SPACE_UM = 0.23  # M1.2a
 DRC_METAL2_MIN_WIDTH_UM = 0.28  # M2.1
 DRC_METAL2_MIN_SPACE_UM = 0.28  # M2.2a
-DRC_VIA1_SIZE_UM = 0.26  # V1.1 (min *and* max -- via1 is exactly 0.26 um square)
+DRC_VIA1_SIZE_UM = _drc.VIA_SIZE_UM  # V1.1 (min *and* max -- via1 is exactly 0.26 um square)
 DRC_VIA1_EOL_METAL_WIDTH_UM = 0.34  # V1.3c / V1.4b apply only to metal < 0.34 um wide
 
 

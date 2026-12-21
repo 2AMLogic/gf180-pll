@@ -95,12 +95,19 @@ class DerivedTable:
     rows: tuple[tuple, ...] = ()
     description: str = ""
     notes: tuple[str, ...] = ()
+    # Opt in when this reduction grades the campaign as a whole.
+    verdict: str | None = None
+
+    def __post_init__(self):
+        if self.verdict not in (None, "pass", "fail", "incomplete"):
+            raise DerivedError(f"{self.name}: invalid campaign verdict {self.verdict!r}")
 
     def as_dict(self) -> dict:
         return {
             "name": self.name,
             "description": self.description,
             "notes": list(self.notes),
+            **({"verdict": self.verdict} if self.verdict else {}),
             "columns": list(self.columns),
             "rows": [list(r) for r in self.rows],
         }
@@ -145,7 +152,7 @@ class RawFile:
         """The file verbatim, or ``""`` when the deck never wrote it."""
         return self.path.read_text() if self.exists() else ""
 
-    def rows(self) -> tuple[tuple[float, ...], ...]:
+    def rows(self, *, expected_columns: tuple[str, ...] = ()) -> tuple[tuple[float, ...], ...]:
         """Every numeric row, parsed from ``wrdata``'s whitespace columns.
 
         ``wrdata`` writes one whitespace-separated row of floats per print
@@ -155,11 +162,13 @@ class RawFile:
         first, is a hard error rather than a silently dropped sample: that
         means the file is truncated or has ngspice's own error text spliced
         into it, and silently reducing over the surviving rows would report a
-        number the waveform does not support.
+        number the waveform does not support. When expected_columns is given,
+        require that width and only accept a leading header naming those
+        columns (or their manifest aliases).
         """
-        if "rows" not in self._cache:
-            self._cache["rows"] = self._parse()
-        return self._cache["rows"]
+        if expected_columns not in self._cache:
+            self._cache[expected_columns] = self._parse(expected_columns)
+        return self._cache[expected_columns]
 
     def column(self, key) -> tuple[float, ...]:
         """One column, by manifest-declared name or by 0-based position."""
@@ -189,11 +198,11 @@ class RawFile:
             )
         )
 
-    def _parse(self) -> tuple[tuple[float, ...], ...]:
+    def _parse(self, expected_columns: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
         if not self.exists():
             return ()
         rows: list[tuple[float, ...]] = []
-        width: int | None = None
+        width = len(expected_columns) or None
         for lineno, line in enumerate(self.path.read_text().splitlines(), start=1):
             fields = line.split()
             if not fields:
@@ -203,7 +212,7 @@ class RawFile:
             try:
                 values = tuple(float(f) for f in fields)
             except ValueError:
-                if not rows:
+                if not rows and (not expected_columns or tuple(fields) in (expected_columns, self.columns)):
                     continue  # a header line the deck (or a tool) prepended
                 raise DerivedError(
                     f"raw file {self.name!r} ({self.path}) line {lineno} is not a "
@@ -212,10 +221,11 @@ class RawFile:
             if width is None:
                 width = len(values)
             elif len(values) != width:
+                reason = (f"expected {width}" if expected_columns else
+                          f"the file started with {width} -- the file is truncated or interleaved")
                 raise DerivedError(
                     f"raw file {self.name!r} ({self.path}) line {lineno} has "
-                    f"{len(values)} column(s), but the file started with {width} -- "
-                    "the file is truncated or interleaved"
+                    f"{len(values)} column(s), {reason}"
                 )
             rows.append(values)
         return tuple(rows)
@@ -539,6 +549,8 @@ def write_derived_tables(tables: list[DerivedTable], out_dir: Path) -> list[Path
         buf = io.StringIO(newline="")
         if table.description:
             buf.write(f"# {table.description}\n")
+        if table.verdict:
+            buf.write(f"# Campaign verdict: {table.verdict.upper()}\n")
         for note in table.notes:
             buf.write(f"# {note}\n")
         writer = csv.writer(buf, lineterminator="\n")

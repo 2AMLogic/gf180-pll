@@ -127,6 +127,25 @@ class ReportsMovementAgainstTheOldRecordAsTheBaseline(unittest.TestCase):
         self.assertIn("| 0 | 0 |", body.replace("`—`", "—"))
         self.assertIn("unchanged on all 1 graded rows", body)
 
+    def test_disjoint_corner_ids_compare_nothing_until_aliased(self):
+        old = _record(
+            {"ring1x": (["r1_fosc"], {"typical_27c_3.30v": ["1.5e+09", "PASS"]})},
+            [("ring1x", "r1_fosc", "—")])
+        new = _record(
+            {"ring1x": (["r1_fosc"],
+                        {"typical_27c_3.30v_vs1p795": ["1.6e+09", "PASS"]})},
+            [("ring1x", "r1_fosc", "—")])
+        with tempfile.TemporaryDirectory() as d:
+            o, n = Path(d) / "old.md", Path(d) / "new.md"
+            o.write_text(old)
+            n.write_text(new)
+            bare, _ = record_delta.compare(o, n)
+            aliased, findings = record_delta.compare(
+                o, n, {"typical_27c_3.30v": "typical_27c_3.30v_vs1p795"})
+        self.assertFalse(any("r1_fosc" in ln and "`typical" in ln for ln in bare))
+        self.assertTrue(any("`typical_27c_3.30v_vs1p795`" in ln for ln in aliased))
+        self.assertEqual(findings, 0)
+
     def test_a_zero_baseline_contributes_to_the_absolute_column_only(self):
         """The moscap leak_* case (#932): 0 -> -1 nA must not read as no change."""
         old = _record(
@@ -141,6 +160,19 @@ class ReportsMovementAgainstTheOldRecordAsTheBaseline(unittest.TestCase):
         row = next(l for l in lines if "leak_cn" in l)
         self.assertIn("9.086050e-10", row, "the absolute step must be reported")
         self.assertEqual(findings, 0, "no verdict flipped and no limit moved")
+
+    def test_absolute_and_relative_maxima_can_come_from_different_corners(self):
+        limits = [("transfer", "gain", "—")]
+        old = _record({"transfer": (["gain"], {
+            "ff": ["1000", "PASS"], "fs": ["1", "PASS"], "ss": ["4", "PASS"],
+        })}, limits)
+        new = _record({"transfer": (["gain"], {
+            "ff": ["1050", "PASS"], "fs": ["2", "PASS"], "ss": ["8", "PASS"],
+        })}, limits)
+
+        lines, _ = self._compare(old, new)
+        # ff moves by 50. Both fs and ss move by 100%, with a larger step at ss.
+        self.assertIn("| `transfer` | `gain` | — | 1..1000 | 2..1050 | 50 | 100 | `ss` |", lines)
 
     def test_a_verdict_flip_is_a_finding(self):
         old = _record(

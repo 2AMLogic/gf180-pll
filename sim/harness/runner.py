@@ -9,14 +9,14 @@ import shutil
 import string
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .corners import PvtPoint
 from .derived import DerivedError, PointView, RawFile, derive_point_measures
-from .execution import DeckRun, LocalBackend, simulator_of
+from .execution import DeckRun, LocalBackend, simulator_of, solver_of
 from .siminit import init_of
 from .omp import omp_env_overrides
 from .pdk import Pdk
@@ -362,6 +362,21 @@ def compose_deck(
     return "\n".join(lines)
 
 
+#: The provenance keys :meth:`PhaseRun.as_dict` and :meth:`PointResult.as_dict`
+#: serialize identically -- each emitted, in this order, only when attributed.
+#: One list, so the two record rows cannot drift apart on what counts as
+#: provenance (the way the two aggregation paths once did, ``d390cd09``).
+_PROVENANCE_FIELDS = ("host", "simulator", "init", "solver")
+
+
+def _add_provenance(record: dict, run) -> None:
+    """Add ``run``'s attributed provenance fields to ``record`` in place."""
+    for name in _PROVENANCE_FIELDS:
+        value = getattr(run, name)
+        if value:
+            record[name] = value
+
+
 @dataclass
 class PhaseRun:
     """One deck's ngspice invocation at one PVT point.
@@ -391,6 +406,30 @@ class PhaseRun:
     #: output proves ran (``siminit.init_of``). Empty when the output does not
     #: show it -- a missing or unexecuted init is disclosed, never assumed.
     init: str = ""
+    #: The direct linear solver that actually ran this deck, read out of the
+    #: deck's OWN output (``execution.solver_of``). Empty when the output does
+    #: not name one. The solver selects the DC homotopy path, so two records
+    #: that do not agree on it are not comparable however well their decks
+    #: match (#755).
+    solver: str = ""
+
+    @classmethod
+    def from_output(cls, output: str, **fields) -> PhaseRun:
+        """A run whose simulator, init and solver are read from ``output``.
+
+        ``output`` is the deck's OWN text, and ``fields`` are the remaining
+        :class:`PhaseRun` fields (``name``, ``status``, ``deck``, ``log``,
+        ``seconds``, ``message``, ``host``). The one place both the live path
+        (:func:`_run_phase`) and the replay path (:func:`replay_point`) derive
+        a phase's log provenance, so an attribution added here reaches both --
+        the way solver provenance once reached only one (``d390cd09``).
+        """
+        return cls(
+            simulator=simulator_of(output),
+            init=init_of(output),
+            solver=solver_of(output),
+            **fields,
+        )
 
     def as_dict(self) -> dict:
         record = {
@@ -400,12 +439,7 @@ class PhaseRun:
             "log": self.log,
             "seconds": round(self.seconds, 3),
         }
-        if self.host:
-            record["host"] = self.host
-        if self.simulator:
-            record["simulator"] = self.simulator
-        if self.init:
-            record["init"] = self.init
+        _add_provenance(record, self)
         if self.message:
             record["message"] = self.message
         return record
@@ -466,6 +500,11 @@ class PointResult:
     #: Init identity per :attr:`PhaseRun.init`; ``+``-joined across distinct
     #: values, empty if any deck of the point did not show one.
     init: str = ""
+    #: Solver per :attr:`PhaseRun.solver`; ``+``-joined across distinct *named*
+    #: values. Unlike :attr:`init`, a deck that named no solver is skipped
+    #: rather than blanking the point: not naming a solver is missing evidence
+    #: about that deck, not evidence that a different solver ran.
+    solver: str = ""
     #: True when this result was synthesized from an earlier attempt's raw
     #: log by :func:`replay_point` (``--resume``) instead of simulated by
     #: this process. Carried into the record's point entry so a reader can
@@ -483,12 +522,7 @@ class PointResult:
                 "log": self.log,
             }
         )
-        if self.host:
-            record["host"] = self.host
-        if self.simulator:
-            record["simulator"] = self.simulator
-        if self.init:
-            record["init"] = self.init
+        _add_provenance(record, self)
         # Keyed on a phase having a *name*, not on there being more than one of
         # them, so the point entry and the filenames on disk always agree: a
         # named phase writes `<phase>_<corner-id>.log`, so it must be listed
@@ -591,8 +625,11 @@ def parse_measurements(text: str, raw_names: list[str] | tuple[str, ...] = ()) -
 _TIMEOUT_MARKER = "TIMEOUT after "
 
 
-def _replayable_phase_log(log_path: Path, phase: Phase) -> str | None:
-    """This phase's log text, if it is a completed success worth replaying.
+def _replayable_phase_log(
+    log_path: Path, phase: Phase
+) -> tuple[str, dict[str, float]] | None:
+    """This phase's log text and parsed measurements, if it is a completed
+    success worth replaying.
 
     A log qualifies only when it exists, is not empty, does not carry the
     per-point timeout banner (written FIRST, so even a killed deck whose
@@ -600,6 +637,9 @@ def _replayable_phase_log(log_path: Path, phase: Phase) -> str | None:
     pass this check), and parses to every *required* measurement the phase
     declares -- the same completeness rule that fails a live point. Anything
     else returns ``None`` and the caller re-runs the point.
+
+    The measurements are the very parse that qualification reads, handed
+    back so the caller does not parse the same text a second time.
     """
     try:
         text = log_path.read_text()
@@ -610,7 +650,7 @@ def _replayable_phase_log(log_path: Path, phase: Phase) -> str | None:
     measurements, _ = parse_measurements_checked(text, phase.raw_measures.keys())
     if [n for n in phase.required_measure_names if n not in measurements]:
         return None
-    return text
+    return text, measurements
 
 
 def replay_point(
@@ -635,9 +675,9 @@ def replay_point(
     (the earlier attempt's per-deck wall clock is not in the log), and
     ``host`` is the caller-supplied attribution -- the recording host for a
     local-backend attempt, empty ("unattributed") for an off-host one, whose
-    per-point executing hosts a raw log does not name. ``simulator`` and
-    ``init`` ARE re-derived from the log's own text, the same way the live
-    path derives them, so those attributions survive the replay.
+    per-point executing hosts a raw log does not name. ``simulator``, ``init``
+    and ``solver`` ARE re-derived from the log's own text, the same way the
+    live path derives them, so those attributions survive the replay.
     """
     runs: list[PhaseRun] = []
     measurements: dict[str, float] = {}
@@ -646,12 +686,10 @@ def replay_point(
     for phase in tb.run_phases:
         run_id = phase.run_id(point.corner_id)
         log_path = log_dir / f"{run_id}.log"
-        text = _replayable_phase_log(log_path, phase)
-        if text is None:
+        replayed = _replayable_phase_log(log_path, phase)
+        if replayed is None:
             return None
-        phase_measurements, _ = parse_measurements_checked(
-            text, phase.raw_measures.keys()
-        )
+        text, phase_measurements = replayed
         measurements.update(phase_measurements)
         # Mirrors capture_raw_files' resolution, minus the copy: a retained
         # raw file was already banked into log_dir by the attempt that ran
@@ -673,36 +711,85 @@ def replay_point(
             if not raw.exists():
                 raw_missing.append(spec.name)
         runs.append(
-            PhaseRun(
+            PhaseRun.from_output(
+                text,
                 name=phase.name,
                 status="ok",
                 deck=f"{run_id}.spice",
                 log=log_path.name,
                 seconds=0.0,
                 host=host,
-                simulator=simulator_of(text),
-                init=init_of(text),
             )
         )
 
-    # Distinct, named values only, and the all-present rule for init -- both
-    # exactly as run_point aggregates them, so a replayed point's record row
-    # is shaped like a simulated one.
+    return _finish_point(
+        tb, point, runs, measurements, raw_files, raw_missing, replayed=True
+    )
+
+
+def _finish_point(
+    tb: Testbench,
+    point: PvtPoint,
+    runs: list[PhaseRun],
+    measurements: dict[str, float],
+    raw_files: dict[str, RawFile],
+    raw_missing: list[str],
+    *,
+    seconds: float = 0.0,
+    failed: PhaseRun | None = None,
+    missing: Sequence[str] = (),
+    not_measured: Sequence[str] = (),
+    replayed: bool = False,
+) -> PointResult:
+    """Reduce a point's per-phase runs into its ONE :class:`PointResult`.
+
+    The single home of the phase-to-point rules, shared by the live path
+    (:func:`run_point`) and the replay path (:func:`replay_point`) so a
+    replayed point's record row is shaped exactly like a simulated one. Two
+    copies of these rules is how solver provenance came to be re-derived on
+    one path and not the other (``d390cd09``). Every ``PhaseRun`` of a
+    replayed point carries the same caller-supplied ``host``, so the host
+    rule below reduces to that host -- or to unattributed when it is empty.
+    """
+    # Distinct, named hosts only: an unattributed deck must not turn a
+    # single-host point into a "host-a+" string, and a phased point that ran
+    # entirely on one machine still reports that one machine.
+    hosts = list(dict.fromkeys(run.host for run in runs if run.host))
+    # Same rule as hosts: distinct, named values only, so a deck whose output
+    # did not name a version cannot turn a single-version point into "x+".
     simulators = list(dict.fromkeys(run.simulator for run in runs if run.simulator))
+    # Unlike hosts, a deck that did not show the init file makes the whole
+    # point unattributed: one deck run without the configuration is exactly
+    # the case the record must not paper over.
     inits = list(dict.fromkeys(run.init for run in runs))
-    init = "+".join(inits) if all(inits) else ""
+    # Same rule as hosts and simulators, not the stricter init rule: a solver
+    # the output simply did not name is missing evidence about that deck, not
+    # evidence that a different solver ran, so it must not erase a sibling
+    # deck's named one.
+    solvers = list(dict.fromkeys(run.solver for run in runs if run.solver))
     common = {
         "point": point,
         "raw_files": raw_files,
         "raw_files_missing": raw_missing,
-        "seconds": 0.0,
+        "seconds": seconds,
         "deck": runs[0].deck,
         "log": runs[0].log,
         "phases": tuple(runs),
-        "host": host,
+        "host": "+".join(hosts),
         "simulator": "+".join(simulators),
-        "init": init,
+        "init": "+".join(inits) if all(inits) else "",
+        "solver": "+".join(solvers),
     }
+
+    if failed is not None:
+        return PointResult(
+            status=failed.status,
+            measurements=measurements,
+            missing=list(missing),
+            not_measured=list(not_measured),
+            message=failed.message,
+            **common,
+        )
 
     if tb.derived is not None and tb.derived.measures:
         try:
@@ -712,13 +799,13 @@ def replay_point(
                 )
             )
         except DerivedError as exc:
-            # Same treatment as the live path: the reduction is evidence too,
-            # and a deterministic failure is reported, not retried.
+            # The reduction is evidence too, and a deterministic failure is
+            # reported, not retried -- on either path.
             return PointResult(
                 status="error",
                 measurements=measurements,
                 message=str(exc),
-                replayed=True,
+                replayed=replayed,
                 **common,
             )
 
@@ -726,7 +813,7 @@ def replay_point(
         status="ok",
         measurements=measurements,
         not_measured=[n for n in tb.measure_names if n not in measurements],
-        replayed=True,
+        replayed=replayed,
         **common,
     )
 
@@ -795,61 +882,10 @@ def run_point(
             failed = outcome.run
             break
 
-    # Distinct, named hosts only: an unattributed deck must not turn a
-    # single-host point into a "host-a+" string, and a phased point that ran
-    # entirely on one machine still reports that one machine.
-    hosts = list(dict.fromkeys(run.host for run in runs if run.host))
-    # Same rule as hosts: distinct, named values only, so a deck whose output
-    # did not name a version cannot turn a single-version point into "x+".
-    simulators = list(dict.fromkeys(run.simulator for run in runs if run.simulator))
-    # Unlike hosts, a deck that did not show the init file makes the whole
-    # point unattributed: one deck run without the configuration is exactly
-    # the case the record must not paper over.
-    inits = list(dict.fromkeys(run.init for run in runs))
-    init = "+".join(inits) if all(inits) else ""
-    common = {
-        "point": point,
-        "raw_files": raw_files,
-        "raw_files_missing": raw_missing,
-        "seconds": elapsed,
-        "deck": runs[0].deck,
-        "log": runs[0].log,
-        "phases": tuple(runs),
-        "host": "+".join(hosts),
-        "simulator": "+".join(simulators),
-        "init": init,
-    }
-
-    if failed is not None:
-        return PointResult(
-            status=failed.status,
-            measurements=measurements,
-            missing=missing,
-            not_measured=not_measured,
-            message=failed.message,
-            **common,
-        )
-
-    if tb.derived is not None and tb.derived.measures:
-        try:
-            measurements.update(
-                derive_point_measures(
-                    tb.derived, _point_view(tb, point, measurements, raw_files)
-                )
-            )
-        except DerivedError as exc:
-            return PointResult(
-                status="error",
-                measurements=measurements,
-                message=str(exc),
-                **common,
-            )
-
-    return PointResult(
-        status="ok",
-        measurements=measurements,
-        not_measured=[n for n in tb.measure_names if n not in measurements],
-        **common,
+    return _finish_point(
+        tb, point, runs, measurements, raw_files, raw_missing,
+        seconds=elapsed, failed=failed, missing=missing,
+        not_measured=not_measured,
     )
 
 
@@ -903,9 +939,10 @@ def _run_phase(
     """One deck, one PVT point: compose, run, parse, capture.
 
     Everything that used to be the body of :func:`run_point` up to the derived
-    reduction. The reduction stays in ``run_point`` because it runs **once**
-    over every phase's merged measurements and raw files -- reducing the decks
-    together is the whole reason they share a record.
+    reduction. The reduction is not here: it runs **once** over every phase's
+    merged measurements and raw files (:func:`_finish_point`, reached through
+    :func:`run_point`) -- reducing the decks together is the whole reason they
+    share a record.
     """
     run_id = phase.run_id(point.corner_id)
     deck_path = workdir / f"{run_id}.spice"
@@ -1009,26 +1046,8 @@ def _run_phase(
             message = f"{message}; {log_write_error}"
         if capture_failures:
             message = f"{message}; {_capture_message(capture_failures)}"
-        return _PhaseOutcome(
-            run=PhaseRun(
-                name=phase.name,
-                status="failed",
-                deck=deck_path.name,
-                log=log_path.name,
-                seconds=elapsed,
-                message=message,
-                host=deck_run.host,
-                simulator=simulator_of(output),
-                init=init_of(output),
-            ),
-            measurements=measurements,
-            missing=missing,
-            not_measured=not_measured,
-            raw_files=raw_files,
-            raw_missing=raw_missing,
-        )
-
-    if deck_run.execution_failed:
+        status = "failed"
+    elif deck_run.execution_failed:
         # The execution layer reported a terminal failure even though every
         # required measurement parsed (a partial log can look complete). The
         # measurements and artefacts stay on the record as evidence, but the
@@ -1039,26 +1058,8 @@ def _run_phase(
             message = f"{message}; {log_write_error}"
         if capture_failures:
             message = f"{message}; {_capture_message(capture_failures)}"
-        return _PhaseOutcome(
-            run=PhaseRun(
-                name=phase.name,
-                status="failed",
-                deck=deck_path.name,
-                log=log_path.name,
-                seconds=elapsed,
-                message=message,
-                host=deck_run.host,
-                simulator=simulator_of(output),
-                init=init_of(output),
-            ),
-            measurements=measurements,
-            missing=missing,
-            not_measured=not_measured,
-            raw_files=raw_files,
-            raw_missing=raw_missing,
-        )
-
-    if log_write_error or capture_failures:
+        status = "failed"
+    elif log_write_error or capture_failures:
         # The point otherwise measured cleanly, but its evidence log -- the
         # file this record's `log` field names -- or a requested retained raw
         # file does not exist on disk. Reporting "ok" here would misrepresent
@@ -1066,36 +1067,25 @@ def _run_phase(
         # instead of discarding it (or the rest of the grid) outright (#271,
         # #724). The fail-stop in `run_point` then skips later phases.
         problems = [m for m in (log_write_error, _capture_message(capture_failures)) if m]
-        return _PhaseOutcome(
-            run=PhaseRun(
-                name=phase.name,
-                status="error",
-                deck=deck_path.name,
-                log=log_path.name,
-                seconds=elapsed,
-                message="; ".join(problems),
-                host=deck_run.host,
-                simulator=simulator_of(output),
-                init=init_of(output),
-            ),
-            measurements=measurements,
-            not_measured=not_measured,
-            raw_files=raw_files,
-            raw_missing=raw_missing,
-        )
+        message = "; ".join(problems)
+        status = "error"
+    else:
+        message = ""
+        status = "ok"
 
     return _PhaseOutcome(
-        run=PhaseRun(
+        run=PhaseRun.from_output(
+            output,
             name=phase.name,
-            status="ok",
+            status=status,
             deck=deck_path.name,
             log=log_path.name,
             seconds=elapsed,
+            message=message,
             host=deck_run.host,
-            simulator=simulator_of(output),
-                init=init_of(output),
         ),
         measurements=measurements,
+        missing=missing,
         # Carried even on success so that a *later* phase's failure still
         # reports what this one legitimately did not measure.
         not_measured=not_measured,

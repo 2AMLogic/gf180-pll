@@ -122,7 +122,9 @@ layout/
       devices.py                 device table, pinned by the tests to design/netlist/loop_filter.spice
       primitives.py              cap_nmos_03v3_b / MIM cap_mim_2f0_m4m5_noshield (option B, DR-042; option A kept for the #748 evidence) / plain ppolyf_u generators
       block.py                   2x2 C1 array + R chain + C2, wired; CLI entry point (--check-connectivity, --mim-option {A,B}; default B)
+                                 also writes the flat LVS reference, whose MIM card names the extractor's class (cap_mim_2f0fF)
       netcheck.py                device census + plate-aware connectivity read back from the exported GDS
+      faults.py                  GDS fault injectors for the recorded LVS negative controls (open link, open VCTRL landing, plate short)
   evidence/
     inv-tb-proof/            committed proof artifacts (gds, netlist, logs, reports)
     floorplan-skeleton/      block-placement skeleton GDS + DRC report (issue #17)
@@ -153,8 +155,13 @@ layout/
     loop-filter-layout/      loop_filter GDS, DRC (variants D and A) + LVS attempts, connectivity (issue #748);
                              NOT DRC-clean on variant D (1 x MIMTM.3) and not LVS-matched -- see PROOF.md.
                              Drawn with DR-006's option-A C2 (historical, reproduced with --mim-option A);
-                             DR-042 (proposed) moves C2 to the option-B MIM -- its Metal4/Metal5 drawing is
-                             generated (default) but has no variant-D DRC/LVS verdict yet (pending)
+                             DR-042 (proposed) moves C2 to the option-B MIM
+    loop-filter-optionB-variantD/
+                             the option-B loop filter (the generator's default) on the stock variant-D decks
+                             (issue #753, DR-042 Decision 4): DRC clean, 0 violations (the option-A file still
+                             reports MIMTM.3 there, kept as a control); LVS matched once the reference's MIM
+                             card names the extractor's class; three negative controls mismatch. All on
+                             KLayout 0.30.12, off the pin -- the match is not reproduced on 0.28.16 -- see PROOF.md
     work/                    scratch re-run tree (git-ignored)
 ```
 
@@ -543,9 +550,11 @@ asserts two things beyond the comparison itself:
   single 0.1 µm box) must be reported as drift, because a check only ever
   shown reporting clean is not evidence it can report dirty (the same
   discipline `harness/faults.py` applies to the DRC/LVS decks);
-- **registry coverage** — every `*.gds` under `layout/evidence/` is either
-  registered with a generator or listed in `EXCLUDED` with a stated reason, so
-  an unchecked artifact cannot appear by omission.
+- **registry coverage** — every committed `*.gds` under `layout/evidence/`
+  (Git-tracked, read from the index, so a GDS left in the ignored
+  `evidence/work/` scratch is not evidence) is either registered with a
+  generator or listed in `EXCLUDED` with a stated reason, so an unchecked
+  artifact cannot appear by omission.
 
 No PDK, no KLayout application binary, no deck — only the `klayout` pip wheel,
 so it runs in CI's headless `checks` job. It says nothing about whether a

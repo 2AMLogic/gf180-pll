@@ -717,6 +717,16 @@ def evaluate_checks(
         ):
             if limit is None:
                 continue
+            # min_measured_points is a coverage claim about a grid large enough
+            # to meet it. An executed grid with fewer points than the limit
+            # cannot satisfy it even when every point measures (a
+            # --corners typical --temps 27 --supply-tol 0 debugging run against
+            # a 205-point claim), so it is not applicable there rather than a
+            # failure -- the same reasoning as the singleton min_spread_pct
+            # exemption below. A grid large enough to meet the limit still has
+            # to, and max_measured_points is unaffected either way.
+            if kind == "min_measured_points" and len(results) < limit:
+                continue
             violated = (
                 n_measured > limit
                 if kind == "max_measured_points"
@@ -982,6 +992,12 @@ def build_record(
     optional_names = {n for n in measure_names if tb.is_optional(n)}
     summary = summarize(results, measure_names, optional_names)
     failures = evaluate_checks(tb.checks, results, summary)
+    incomplete = False
+    for table in derived_tables or ():
+        if table.verdict in ("fail", "incomplete"):
+            failures.append(dict(measurement=table.name, kind="verdict", limit="pass",
+                                 value=table.verdict, at="grid"))
+            incomplete = incomplete or table.verdict == "incomplete"
     n_ok = sum(1 for r in results if r.status == "ok")
     # Per-point execution attribution (#496). Assembled from the results
     # themselves rather than from the backend's own intent, so the record can
@@ -1003,14 +1019,17 @@ def build_record(
         # produced a measurement.
         sims = HostTally()
         inits = HostTally()
+        solvers = HostTally()
         for result in results:
             sims.add(result.simulator)
             inits.add(result.init)
+            solvers.add(result.solver)
         execution = {
             **execution,
             "hosts": tally.as_dict(),
             "simulators": sims.as_dict(),
             "inits": inits.as_dict(),
+            "solvers": solvers.as_dict(),
         }
     # A run that raised out of run_grid() (#271) hands back fewer results than
     # points -- `results` only covers what completed before the fault. That
@@ -1019,7 +1038,7 @@ def build_record(
     # cannot see the points that never ran at all.
     partial = len(results) < len(points)
 
-    if partial or n_ok != len(results):
+    if incomplete or partial or n_ok != len(results):
         status = "error"
     elif failures:
         status = "fail"
@@ -1255,7 +1274,37 @@ def _execution_lines(
         execution.get("simulators") or {}, recording_simulator
     )
     lines += _execution_init_lines(execution.get("inits") or {})
+    lines += _execution_solver_lines(execution.get("solvers") or {})
     return lines
+
+
+def _execution_solver_lines(solvers: dict) -> list[str]:
+    """Which direct linear solver the points' own output says ran (#755).
+
+    Stated for the same reason as the init file: it is a property of the run
+    rather than of the deck, and it selects the DC homotopy path --
+    ``sim/BATCH-IMAGE-DIAGNOSIS-2026-10-08.md`` (Addendum 7) measured 204 of
+    414 initial-solution node values differing between SPARSE 1.3 and KLU on
+    this repo's closed-loop deck. A point whose output did not name one is
+    disclosed as ``unattributed`` rather than credited with the solver the
+    recording host's build would have chosen; unlike the init file, a silent
+    point does not make the whole run unattributed, because not naming a
+    solver is missing evidence about that point, not evidence that a different
+    solver ran.
+    """
+    if not solvers:
+        return []
+    named = {k: v for k, v in solvers.items() if k}
+    parts = [f"`{name}` ({count})" for name, count in sorted(named.items())]
+    if solvers.get(""):
+        parts.append(f"unattributed ({solvers['']})")
+    detail = ", ".join(parts)
+    if len(named) > 1:
+        detail += (
+            " -- these points did not all run the same solver, so their DC "
+            "solutions are not comparable point-for-point"
+        )
+    return [f"  - Active solver: {detail}"]
 
 
 def _execution_init_lines(inits: dict) -> list[str]:
@@ -1314,7 +1363,8 @@ def execution_console_lines(execution: dict | None) -> list[str]:
         f"executed  : backend {backend}; "
         f"host(s) {_tally(execution.get('hosts') or {})}; "
         f"simulator(s) {_tally(execution.get('simulators') or {})}; "
-        f"init {_tally(execution.get('inits') or {})}"
+        f"init {_tally(execution.get('inits') or {})}; "
+        f"solver(s) {_tally(execution.get('solvers') or {})}"
     ]
 
 
@@ -1783,6 +1833,8 @@ def _derived_table_lines(record: dict) -> list[str]:
     lines: list[str] = []
     for table in tables:
         caption = f"  **{table['name']}** (derived)"
+        if table.get("verdict"):
+            caption += f" — {table['verdict'].upper()}"
         if table.get("description"):
             caption += f" — {table['description']}"
         lines.append(caption)

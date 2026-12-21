@@ -177,7 +177,7 @@ def reduce_grid(rows):
     unreachable = []
     for c in corners:
         for ft in TARGETS:
-            cands = []
+            hit = None
             for b in bands:
                 vs = [p[0] for p in curves[(c, b)]]
                 fs = [p[1] for p in curves[(c, b)]]
@@ -187,14 +187,14 @@ def reduce_grid(rows):
                 for i in range(len(fs) - 1):
                     if fs[i] <= ft <= fs[i + 1]:
                         w = (ft - fs[i]) / (fs[i + 1] - fs[i])
-                        cands.append(
-                            (ks[i] + w * (ks[i + 1] - ks[i]), b, vs[i] + w * (vs[i + 1] - vs[i]))
-                        )
+                        hit = (ks[i] + w * (ks[i + 1] - ks[i]), b,
+                               vs[i] + w * (vs[i + 1] - vs[i]))
                         break
-            if not cands:
+                break
+            if hit is None:
                 unreachable.append((c, ft))
             else:
-                k, b, v = min(cands)
+                k, b, v = hit
                 best_needed.append((k, c, ft, b, v))
     k_cfg_max, cfg_c, cfg_ft, cfg_b, cfg_v = max(best_needed)
     kvco_pass = k_cfg_max <= KVCO_MAX and not unreachable

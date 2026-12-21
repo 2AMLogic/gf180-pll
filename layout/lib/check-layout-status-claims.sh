@@ -149,7 +149,7 @@
 #
 #   * every block that reads as drawn must have at least one committed DRC log
 #     for its own top cell, recorded on the pinned KLayout, carrying the deck's
-#     own `Klayout DRC run is clean.` verdict; and every block that reads as
+#     clean verdict (legacy runner or direct deck); and every block that reads as
 #     LVS-matched must likewise have at least one on-pin log carrying
 #     `Congratulations! Netlists match.`. "At least one", not "all", on purpose:
 #     `sim/`-style append-only evidence means a superseded off-pin run stays in
@@ -177,7 +177,7 @@
 # cell the evidence tree grades:
 #
 #   * every top cell for which some committed log carries the deck's own
-#     `Klayout DRC run is clean.` must have at least one such log on the pin,
+#     DRC-clean verdict must have at least one such log on the pin,
 #     and the same for `Congratulations! Netlists match.` -- not just the four
 #     block tops. A sub-cell verdict is the warrant under a block verdict; a
 #     warrant taken on an engine this repository does not grade on is exactly
@@ -250,13 +250,9 @@
 #
 # A tenth guard, the OFF-GRID RULE, added 2026-09-30 (issue #671), grades the
 # *check class* a DRC claim says it ran under, against the deck's own record of
-# which class it actually ran. `layout/harness/drc.py` appends `--no_offgrid`
-# unless `offgrid=True`, and the PDK deck prints
-#
-#     Offgrid enabled:  true | false
-#
-# into every stdout log, so the committed artifact is unambiguous -- and seven
-# `layout/evidence/vco-layout/PROOF-*.md` documents nonetheless said their run
+# which class it actually ran. The harness disables off-grid checks by default.
+# The legacy runner echoes the flag, and the direct deck records each executed
+# off-grid rule. Seven `layout/evidence/vco-layout/PROOF-*.md` documents said their run
 # was `--offgrid`, several in the words "signoff-grade -- the off-grid check
 # class is included, not skipped", each naming by path a committed log that
 # recorded `false`. Off-grid is the class that catches geometry snapped off the
@@ -281,22 +277,17 @@
 #     committed deck logs record plus every committed `*.gds` basename, so it is
 #     derived from the tree and not restated. A claim whose subject cannot be
 #     resolved fails asking to be named, rather than passing unchecked;
-#   * where the claim's own window names a DRC log *by path*, that log is graded
-#     directly: it must be committed, and it must carry an `Offgrid enabled:`
-#     line at all. A named log that is absent, or truncated before the deck
-#     printed the line, attests nothing and says so -- a claim pointed at
-#     nothing is the failure mode, not a free pass;
-#   * a claim is **attested** when a committed deck log for its cell records
-#     `Offgrid enabled:  true`. `layout/evidence/pfd-cp-layout/drc-clean-offgrid/`
-#     is this repository's precedent for what that looks like;
-#   * an unattested claim must be **disclosed**: the same document must state,
+#   * where the claim names logs, each cited run must attest the cell.
+#     Otherwise any committed DRC log for the top cell can attest the claim. The legacy
+#     runner echoes its flag; the direct deck logs each executed *_OFFGRID rule.
+#   * an uncited, unattested claim must be **disclosed**: the same document must state,
 #     live, the `--no_offgrid` default its committed evidence actually records
 #     (`--no_offgrid`, or "non-`--offgrid`"). That is not an invented marker --
 #     `cp-block-layout/PROOF.md`, `cp-leg-proof/PROOF.md` and
 #     `pfdcp-inv-proof/PROOF.md` were already written that way, and are why the
 #     defect is a drift rather than a convention. Anything else fails.
 #
-# Attestation is per *cell*, not per *run*: a second document describing a
+# For an uncited claim, attestation is per cell: a second document describing a
 # different `--offgrid` run of an already-attested cell passes on the first
 # one's log. That is deliberate -- the deck is a pure function of the committed
 # GDS and the flag, so a per-run identity would demand one committed log per
@@ -789,11 +780,9 @@ fi
 klayout_pin_rule() {
   local evidence="$1" harness_env="$2" blocks="$3"
   PYTHONPATH="${REPO_ROOT}/lib${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${evidence}" "${harness_env}" "${blocks}" <<'PY'
-import os
-import re
 import sys
 
-from checklib.layout import klayout_pin
+from checklib.layout import DIRECT_RESULT, deck_log_version, deck_logs, klayout_pin
 
 evidence, harness_env, blocks_spec = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -890,6 +879,27 @@ OFF_PIN_DISCLOSED = {
         "prove() negative-control re-run under --combine (issue #980, DR-043); inv_tb is cell-level disclosed",
     "inv-tb-combine-f6eeac7/lvs-fault/lvs.stdout.log":
         "prove() negative-control re-run under --combine (issue #980, DR-043); inv_tb is cell-level disclosed",
+    # The option-B loop filter's stock variant-D DRC/LVS record (issue #753,
+    # DR-042 Decision 4). No 0.28.16 binary exists on the capturing host, so
+    # these logs are from 0.30.12. The loop_filter cell's only on-pin match log
+    # is the #748 patched-deck option-A diagnostic, which is not a warrant for
+    # this run: reproducing this match on the pin is an open item on #753.
+    "loop-filter-optionB-variantD/lvs-variant-D/lvs.stdout.log":
+        "stock variant-D LVS of the option-B loop filter (issue #753, DR-042); no 0.28.16 binary on the capturing host, on-pin reproduction open on #753",
+    "loop-filter-optionB-variantD/lvs-variant-D-before-class-fix/lvs.stdout.log":
+        "reference-class probe, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-link/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042 Decision 4)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-vctrl-landing/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/lvs.stdout.log":
+        "LVS negative control, deliberately a mismatch (issue #753, DR-042)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-link/replay/lvs.stdout.log":
+        "opened-link control rerun on hashed input with KLayout 0.30.12 (issue #753)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-open-vctrl-landing/replay/lvs.stdout.log":
+        "VCTRL landing control rerun on hashed input with KLayout 0.30.12 (issue #753)",
+    "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/replay/lvs.stdout.log":
+        "plate-short control rerun on hashed input with KLayout 0.30.12 (issue #753)",
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts
@@ -928,36 +938,24 @@ if pin is None and not failed:
         "anything" % harness_env
     )
 
-VERSION_RE = re.compile(r"Your Klayout version is: (KLayout [0-9][0-9.]*)")
-CELL_RE = re.compile(r"on cell ([A-Za-z0-9_]+)")
-
 logs = []
-for dirpath, _dirnames, filenames in os.walk(evidence):
-    for name in sorted(filenames):
-        if not name.endswith(".log"):
-            continue
-        path = os.path.join(dirpath, name)
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        found = VERSION_RE.search(text)
-        if not found:
-            continue
-        cell = CELL_RE.search(text)
-        logs.append(
-            {
-                "rel": os.path.relpath(path, evidence),
-                "version": found.group(1),
-                "cell": cell.group(1) if cell else "",
-                "drc_clean": DRC_CLEAN in text,
-                "lvs_match": LVS_MATCH in text,
-            }
-        )
+for rel, text, cell in deck_logs(evidence):
+    version = deck_log_version(text)
+    if text.startswith("PV harness KLayout version: ") and not version:
+        fail("layout/evidence/%s carries an unreadable KLayout version stamp" % rel)
+    direct_results = DIRECT_RESULT.findall(text)
+    if not version and not direct_results:
+        continue
+    clean = direct_results == ["SUCCESS (0 violations)"] if direct_results else DRC_CLEAN in text
+    if direct_results and clean and not cell:
+        fail("layout/evidence/%s has a clean DRC verdict but no identifiable top cell" % rel)
+    logs.append({
+        "rel": rel, "version": version, "cell": cell,
+        "drc_clean": clean, "lvs_match": LVS_MATCH in text,
+    })
 
 on_pin = [entry for entry in logs if pin is not None and entry["version"] == pin]
-off_pin = [entry for entry in logs if pin is not None and entry["version"] != pin]
+off_pin = [entry for entry in logs if pin and entry["version"] and entry["version"] != pin]
 
 for entry in sorted(off_pin, key=lambda e: e["rel"]):
     if entry["rel"] not in OFF_PIN_DISCLOSED:
@@ -984,17 +982,16 @@ for item in blocks_spec.split(";"):
     if not item:
         continue
     label, top, has_drc, has_lvs = item.split("|")
-    for want, flag, needle, what in (
-        ("drc_clean", has_drc, DRC_CLEAN, "DRC-clean"),
-        ("lvs_match", has_lvs, LVS_MATCH, "LVS-match"),
+    for want, flag, what in (
+        ("drc_clean", has_drc, "DRC-clean"),
+        ("lvs_match", has_lvs, "LVS-match"),
     ):
         if flag != "yes":
             continue
         if not any(e["cell"] == top and e[want] for e in on_pin):
             fail(
                 "%s reads as %s from the evidence tree, but no committed deck "
-                "log for top cell `%s` carries that verdict on %s -- every "
-                "such log is from some other KLayout build. T1 items 3 and 4 "
+                "log for top cell `%s` carries that verdict on %s. T1 items 3 and 4 "
                 "score this verdict; it has to be reproducible on the engine "
                 "this repository pins." % (label, what, top, pin)
             )
@@ -1010,16 +1007,17 @@ for entry in logs:
     for want, needle_name in (("drc_clean", "DRC-clean"), ("lvs_match", "LVS-match")):
         if entry[want]:
             graded_tops.setdefault((entry["cell"], needle_name), []).append(entry)
+missing_pin = set()
 for (top, what), entries in sorted(graded_tops.items()):
     if top in OFF_PIN_TOPCELL_DISCLOSED:
         continue
-    if any(e["version"] == pin for e in entries):
+    if pin and any(e["version"] == pin for e in entries):
         continue
+    missing_pin.add(top)
     fail(
         "top cell `%s` carries a %s verdict in %d committed deck log(s), but "
-        "not one of them is on %s -- every one is from some other KLayout "
-        "build. Re-run it on the pin (see that cell's PROOF for the exact "
-        "command), or, if this cell's verdicts are deliberately not graded on "
+        "not one of them is on %s. Re-run it on the pin (see that cell's "
+        "PROOF for the exact command), or, if this cell's verdicts are deliberately not graded on "
         "the pin, name it in OFF_PIN_TOPCELL_DISCLOSED in this script with the "
         "reason. Disclosing the individual logs in OFF_PIN_DISCLOSED is not "
         "enough: that excuses a superseded run, not an ungraded cell."
@@ -1030,8 +1028,11 @@ print("layout/evidence/ DRC/LVS deck logs say:")
 print(
     "  %d deck logs carry a KLayout version stamp; %d on the pin (%s), "
     "%d off-pin"
-    % (len(logs), len(on_pin), pin, len(off_pin))
+    % (sum(e["version"] is not None for e in logs), len(on_pin), pin, len(off_pin))
 )
+for entry in logs:
+    if not entry["version"]:
+        print("  no usable KLayout version stamp: %s" % entry["rel"])
 for entry in sorted(off_pin, key=lambda e: e["rel"]):
     print(
         "  off-pin  %-16s %-56s (%s)"
@@ -1044,7 +1045,7 @@ print(
     "pin, %d deliberately exempt (%s)"
     % (
         len(graded_cells),
-        len(graded_cells) - len(exempt_cells),
+        len(graded_cells) - len(exempt_cells) - len(missing_pin),
         len(exempt_cells),
         ", ".join(exempt_cells) or "none",
     )
@@ -1343,16 +1344,18 @@ PY
 # --- The off-grid rule (see the header) ------------------------------------
 #
 # Grades every live `--offgrid` / "signoff-grade" DRC claim in
-# `layout/evidence/*/*.md` against the `Offgrid enabled:` line the committed
-# deck logs record for the cell that claim is about. Reads only committed text
-# files -- no PDK, no KLayout, not even `klayout.db`.
+# `layout/evidence/*/*.md` against the recorded check class for its top cell.
+# The legacy flag, direct deck execution trace and report database are all text.
 offgrid_rule() {
   local evidence="$1"
-  python3 - "${evidence}" <<'PY'
+  PYTHONPATH="${REPO_ROOT}/lib${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${evidence}" <<'PY'
 import glob
 import os
 import re
 import sys
+from typing import NamedTuple
+
+from checklib.layout import deck_logs, offgrid_enabled
 
 evidence = sys.argv[1]
 
@@ -1365,26 +1368,59 @@ def fail(msg):
     sys.stderr.write("FAIL: %s\n" % msg)
 
 
-# What the PDK deck prints on every run, and the only thing that settles which
-# check class ran. `layout/harness/drc.py` appends `--no_offgrid` unless
-# `offgrid=True`, so this line is the flag's own echo.
-OFFGRID_RE = re.compile(r"Offgrid enabled:\s*(true|false)", re.I)
-CELL_RE = re.compile(r"on cell ([A-Za-z0-9_]+)")
-
 # A claim. `--no_offgrid` cannot match: `_` is not `-`.
 CLAIM_RE = re.compile(r"--offgrid|signoff-grade", re.I)
 # ...unless it is negated, which is the honest description of a default run:
 # "(default, no `--offgrid`)", "non-`--offgrid`", "without `--offgrid`".
-NEGATED_RE = re.compile(r"(?:\bno|\bnon|\bnot|\bwithout)[-\s]+`?$", re.I)
+NEGATED_RE = re.compile(r"(?:\bno|\bnon|\bnot(?: the)?|\bwithout)[-\s]+`?$", re.I)
 # The disclosure that excuses an unattested claim -- the shape
 # cp-block-layout/PROOF.md, cp-leg-proof/PROOF.md and pfdcp-inv-proof/PROOF.md
 # were already written in.
 DISCLOSURE_RE = re.compile(r"--no_offgrid|non-`?--offgrid", re.I)
-STRUCK_RE = re.compile(r"~~.+?~~")
+STRUCK_RE = re.compile(r"~~.+?~~", re.S)
+# The VCO correction notes quote the withdrawn mode before citing its rebuttal.
+REPORTED_STRUCK_RE = re.compile(
+    r"\b(?:wording|claim) struck above (?:claimed|stated|said) (?:this|the) run was "
+    r"`?--offgrid`?(?:\s*\([`'\"]?signoff-grade[`'\"]?\))?", re.I,
+)
 # A DRC log named by path. `drc` in the path is what keeps an LVS or netcheck
 # log sitting in the same table out of it -- those carry no `Offgrid enabled:`
 # line and never could.
-NAMED_LOG_RE = re.compile(r"`([A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log)`", re.I)
+LOG_PATH = r"[A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log"
+REFERENCE_DEF_RE = re.compile(
+    r"(?m)^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:\n[ \t]*)?(?:<([^>\n]+)>|(\S+))[^\n]*$"
+)
+REFERENCE_LINK_RE = re.compile(r"\[(?P<label>[^\[\]\n]+)\](?!\()(?:\[(?P<ref>[^\]\n]*)\])?")
+NAMED_LOG_RE = re.compile(
+    rf"\[[^\]\n]*\]\(\s*<?(?P<link>{LOG_PATH})>?(?=[#?\s)])"
+    r"|(?P<unresolved>\[[^\[\]\n]+\]\[[^\]\n]*\])"
+    rf"|(?<![\w./:-])(?P<path>{LOG_PATH})(?![\w/-]|\.\w)",
+    re.I,
+)
+LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
+# Consume Markdown escapes, HTML comments and whole tags in source order.
+# A <details> example inside a quoted attribute or comment is part of that token.
+HTML_TOKEN_RE = re.compile(
+    r"""\\[\\<] | <!-- .*? (?: --> | \Z )
+        | < (?P<closing>/?) (?P<name>[a-zA-Z][a-zA-Z0-9-]*) (?=[\s/>])
+          (?: [^<>"'] | "[^"]*" | '[^']*' )* >""",
+    re.X | re.S,
+)
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+# A real table starts with a header and alignment row, with optional outer pipes.
+ALIGNMENT_ROW = re.compile(
+    rf"(?:{QUOTE_PREFIX_RE.pattern})*[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?"
+)
+ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:-+|=+)[ \t]*")
+SUMMARY_BREAK = "\x04"
+SECTION_BREAK = "\x05"
+LIST_END = "\x06"
+# Preserve code literals through HTML, strikethrough and reference processing.
+MASK_CODE = str.maketrans("<~[]", "\x00\x01\x02\x03")
+UNMASK_CODE = str.maketrans("\x00\x01\x02\x03", "<~[]")
 
 # Two occurrences inside one phrase ("`--offgrid` (signoff-grade)", 12
 # characters apart) are one claim, not two. Deliberately tight: two *table
@@ -1393,8 +1429,7 @@ NAMED_LOG_RE = re.compile(r"`([A-Za-z0-9_./-]*drc[A-Za-z0-9_./-]*\.log)`", re.I)
 # per-cell -- the `vco_out_buffer` row of PROOF-mirror-buffer.md is exactly
 # that shape.
 COALESCE = 40
-# How far from a claim a named log may sit and still be the log it names. One
-# markdown table row, generously.
+# A nearby prose caption can supply a citation omitted from the claim itself.
 NAMED_REACH = 160
 # How close a top cell has to sit to a claim to be read as its subject
 # regardless of which evidence directory that cell belongs to. Inside this
@@ -1410,30 +1445,8 @@ NEAR_AFTER = 60
 
 # --- What the committed logs actually record -------------------------------
 
-logs = {}            # path relative to layout/evidence/ -> (cell, offgrid|None)
-offgrid_true = set()  # cells with a committed log recording `true`
-offgrid_any = set()   # cells with any committed log carrying the line at all
-for dirpath, _dirnames, filenames in os.walk(evidence):
-    for name in sorted(filenames):
-        if not name.endswith(".log"):
-            continue
-        path = os.path.join(dirpath, name)
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        found = OFFGRID_RE.search(text)
-        cell = CELL_RE.search(text)
-        rel = os.path.relpath(path, evidence)
-        logs[rel] = (
-            cell.group(1) if cell else "",
-            found.group(1).lower() if found else None,
-        )
-        if cell and found:
-            offgrid_any.add(cell.group(1))
-            if found.group(1).lower() == "true":
-                offgrid_true.add(cell.group(1))
+logs = {rel: (cell, offgrid_enabled(text)) for rel, text, cell in deck_logs(evidence)}
+offgrid_true = {cell for cell, enabled in logs.values() if cell and enabled}
 
 # The top-cell vocabulary, derived from the tree rather than restated: every
 # cell a committed deck log names, plus every committed GDS basename.
@@ -1442,7 +1455,7 @@ for gds in glob.glob(os.path.join(evidence, "*", "*.gds")):
     cells.add(os.path.basename(gds)[: -len(".gds")])
 # Longest first, so `pfd_cp` is preferred over a bare `cp` at the same position.
 CELL_TOKEN_RE = (
-    re.compile(r"\b(%s)\b" % "|".join(sorted(cells, key=len, reverse=True)))
+    re.compile(r"\b(%s)\b" % "|".join(map(re.escape, sorted(cells, key=len, reverse=True))))
     if cells
     else None
 )
@@ -1471,27 +1484,274 @@ def resolve_log(directory, name):
     if marker in normalised:
         candidates.append(normalised.split(marker, 1)[1])
     for candidate in candidates:
+        candidate = os.path.normpath(candidate)
         if candidate in logs:
             return candidate
     return None
 
 
-n_docs = n_attested = n_disclosed = n_struck = n_negated = 0
+def expand_references(text):
+    """Put each reference destination at its point of use, like an inline link."""
+    def label_key(label):
+        return " ".join(label.split()).casefold()
+
+    # Definitions can follow their uses. Markdown uses the first definition.
+    references = {}
+    for definition in REFERENCE_DEF_RE.finditer(text):
+        references.setdefault(label_key(definition[1]), definition[2] or definition[3])
+
+    def expand(link):
+        destination = references.get(label_key(link["ref"] or link["label"]))
+        if destination is None:
+            return link[0]
+        return f'[{link["label"]}](<{destination}>)'
+
+    return REFERENCE_LINK_RE.sub(expand, REFERENCE_DEF_RE.sub("", text))
+
+
+class Passage(NamedTuple):
+    scope: tuple
+    table_row: bool
+    text: str
+
+
+def prose_parts(section, lines):
+    prose = "".join(lines).replace(SUMMARY_BREAK, "\n\n")
+    parts = re.split(rf"(?m)(^.*\|.*$)|\n[ \t]*\n|\n(?={LIST_ITEM_RE.pattern})", prose)
+    for part in parts:
+        if part and part.strip():
+            yield section, False, part
+
+
+def passage_parts(text):
+    """Keep each physical table row intact, even when a summary ends inside a cell."""
+    for section, body in enumerate(text.split(SECTION_BREAK)):
+        lines = body.splitlines(keepends=True)
+        start = 0
+        in_table = False
+        for i, line in enumerate(lines):
+            if "|" not in line:
+                in_table = False
+                continue
+            if not in_table:
+                below = lines[i + 1].strip() if i + 1 < len(lines) else ""
+                if "|" not in below or not ALIGNMENT_ROW.fullmatch(below):
+                    continue
+                in_table = True
+            yield from prose_parts(section, lines[start:i])
+            yield section, True, line.replace(SUMMARY_BREAK, "")
+            start = i + 1
+        yield from prose_parts(section, lines[start:])
+
+
+def claim_passages(text):
+    """Join soft wraps and retain the enclosing section and list items."""
+    items = []
+    for block, (section, row, part) in enumerate(passage_parts(text)):
+        part = part.lstrip("\n").expandtabs(4)
+        indent = len(part) - len(part.lstrip(" "))
+        while items and indent < items[-1][0]:
+            items.pop()
+        if part.strip() == LIST_END:
+            continue
+        # A line can open several items, e.g. a quoted list inside a bullet.
+        offset = 0
+        while marker := LIST_ITEM_RE.match(part, offset):
+            offset = marker.end()
+            items.append((offset, block))
+        scope = (section, *(item for _, item in items))
+        part = " ".join(part.split())
+        if "|" in part:
+            yield Passage(scope, row, part)
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", part):
+            # A semicolon may introduce either another claim or its evidence.
+            clauses = re.split(r";\s+", sentence)
+            statement = clauses[0]
+            for clause in clauses[1:]:
+                if CLAIM_RE.search(statement) and CLAIM_RE.search(clause):
+                    yield Passage(scope, row, statement)
+                    statement = clause
+                else:
+                    statement += "; " + clause
+            yield Passage(scope, row, statement)
+
+
+def protect_code_markup(text):
+    """Mask markup inside code, including the delimiters of tilde fences."""
+    paragraph = []
+    containers = []
+    fence = ""
+
+    def flush_paragraph():
+        masked = CODE_SPAN_RE.sub(lambda m: m[0].translate(MASK_CODE), "".join(paragraph))
+        paragraph.clear()
+        return masked
+
+    for line in text.expandtabs(4).splitlines(keepends=True):
+        content = line
+        list_prefix = ""
+        # A fence belongs to the list items and block quotes that opened it.
+        for depth, prefix in enumerate(containers):
+            if prefix == ">":
+                quote = QUOTE_PREFIX_RE.match(content)
+                if quote:
+                    content = content[quote.end():]
+                    continue
+            elif content.startswith(prefix) or not content.strip():
+                list_prefix += content[:len(prefix)]
+                content = content[len(prefix):]
+                continue
+            fence = ""
+            yield flush_paragraph()
+            if prefix == ">" and any(p != ">" for p in containers[depth + 1:]):
+                # Closing a quote also closes its list, even if the next
+                # paragraph happens to be indented. Retain outer list items.
+                outer_indent = sum(len(p) for p in containers[:depth] if p != ">")
+                yield "\n\n" + " " * outer_indent + LIST_END + "\n\n"
+            del containers[depth:]
+            break
+        while not fence and not content.startswith("    "):
+            marker = QUOTE_PREFIX_RE.match(content) or LIST_ITEM_RE.match(content)
+            if not marker:
+                break
+            yield flush_paragraph()
+            if marker.re is QUOTE_PREFIX_RE:
+                containers.append(">")
+            else:
+                containers.append(" " * marker.end())
+                list_prefix += marker[0]
+            content = content[marker.end():]
+
+        # Strip quote markers so quote-only lines separate paragraphs. Keep
+        # list markers and hanging indents so citations stay in their item.
+        line = list_prefix + content
+        marker = FENCE_RE.match(content)
+        if fence:
+            yield line.translate(MASK_CODE)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+        # Indented code can start after a blank line, never on a soft wrap.
+        if not fence and content.strip() and (paragraph or not content.startswith("    ")):
+            # Mark section starts while source lines and container prefixes are
+            # still available. A Setext underline belongs to the paragraph above.
+            if ATX_HEADING.match(content):
+                yield flush_paragraph()
+                yield SECTION_BREAK
+                paragraph.append(line)
+                yield flush_paragraph()
+            elif paragraph and SETEXT_UNDERLINE.fullmatch(content.rstrip("\n")):
+                yield SECTION_BREAK
+                yield flush_paragraph()
+            else:
+                paragraph.append(line)
+        else:
+            yield flush_paragraph()
+            yield line.translate(MASK_CODE)
+    yield flush_paragraph()
+
+
+def visible_html(token):
+    # Markup inside code has already been masked, so its paths stay visible.
+    if token[0].startswith("<!--"):
+        return ""
+    if token["closing"] and token["name"].lower() == "summary":
+        # A summary is a distinct statement even with no blank line before the body.
+        return token[0] + SUMMARY_BREAK
+    return token[0]
+
+
+def details_blocks(text):
+    """Pair real opening tags with their closes, including nested and unclosed blocks."""
+    stack = []
+    blocks = []
+    for tag in HTML_TOKEN_RE.finditer(text):
+        if (tag["name"] or "").lower() != "details":
+            continue
+        if not tag["closing"]:
+            stack.append(tag.start())
+        elif stack:
+            blocks.append((stack.pop(), tag.end()))
+    return sorted(blocks + [(opening, len(text)) for opening in stack])
+
+
+def evidence_passages(text):
+    """Split prose around inline evidence while preserving its full citation text."""
+    inline = []
+    fragments = []
+    start = 0
+    marker = "\x07"
+    while marker in text:
+        marker += "\x07"
+    for opening, closing in details_blocks(text):
+        block = text[opening:closing]
+        if opening < start or "\n" in block or CLAIM_RE.search(block):
+            continue
+        # A single-line block without a claim belongs to its surrounding
+        # statement. Its summary, pipes and punctuation cannot end that statement.
+        fragments.extend((text[start:opening], f"{marker}{len(inline)}{marker}"))
+        inline.append(" ".join(block.replace(SUMMARY_BREAK, "").split()))
+        start = closing
+    fragments.append(text[start:])
+    token = re.compile(rf"{marker}([0-9]+){marker}")
+    for passage in claim_passages("".join(fragments)):
+        yield passage._replace(text=token.sub(lambda m: inline[int(m[1])], passage.text))
+
+
+n_docs = n_claims = n_attested = n_disclosed = n_struck = n_negated = 0
 
 for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     directory = os.path.basename(os.path.dirname(doc))
     rel = "layout/evidence/%s/%s" % (directory, os.path.basename(doc))
     try:
         with open(doc, encoding="utf-8") as fh:
-            flat = re.sub(r"\s+", " ", fh.read())
+            text = fh.read()
     except OSError as exc:  # pragma: no cover - unreadable committed file
         fail("cannot read %s: %s" % (rel, exc))
         continue
 
+    text = "".join(protect_code_markup(text))
+    text = HTML_TOKEN_RE.sub(visible_html, text)
+    text = expand_references(text)
+    parts = list(evidence_passages(text))
+    flat = "\n".join(part.text for part in parts)
+    blocks = details_blocks(flat)
     struck = [(m.start(), m.end()) for m in STRUCK_RE.finditer(flat)]
+    flat = flat.translate(UNMASK_CODE)
+    first_retraction = next((end for start, end in struck if CLAIM_RE.search(flat, start, end)), None)
+    if first_retraction is not None:
+        struck.extend(m.span() for m in REPORTED_STRUCK_RE.finditer(flat, first_retraction))
 
     def is_struck(pos):
         return any(start <= pos < end for start, end in struck)
+
+    def cited_logs(start, end):
+        return [
+            citation[citation.lastgroup] for citation in NAMED_LOG_RE.finditer(flat, start, end)
+            if not is_struck(citation.start())
+        ]
+
+    def first_block(left, right, after=0):
+        for opening, closing in blocks:
+            if left <= opening < right and after < closing:
+                return opening, closing
+        return None
+
+    def prose(left, right):
+        return "|" not in flat[left:right] and not CLAIM_RE.search(flat, left, right)
+
+    def can_supply_caption(i, j):
+        return 0 <= j < len(parts) and parts[i].scope == parts[j].scope and not parts[j].table_row
+
+    def caption_logs(left, right, claim):
+        near_left = max(left, claim.start() - NAMED_REACH)
+        near_right = min(right, claim.end() + NAMED_REACH)
+        if prose(left, right) and cited_logs(near_left, near_right):
+            return cited_logs(left, right)
+        return []
 
     # The disclosure has to be live too -- striking it through is how a
     # correction is *withdrawn*, and a withdrawn disclosure excuses nothing.
@@ -1499,12 +1759,13 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
         not is_struck(m.start()) for m in DISCLOSURE_RE.finditer(flat)
     )
 
-    # Where each known top cell is named in this document, live occurrences
-    # only: a struck cell name belongs to superseded history.
+    # A log's path can contain another cell's name. Keep the offsets for
+    # subject lookup and exclude path tokens and struck names from it.
+    subjects = re.sub(LOG_PATH, lambda path: " " * len(path.group()), flat, flags=re.I)
     named_at = (
         [
             (m.start(), m.group(1))
-            for m in CELL_TOKEN_RE.finditer(flat)
+            for m in CELL_TOKEN_RE.finditer(subjects)
             if not is_struck(m.start())
         ]
         if CELL_TOKEN_RE is not None
@@ -1514,28 +1775,52 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
     graded_here = 0
     previous = None
 
-    for m in CLAIM_RE.finditer(flat):
+    passages = list(re.finditer(r"[^\n]+", flat))
+    # Evidence bullets belong to the closest enclosing item with a claim.
+    # A sibling item has a different scope even if it has the same indentation.
+    list_claims = {}
+    nested_logs = {}
+    for i, (scope, _, statement) in enumerate(parts):
+        if len(scope) == 1:  # Outside a list item.
+            continue
+        if CLAIM_RE.search(statement):
+            list_claims[scope] = i
+        elif scope not in list_claims:
+            parent = scope[:-1]
+            while parent and parent not in list_claims:
+                parent = parent[:-1]
+            if parent:
+                nested_logs.setdefault(list_claims[parent], []).extend(cited_logs(*passages[i].span()))
+    claims = (
+        (i, claim) for i, passage in enumerate(passages)
+        for claim in CLAIM_RE.finditer(flat, *passage.span())
+    )
+    for i, m in claims:
+        start, end = passages[i].span()
         if is_struck(m.start()):
             n_struck += 1
             continue
-        if NEGATED_RE.search(flat[max(0, m.start() - 16):m.start()]):
+        if NEGATED_RE.search(flat[max(start, m.start() - 16):m.start()]):
             n_negated += 1
             continue
-        if previous is not None and m.start() - previous < COALESCE:
+        if previous is not None and start <= previous and m.start() - previous < COALESCE:
             continue
         previous = m.start()
 
-        quoted = flat[max(0, m.start() - 80):m.end() + 60].strip()
+        quoted = flat[max(start, m.start() - 80):min(end, m.end() + 60)].strip()
 
         # --- Which cell is this claim about? --------------------------------
         own = dir_cells.get(directory, set())
+        table_row = "|" in passages[i].group()
         before = [(pos, name) for pos, name in named_at if pos <= m.start()]
         after = [(pos, name) for pos, name in named_at if pos > m.start()]
         near_before = [
-            name for pos, name in before if m.start() - pos <= NEAR_BEFORE
+            name for pos, name in before
+            if pos >= start and (table_row or m.start() - pos <= NEAR_BEFORE)
         ]
         near_after = [
-            name for pos, name in after if pos - m.end() <= NEAR_AFTER
+            name for pos, name in after
+            if pos < end and (table_row or pos - m.end() <= NEAR_AFTER)
         ]
         own_before = [name for _pos, name in before if name in own]
         own_after = [name for _pos, name in after if name in own]
@@ -1566,79 +1851,100 @@ for doc in sorted(glob.glob(os.path.join(evidence, "*", "*.md"))):
 
         graded_here += 1
 
-        # --- The log this claim names by path, if any -----------------------
-        window = flat[max(0, m.start() - NAMED_REACH):m.end() + NAMED_REACH]
-        attested_by = None
-        for found in NAMED_LOG_RE.finditer(window):
-            name = found.group(1)
+        # Grade every citation in the claim's own row or statement. An
+        # uncited verdict can also have a nearby prose caption, or a
+        # <details> block of captured output. A separate row or claim has
+        # its own evidence and cannot supply that caption.
+        # Table rows already contain their inline details in full. In prose
+        # a block opened in this statement can continue into later passages.
+        block = None if parts[i].table_row else first_block(m.end(), end)
+        named = cited_logs(start, block[0] if block else end)
+        if not named:
+            # An uncited summary can describe its enclosing block. A direct
+            # citation in that summary or its body has already taken precedence.
+            if not block and not parts[i].table_row:
+                block = first_block(start, m.start(), after=m.start())
+            for j in (i - 1, i + 1):
+                if not can_supply_caption(i, j):
+                    continue
+                left, right = passages[j].span()
+                if j < i or block:
+                    named.extend(caption_logs(left, right, m))
+                    continue
+
+                # A claim before the opener owns the block. A claim inside
+                # the summary or body can describe the same evidence.
+                following = first_block(left, right)
+                if following and prose(left, following[0]):
+                    block = following
+                    named.extend(caption_logs(left, block[0], m))
+                    left = min(block[1], right)
+                caption = caption_logs(left, right, m)
+                named.extend(caption)
+                # A cited caption can end with a period or be followed by a
+                # pipe in the summary. Either puts the opener in a new passage.
+                if caption and not block and can_supply_caption(i, j + 1):
+                    opening = passages[j + 1].start()
+                    block = first_block(opening, opening + 1)
+        if block:
+            named.extend(cited_logs(block[0], max(block[1], end)))
+        named.extend(nested_logs.get(i, ()))
+
+        unsupported = []
+        for name in dict.fromkeys(named):
             resolved = resolve_log(directory, name)
-            if resolved is None:
+            if resolved is not None and logs[resolved] == (cell, True):
+                continue
+            unsupported.append(name)
+            if name.startswith("["):
+                fail("%s cannot resolve the Markdown log reference %s." % (rel, name))
+            elif resolved is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
                     "which is not committed under layout/evidence/. A claim "
                     'pointed at nothing attests nothing. Quoted: "...%s..."'
                     % (rel, name, quoted)
                 )
-                continue
-            _log_cell, value = logs[resolved]
-            if value is None:
+            elif logs[resolved][1] is None:
                 fail(
                     "%s makes an off-grid DRC claim naming the deck log `%s`, "
-                    "but that committed log carries no `Offgrid enabled:` line "
-                    "at all -- it is truncated, or was not produced by the PDK "
-                    "DRC deck, so it cannot settle which check class ran. "
+                    "but that log records neither the legacy off-grid flag nor "
+                    "a direct-deck rule execution or final DRC result. "
                     'Quoted: "...%s..."' % (rel, name, quoted)
                 )
-                continue
-            if value == "true":
-                attested_by = resolved
 
-        if attested_by is not None or cell in offgrid_true:
+        if (named and not unsupported) or (not named and cell in offgrid_true):
             n_attested += 1
             continue
 
-        if disclosed:
+        if not named and disclosed:
             n_disclosed += 1
             continue
 
-        recorded = sorted(
-            {
-                value
-                for name, (log_cell, value) in logs.items()
-                if log_cell == cell and value is not None
-            }
-        )
+        sources = ", ".join(unsupported) if named else "the committed logs for this cell"
         fail(
             "%s claims an off-grid (`--offgrid` / signoff-grade) DRC run for "
-            "top cell `%s`, but no committed deck log for that cell records "
-            "`Offgrid enabled:  true` -- %s. Either commit the `--offgrid` run "
+            "top cell `%s`, but the claim has no off-grid evidence in %s. "
+            "Either commit the `--offgrid` run "
             "beside the default one (layout/evidence/pfd-cp-layout/"
             "drc-clean-offgrid/ is the precedent), or strike the claim and "
             "restate it as the `--no_offgrid` default run the committed log "
             "actually records (layout/evidence/cp-block-layout/PROOF.md is the "
             'precedent). Quoted: "...%s..."'
-            % (
-                rel,
-                cell,
-                (
-                    "every one records `%s`" % "`/`".join(recorded)
-                    if recorded
-                    else "no committed log records that line for it at all"
-                ),
-                quoted,
-            )
+            % (rel, cell, sources, quoted)
         )
 
     if graded_here:
+        n_claims += graded_here
         n_docs += 1
 
 print("layout/evidence/ off-grid DRC claims say:")
-if n_attested or n_disclosed:
+if n_claims:
     print(
         "  %d claim(s) across %d document(s): %d attested by a committed log "
-        "recording `Offgrid enabled:  true`, %d disclosed as the "
+        "recording off-grid checks, %d disclosed as the "
         "`--no_offgrid` default run"
-        % (n_attested + n_disclosed, n_docs, n_attested, n_disclosed)
+        % (n_claims, n_docs, n_attested, n_disclosed)
     )
 else:
     print("  no document makes an off-grid DRC claim")

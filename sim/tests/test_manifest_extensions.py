@@ -1897,6 +1897,12 @@ class RawFileParsingTests(unittest.TestCase):
         raw = self._raw("time v(clk)\n0 1\n1 2\n")
         self.assertEqual(raw.rows(), ((0.0, 1.0), (1.0, 2.0)))
 
+    def test_expected_columns_are_checked_even_after_a_permissive_read(self):
+        raw = self._raw("0 bad\n1 2\n")
+        self.assertEqual(raw.rows(), ((1.0, 2.0),))
+        with self.assertRaisesRegex(derived.DerivedError, "line 1"):
+            raw.rows(expected_columns=("time", "v(clk)"))
+
     def test_garbage_after_real_data_is_an_error_not_a_dropped_sample(self):
         raw = self._raw("0 1\n1 2\nError: timestep too small\n3 4\n")
         with self.assertRaises(derived.DerivedError) as ctx:
@@ -2494,6 +2500,41 @@ class PhasedRunTests(PhasedFixture):
         self.assertTrue(result.raw_files["jit.dat"].exists())
         self.assertEqual([p.name for p in result.phases], ["push", "jit"])
         self.assertTrue(all(p.status == "ok" for p in result.phases))
+
+    def test_a_silent_deck_does_not_erase_a_sibling_decks_named_solver(self):
+        """The deliberate divergence from the init rule, at point level (#755).
+
+        A deck whose output did not name a solver is *missing evidence* about
+        that deck, not evidence that a different solver ran -- so unlike the
+        init file, one silent deck must not blank the whole point's solver.
+        The #755 cross-backend comparison rests on the named value surviving a
+        phased point, so the join rule is pinned here and not only per phase.
+        """
+        tb = testbench.load(self.write_phased({}))
+        result = self._run(
+            tb,
+            outputs={
+                "push": "Using SPARSE 1.3 as Direct Linear Solver\n" + PUSH_LOG,
+                "jit": "",
+            },
+        )
+        self.assertEqual(result.status, "ok", result.message)
+        self.assertEqual([p.solver for p in result.phases], ["SPARSE 1.3", ""])
+        self.assertEqual(result.solver, "SPARSE 1.3")
+
+    def test_a_point_whose_decks_ran_different_solvers_reports_both(self):
+        """Pathological but reportable: the record must not pick a winner."""
+        tb = testbench.load(self.write_phased({}))
+        result = self._run(
+            tb,
+            outputs={
+                "push": "Using SPARSE 1.3 as Direct Linear Solver\n" + PUSH_LOG,
+                "jit": "Using KLU as Direct Linear Solver\n",
+            },
+        )
+        self.assertEqual(result.status, "ok", result.message)
+        self.assertEqual(result.solver, "SPARSE 1.3+KLU")
+        self.assertEqual(result.as_dict()["solver"], "SPARSE 1.3+KLU")
 
     def test_each_phase_writes_its_own_deck_log_and_scratch_directory(self):
         tb = testbench.load(self.write_phased({}))

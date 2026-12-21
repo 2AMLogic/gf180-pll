@@ -11,10 +11,11 @@ and DR-040.
 The contract, shared by :class:`sim.harness.execution.LocalBackend` and
 :class:`sim.harness.batch.BatchBackend`:
 
-* the same bytes (:data:`INIT_TEXT`) are staged as ``.spiceinit`` in the
-  directory ngspice is started from. ngspice reads a working-directory
-  ``.spiceinit`` *instead of* ``~/.spiceinit``, so an ambient user or image
-  init file is shadowed without touching ``HOME`` or any user file;
+* the same bytes (:data:`INIT_BYTES`, the encoding of :data:`INIT_TEXT`) are
+  staged as ``.spiceinit`` in the directory ngspice is started from. ngspice
+  reads a working-directory ``.spiceinit`` *instead of* ``~/.spiceinit``, so
+  an ambient user or image init file is shadowed without touching ``HOME``
+  or any user file;
 * the file echoes :data:`MARKER` as it runs, so the deck's own output carries
   proof that the initialization was executed -- a banner, or the file merely
   existing, is not that proof (:func:`init_of`).
@@ -45,7 +46,9 @@ INIT_TEXT = (
     f"echo {MARKER} wnflag=$wnflag\n"
 )
 
-INIT_SHA256 = hashlib.sha256(INIT_TEXT.encode()).hexdigest()
+INIT_BYTES = INIT_TEXT.encode()
+
+INIT_SHA256 = hashlib.sha256(INIT_BYTES).hexdigest()
 
 _APPLIED_RE = re.compile(rf"^{re.escape(MARKER)} wnflag=1\s*$", re.MULTILINE)
 
@@ -62,22 +65,25 @@ def init_of(output: str) -> str:
 
 
 def stage(rundir: Path) -> Path:
-    """Write :data:`INIT_TEXT` as ``.spiceinit`` in ``rundir``; return its path.
+    """Write :data:`INIT_BYTES` as ``.spiceinit`` in ``rundir``; return its path.
 
     Idempotent and safe for parallel phases that share a directory: identical
     bytes are left alone, otherwise the file is replaced atomically. Only this
-    one job-owned file is touched.
+    one job-owned file is touched. The comparison and the write are on the
+    encoded bytes, never on decoded text, so the file on disk is exactly what
+    :data:`INIT_SHA256` names; a copy that differs only in line endings is
+    replaced, not credited.
     """
     target = Path(rundir) / INIT_NAME
     try:
-        if target.read_text() == INIT_TEXT:
+        if target.read_bytes() == INIT_BYTES:
             return target
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         pass
     fd, tmp = tempfile.mkstemp(dir=rundir, prefix=".spiceinit.")
     try:
-        with os.fdopen(fd, "w") as handle:
-            handle.write(INIT_TEXT)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(INIT_BYTES)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

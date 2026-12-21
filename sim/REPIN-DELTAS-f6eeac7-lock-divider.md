@@ -36,7 +36,7 @@ Scope section excludes:
 | `lock-detector` | `20260916-052313-b1633b5` | live — **not re-runnable** (§ "Two records cannot be re-run") |
 | `lock-detector` | `20260919-002812-1b12179` | live — **re-qualified here** |
 | `lock-window-sizing` | `20260915-202802-79c0cee` | live — **not re-runnable** (§ "Two records cannot be re-run") |
-| `lock-window-trim` | `20260917-185928-8adff3d` | live — **still owed** (§ "What is still owed") |
+| `lock-window-trim` | `20260917-185928-8adff3d` | live — **re-qualified here** |
 | `lock-window-proxy` | `20260925-050022-6d57802` | live — **re-qualified here** |
 | `lock-window-bisection` | `20260925-162032-e341b58` | live — **re-qualified here** |
 | `divider-ratio-dff` | `20260801-125114-3f883e3` | live — **re-qualified here** |
@@ -57,18 +57,22 @@ the records' own **Supersedes** fields.
 | `divider-ratio-chain` | `20260802-100727-082c879` | `20261114-093804-ad9eef8` | 235 pts (N = 4…64, non-rectangular) |
 | `lock-window-bisection` | `20260925-162032-e341b58` | `20261114-191343-8cb0847` | 13 pts (3 bundle blocks × phase-step ladder) |
 | `lock-window-proxy` | `20260925-050022-6d57802` | `20261114-194051-c8750de` | 234 decks (2 stimulus decks × the full 13-bundle PVT grid) |
+| `lock-window-trim` | `20260917-185928-8adff3d` | `20261117-201624-7252a70` | 1872 pts (13 bundles × 3 temps × 3 supplies × 16 trim codes) |
 
-All six: open_pdks `f6eeac7`, ngspice-47, **every point executed on the batch
+All seven: open_pdks `f6eeac7`, ngspice-47, **every point executed on the batch
 fleet** — the host that minted each record ran no ngspice of its own. #827's
 test plan asks for the batch image's `SOURCES` stamp to be confirmed before
 the grids are spent; it was, by #825's four records already on `main`, each
 reporting `batch` execution under open_pdks `f6eeac7…`, so no probe grid was
-paid for twice.
+paid for twice. `lock-window-trim`'s record additionally discloses that 1871
+of its 1872 points were **adopted** from earlier attempts' stored logs rather
+than simulated by the minting attempt itself — see § "What is still owed"
+below for why that is the same evidence, measured.
 
 ## Verdict
 
 **No per-corner verdict flipped and no stated limit moved**, on any of the
-822 graded per-corner rows across the six benches.
+2694 graded per-corner rows across the seven benches.
 
 **One derived verdict did move**, on `lock-window-proxy`, and it is the single
 finding this group owes under #827's third acceptance criterion: the `clk_fb`
@@ -86,6 +90,7 @@ in a table.
 | `divider-ratio-chain` | 235 | 0 | 0 | 338 % (`fbpw`, `ss`/125 °C/2.97 V) — edge aliasing, see below |
 | `lock-window-bisection` | 13 | 0 | 0 | see § "The bisection predecessor ran a derive module that never landed" |
 | `lock-window-proxy` | 234 | 0 | 0 | 8804 % (`tcq_raw`, `all-fast`/125 °C/2.97 V) — a raw edge time that straddles zero; see § "The one real finding" |
+| `lock-window-trim` | 1872 | 0 | 0 | 0 — **bit-identical** on every point (`twin_r`, `twin_f`) |
 
 `record_delta.py` lists six rows on `lock-window-bisection` under "per-corner
 verdict flips". None of them is a flip: all six are **FAIL in both** records,
@@ -126,6 +131,15 @@ The load-bearing derived artifacts in this group all reproduce:
   ladder resolution, Tier A **FAIL**, Tier B **FAIL**. DR-029's negative
   result — DR-022 Decision 5 route 1 does not execute the trim rule — stands
   on the re-pinned PDK, by the same margin.
+- `lock-window-trim`'s two derived tables — `trim_code_table.csv`, the trim
+  rule applied (per bundle the selected code and the window it yields against
+  the ratified [1, 2] ns band and DR-013 Decision 4's ≤ 1.65× spread target),
+  and `trim_ladder.csv`, the code-to-window map with its monotonicity column —
+  are **byte-identical** to the predecessor's, and the per-corner delta table
+  below shows 0 absolute and 0 relative movement on `twin_r`/`twin_f` at every
+  one of the 1872 points. DR-013 Decision 4's spread figure and DR-014's
+  fixed-code mechanism therefore rest on the re-pinned PDK unchanged, to the
+  last printed digit.
 
 ## The one real finding: two `lock-window-proxy` policy rows move
 
@@ -150,9 +164,14 @@ Why those two and not the rule: `t_win` is the delay of a cell built only from
 candidate is read through the VCO, the divider or the retiming flop. That is
 the same transistor-level timing the `divider-ratio-cell` re-run found the PDK
 moving, strongest at 125 °C — so a selector calibrated at one bundle and
-applied at twelve others inherits all of it. `clk_fb`'s outlier is the
-transmission-gate flop's clock-to-Q at `ff`, which the predecessor already
-named as what sank that candidate; the re-pin makes it worse.
+applied at twelve others inherits all of it. The bundle that sinks `clk_fb`
+is `res_ss`, not the `ff` outlier the predecessor named: the retiming skew is
+recovered modulo the ring period, and `res_ss` moves that period through
+DR-009's three `ppolyf_u_3k` bias resistors while the all-MOS window does not
+move — its selected code saturates at c15, the top of typical's window table,
+where its own window reaches 2.1910 ns, the successor's `clk_fb` `twin_max`.
+`ff`'s code error is unchanged at +4 and its residual improves
+(1.5828 → 1.2328).
 
 **Nothing ratified is relaxed, and the campaign's answer is unchanged.**
 DR-022 Tier B needs a worst code error of exactly zero and the best candidate
@@ -230,49 +249,84 @@ Both are reported rather than silently dropped, because both are still cited.
 Naming their successor, or retiring the citation, is the reader-facing half of
 this and belongs to the final child, #829.
 
-## What is still owed
+## What was still owed, and how it landed
 
-One of the nine is re-runnable and did not land:
+Closed 2026-11-17: the last owed successor is
+[`20261117-201624-7252a70`](lock-window-trim/records/20261117-201624-7252a70.md)
+(§ below). Nothing in this group is owed any more; the two records in
+§ "Two records in this scope cannot be re-run at all" remain refusals, not
+gaps, and their citations are #829's to re-point or retire.
 
-| campaign | record owed a successor | grid | why it did not land |
-|---|---|---|---|
-| `lock-window-trim` | `20260917-185928-8adff3d` | 1872 pts (13 bundles × 3 temps × 3 supplies × 16 trim codes) | compute: ~117 s of ngspice-47 per point (measured, see below) is ~61 CPU-hours, and the submitting host's own per-job AWS transport is the throughput limit. Peak observed completion rate was ~12.6 points/min, so the grid is a multi-hour fleet campaign rather than one step's work. |
+This section's original text carried two claims that the campaign's own
+measurements superseded, corrected here as the record of how the grid
+actually completed:
 
-It is reported here rather than worked around: the host rules forbid falling
-back to a local grid, and `--supersedes` plus a partial grid is exactly the
-"partial record standing in for a full re-take" the harness refuses. It is not
-blocked on anything about the design.
+- **"the submitting host's own per-job AWS transport is the throughput
+  limit" — unsupported, and falsified by measurement.** Across every attempt
+  on this grid the sustained completion rate stayed at ~11.5–12 points/min
+  whether submitted at `-j 24` or at `-j 48` (the six landed records use both
+  — `-j` is per-campaign, and 48 is this group's own high-water mark). If
+  `-j` bounded throughput, doubling it would have roughly doubled the rate;
+  it did not. The rate is bounded by the fleet's concurrency grant to the
+  stream (~24 effective slots × the ~117 s ngspice-47 per-point cost plus
+  ~120 s submit/queue/fetch overhead), not by this run's `-j` and not by
+  per-job transport. `sim/harness/runner.py` fans points over
+  `ThreadPoolExecutor(max_workers=jobs)`, so `-j` bounds the request; what
+  the fleet grants is the other half of the product.
 
-`lock-window-proxy` took three submissions to land, which is worth recording
-because the second failure is the one a reader would otherwise mistake for a
-result. It was `batch_no_capacity`, with the mandated capacity-wait budget
-already spent: *"launching `gf180-pll-sim-win_ss_27c_3.63v-…` was refused for
-want of capacity (a concurrency slot or vCPU budget) on all 5 attempt(s)
-within the 600s capacity-wait budget; the layer's fleet-wide limits are held by
-other work, not by this run's `-j`. Last refusal: no capacity in any of the 30
-pools after 3 attempt(s)."* The harness refused to mint a record from the 91 of
-117 points that had completed, which is the correct behaviour under
-`--supersedes`. Re-submitted with `--batch-wait-for-capacity 1800` it completed
-all 117. Separately, `lock-window-bisection`'s first attempt lost one job to a
-Spot reclamation notice and was re-run whole.
+Two earlier failures in this group remain worth recording because each is the
+one a reader would otherwise mistake for a result. `lock-window-proxy` took
+three submissions to land; the second was `batch_no_capacity` with the
+mandated capacity-wait budget already spent: *"launching
+`gf180-pll-sim-win_ss_27c_3.63v-…` was refused for want of capacity (a
+concurrency slot or vCPU budget) on all 5 attempt(s) within the 600s
+capacity-wait budget; the layer's fleet-wide limits are held by other work,
+not by this run's `-j`. Last refusal: no capacity in any of the 30 pools after
+3 attempt(s)."* The harness refused to mint a record from the 91 of 117 points
+that had completed, which is the correct behaviour under `--supersedes`.
+Re-submitted with `--batch-wait-for-capacity 1800` it completed all 117.
+Separately, `lock-window-bisection`'s first attempt lost one job to a Spot
+reclamation notice and was re-run whole — the same failure mode that cost
+`lock-window-trim`'s first 2026-11-17 attempt its 1872nd point, which is the
+one point the minting attempt simulated fresh.
 
-Useful prior for whoever picks `lock-window-trim` up: its nominal corner does
-not move under either variable (next section), so the expected finding is a
-null result — which is a reason to schedule the grid when the fleet is quiet,
-not a reason to skip it. Submit it the way the other five were submitted:
+- **"the grid is a multi-hour fleet campaign rather than one step's work" —
+  true as written, and no longer a reason the grid cannot complete.** It took
+  four attempts across three days and three hosts, but that was the
+  stranded-compute gap (each retry restarted from point 1), not the grid:
+  once #973's `--resume` and #1049's per-point banking + adoption landed, the
+  campaign stopped re-spending completed points. The minting attempt
+  (`20261117-201624-7252a70`) adopted 1871 of 1872 points from earlier
+  attempts' stored logs — 1731 banked from `20261115-140750-887f6e0`'s
+  fetched logs (that attempt reached 92 % fetched before its step ended;
+  its logs predate banking, so they were banked through the harness's own
+  per-point put path and their manifest committed as the adoption carrier) —
+  and simulated exactly 1 point fresh — the one point attempt
+  `20261117-185406-7252a70` never banked: its Spot reclamation landed before
+  that point reached the per-point store, so while the attempt's committed
+  artifact manifest holds all 1872 logs (including
+  `all-fast_125c_3.30v_c6.log`, `98c9cda2…`), its per-point bank
+  (`perpoint-20261117-185406-7252a70`) holds 140 entries and not that one —
+  the point was on disk but never *adoptable*, and the minting attempt
+  re-simulated it fresh (`01666999…`). Each adopted point
+  is sha256-verified on fetch and replayed through the same parser and
+  qualification gate a resumed run uses; the record's own **Artifact-adopted
+  points** bullet names the split and the source attempts.
+
+For the record, the submission shape that landed, after the 2026-11-15
+arithmetic in this document's earlier revision (`-j 24` cannot fit a ~2 h
+step; `-j` beyond ~24 buys no throughput on today's fleet):
 
 ```bash
 python3 sim/run_corners.py lock-window-trim \
   --backend batch --batch-apply --artifact-store \
   --supersedes 20260917-185928-8adff3d \
-  --supersedes-note "<the re-qualification note, as in the five records above>" \
-  -j 24 --timeout 1800 --batch-wait-for-capacity 1800
+  --supersedes-note "<the re-qualification note, as in the six records above>" \
+  -j 48 --timeout 1800 --batch-wait-for-capacity 1800
 ```
 
-**#827 stays open for it** rather than being re-filed: the PR that added this
-document says `Part of #827`, so the issue carries the remainder, and nothing
-about the remainder is a new question. The two records in the section above
-are owed nothing — they are refusals, not gaps.
+The nominal-corner prior this section originally recorded (next section)
+held: the result is a null on every one of the 1872 points.
 
 ## Attribution: PDK or simulator?
 
@@ -408,15 +462,15 @@ python3 sim/lib/record_delta.py \
 
 | topology | measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
 |---|---|---|---|---|---|---|---|
-| `ground_truth` | `phi_drift` | — | -1.727400e-10..1.916000e-10 | -1.681500e-10..1.944000e-10 | 7.615500e-12 | 439.1 | `typical_27c_3.30v_c7v2p168_dp2400` |
-| `ground_truth` | `phi_early` | — | 9.389750e-11..7.807930e-08 | 9.865230e-11..7.806510e-08 | 4.754800e-12 | 5.064 | `typical_27c_3.30v_c7v2p168_dp2400` |
-| `ground_truth` | `phi_pre` | — | 9.216320e-11..7.825750e-08 | 8.930250e-11..7.825500e-08 | 1.215000e-11 | 11.57 | `typical_27c_3.30v_c7v2p168_dp2000` |
-| `ground_truth` | `skew_pw` | — | 7.000000e-11..7.822000e-08 | -1.800000e-09..1.620000e-09 | 7.999000e-08 | 102.3 | `ff_27c_3.30v_c11v2p295_dp2000` |
+| `ground_truth` | `phi_drift` | — | -1.727400e-10..1.916000e-10 | -1.681500e-10..1.944000e-10 | 1.537000e-11 | 439.1 | `typical_27c_3.30v_c7v2p168_dp2400` |
+| `ground_truth` | `phi_early` | — | 9.389750e-11..7.807930e-08 | 9.865230e-11..7.806510e-08 | 1.420000e-11 | 5.064 | `typical_27c_3.30v_c7v2p168_dp2400` |
+| `ground_truth` | `phi_pre` | — | 9.216320e-11..7.825750e-08 | 8.930250e-11..7.825500e-08 | 1.559000e-11 | 11.57 | `typical_27c_3.30v_c7v2p168_dp2000` |
+| `ground_truth` | `skew_pw` | — | 7.000000e-11..7.822000e-08 | -1.800000e-09..1.620000e-09 | 8.002000e-08 | 102.3 | `ff_27c_3.30v_c11v2p295_dp2000` |
 | `ground_truth` | `vwin_drop` | — | -0.167956..3.28427 | -0.168042..3.28403 | 0.02142 | 4.85 | `ss_27c_3.30v_c3v1p988_d0000` |
 | `ground_truth` | `vwin_min` | — | -0.0207843..3.28796 | -0.0207805..3.28795 | 0.021576 | 28.46 | `typical_27c_3.30v_c7v2p168_dm2800` |
 | `ground_truth` | `vwin_pre` | — | 0.211316..3.28655 | 0.21182..3.28658 | 0.013037 | 4.412 | `ss_27c_3.30v_c3v1p988_dp2000` |
-| `integration` | `dn_lvl` | min=8.900000e-04 | 0.074559..0.141998 | 0.0744215..0.142198 | 0.0001611 | 0.216 | `typical_27c_3.30v_c7v2p168_dp2000` |
-| `lock` | `ferr_fb` | min=-0.002, max=0.002 | -0.000226007..0.00021369 | -0.000225209..0.000198672 | 1.753806e-05 | 4226 | `typical_27c_3.30v_c7v2p168_dp2400` |
+| `integration` | `dn_lvl` | min=8.900000e-04 | 0.074559..0.141998 | 0.0744215..0.142198 | 0.000288 | 0.216 | `typical_27c_3.30v_c7v2p168_dp2000` |
+| `lock` | `ferr_fb` | min=-0.002, max=0.002 | -0.000226007..0.00021369 | -0.000225209..0.000198672 | 9.172900e-05 | 4226 | `typical_27c_3.30v_c7v2p168_dp2400` |
 | `lock` | `ffb` | — | 1.249720e+07..1.250270e+07 | 1.249720e+07..1.250250e+07 | 1100 | 0.008801 | `ff_27c_3.30v_c11v2p295_d0000` |
 | `lock` | `fout` | min=9.900000e+07, max=1.010000e+08 | 9.995150e+07..1.000280e+08 | 9.996400e+07..1.000280e+08 | 16900 | 0.0169 | `typical_27c_3.30v_c7v2p168_dm2000` |
 | `lock` | `nmeas` | min=7.99, max=8.01 | 7.99708..8.00064 | 7.99881..8.00107 | 0.00173 | 0.02163 | `ff_27c_3.30v_c11v2p295_d0000` |
@@ -522,8 +576,8 @@ python3 sim/lib/record_delta.py \
 | `` | `fa3` | — | 2.530130e-08..6.017570e-07 | 2.530130e-08..6.017490e-07 | 1.000430e-07 | 19.94 | `ff_125c_3.63v_f010` |
 | `` | `fb3` | — | 3.530090e-08..9.017620e-07 | 3.530090e-08..9.015330e-07 | 2.000650e-07 | 28.51 | `fs_125c_3.30v_f010` |
 | `` | `fmb2` | — | 2.023840e-08..6.015570e-07 | 2.023840e-08..6.015580e-07 | 1.999870e-07 | 49.8 | `sf_125c_2.97v_f010` |
-| `` | `i_cell_a` | — | 6.770550e-06..0.000153406 | 6.770550e-06..0.000153406 | 1.788000e-07 | 1.406 | `fs_125c_3.63v_f010` |
-| `` | `iavg` | — | -0.000920439..-4.062330e-05 | -0.000920439..-4.062330e-05 | 1.072500e-06 | 1.405 | `fs_125c_3.63v_f010` |
+| `` | `i_cell_a` | — | 6.770550e-06..0.000153406 | 6.770550e-06..0.000153406 | 2.830000e-07 | 1.406 | `fs_125c_3.63v_f010` |
+| `` | `iavg` | — | -0.000920439..-4.062330e-05 | -0.000920439..-4.062330e-05 | 1.698000e-06 | 1.405 | `fs_125c_3.63v_f010` |
 | `` | `na` | min=1.95, max=2.05 | 1.99966..2.00022 | 1.99966..2.0003 | 0.00062 | 0.031 | `sf_125c_3.63v_f010` |
 | `` | `nb` | min=2.95, max=3.05 | 2.99946..3.00032 | 2.99946..3.00032 | 0.00047 | 0.01567 | `ss_125c_3.30v_f010` |
 | `` | `nc` | min=1.95, max=2.05 | 1.99966..2.00032 | 1.99966..2.00019 | 0.00062 | 0.031 | `sf_125c_3.63v_f010` |
@@ -532,22 +586,22 @@ python3 sim/lib/record_delta.py \
 | `` | `nf` | min=2.95, max=3.05 | 2.99747..3.00221 | 2.99747..3.00221 | 0.00395 | 0.1318 | `ff_125c_2.97v_f010` |
 | `` | `pw_div2_s` | — | 4.941980e-09..1.000412e-07 | 4.941980e-09..1.000412e-07 | 8.800000e-11 | 0.08797 | `sf_125c_3.63v_f010` |
 | `` | `pw_div3_s` | — | 4.941800e-09..1.000340e-07 | 4.941800e-09..1.000390e-07 | 1.110000e-10 | 0.1111 | `sf_125c_3.30v_f010` |
-| `` | `pw_modout_s` | — | -2.000710e-07..9.998970e-08 | -2.000720e-07..9.998970e-08 | 2.999991e-07 | 303.4 | `fs_125c_2.97v_f200` |
-| `` | `pwa` | — | -1.001080e-07..1.000340e-07 | -1.001120e-07..1.000150e-07 | 2.000490e-07 | 202.3 | `ss_125c_2.97v_f200` |
-| `` | `pwb` | — | -2.000790e-07..1.000340e-07 | -2.000790e-07..1.000390e-07 | 2.999996e-07 | 303.2 | `ss_125c_3.30v_f200` |
+| `` | `pw_modout_s` | — | -2.000710e-07..9.998970e-08 | -2.000720e-07..9.998970e-08 | 2.999999e-07 | 303.4 | `fs_125c_2.97v_f200` |
+| `` | `pwa` | — | -1.001080e-07..1.000340e-07 | -1.001120e-07..1.000150e-07 | 2.000880e-07 | 202.3 | `ss_125c_2.97v_f200` |
+| `` | `pwb` | — | -2.000790e-07..1.000340e-07 | -2.000790e-07..1.000390e-07 | 3.001110e-07 | 303.2 | `ss_125c_3.30v_f200` |
 | `` | `rmb2` | — | 2.023520e-08..7.015490e-07 | 2.023520e-08..7.015560e-07 | 2.999960e-07 | 73.79 | `ff_125c_2.97v_f200` |
 | `` | `ta1` | — | 5.374990e-09..2.017910e-07 | 5.374990e-09..2.017440e-07 | 1.000740e-07 | 98.57 | `fs_125c_3.30v_f010` |
 | `` | `ta3` | — | 2.537500e-08..6.017740e-07 | 2.537500e-08..6.017540e-07 | 1.000850e-07 | 19.94 | `fs_125c_3.30v_f010` |
-| `` | `tb1` | — | 5.375100e-09..3.017550e-07 | 5.375100e-09..3.017560e-07 | 2.000080e-07 | 196.9 | `typical_125c_3.63v_f010` |
-| `` | `tb3` | — | 3.537510e-08..9.017600e-07 | 3.537510e-08..9.017590e-07 | 2.000000e-07 | 28.51 | `typical_125c_3.63v_f010` |
+| `` | `tb1` | — | 5.375100e-09..3.017550e-07 | 5.375100e-09..3.017560e-07 | 2.000470e-07 | 196.9 | `typical_125c_3.63v_f010` |
+| `` | `tb3` | — | 3.537510e-08..9.017600e-07 | 3.537510e-08..9.017590e-07 | 2.000850e-07 | 28.51 | `typical_125c_3.63v_f010` |
 | `` | `tc1` | — | 5.374990e-09..2.017910e-07 | 5.374990e-09..2.017880e-07 | 1.000740e-07 | 98.57 | `fs_125c_3.30v_f010` |
 | `` | `tc3` | — | 2.537500e-08..6.017770e-07 | 2.537500e-08..6.017770e-07 | 1.000450e-07 | 19.94 | `fs_125c_3.30v_f010` |
 | `` | `tcq` | — | 2.761000e-10..7.914590e-10 | 2.761000e-10..7.839840e-10 | 7.844200e-11 | 14 | `fs_125c_3.30v_f010` |
 | `` | `td1` | — | 5.375100e-09..3.018330e-07 | 5.375100e-09..3.018610e-07 | 2.000400e-07 | 197 | `fs_125c_3.30v_f010` |
 | `` | `td3` | — | 3.537510e-08..9.017770e-07 | 3.537510e-08..9.017770e-07 | 2.000270e-07 | 28.51 | `fs_125c_2.97v_f010` |
-| `` | `te1` | — | 5.353470e-09..2.346930e-07 | 5.353470e-09..2.345120e-07 | 1.334590e-07 | 132.1 | `typical_125c_3.30v_f010` |
-| `` | `te3` | — | 2.535370e-08..6.346930e-07 | 2.535370e-08..6.345120e-07 | 1.334590e-07 | 26.64 | `typical_125c_3.30v_f010` |
-| `` | `tf1` | — | 5.342090e-09..2.011550e-07 | 5.342090e-09..2.011680e-07 | 1.001010e-07 | 99.08 | `fs_125c_2.97v_f010` |
+| `` | `te1` | — | 5.353470e-09..2.346930e-07 | 5.353470e-09..2.345120e-07 | 1.335810e-07 | 132.1 | `typical_125c_3.30v_f010` |
+| `` | `te3` | — | 2.535370e-08..6.346930e-07 | 2.535370e-08..6.345120e-07 | 1.335800e-07 | 26.64 | `typical_125c_3.30v_f010` |
+| `` | `tf1` | — | 5.342090e-09..2.011550e-07 | 5.342090e-09..2.011680e-07 | 1.001980e-07 | 99.08 | `fs_125c_2.97v_f010` |
 | `` | `tf3` | — | 2.034210e-08..5.010760e-07 | 2.034210e-08..5.011600e-07 | 9.992300e-08 | 24.91 | `fs_125c_2.97v_f010` |
 
 **Per-corner verdicts**: unchanged on all 90 graded rows.
@@ -602,9 +656,9 @@ python3 sim/lib/record_delta.py \
 | topology | measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
 |---|---|---|---|---|---|---|---|
 | `proxy` | `t8p_a` | — | 8.535800e-08..2.439510e-07 | 8.536390e-08..2.440070e-07 | 1.220000e-10 | 0.1032 | `all-fast_-40c_2.97v` |
-| `proxy` | `t8p_b` | — | 1.295460e-08..3.407740e-08 | 1.295840e-08..3.408860e-08 | 7.977000e-10 | 4.401 | `mimcap_ff_125c_2.97v` |
+| `proxy` | `t8p_b` | — | 1.295460e-08..3.407740e-08 | 1.295840e-08..3.408860e-08 | 9.456000e-10 | 4.401 | `mimcap_ff_125c_2.97v` |
 | `proxy` | `tcq_raw` | — | -1.623490e-08..6.802890e-08 | -1.623760e-08..6.806340e-08 | 5.994098e-08 | 8804 | `all-fast_125c_2.97v` |
-| `proxy` | `tdo_raw` | — | -2.029630e-08..9.245580e-08 | -2.025770e-08..9.250970e-08 | 4.009912e-08 | 1895 | `mimcap_ff_125c_2.97v` |
+| `proxy` | `tdo_raw` | — | -2.029630e-08..9.245580e-08 | -2.025770e-08..9.250970e-08 | 7.181455e-08 | 1895 | `mimcap_ff_125c_2.97v` |
 | `window` | `twin_c0` | — | 7.670700e-10..1.519420e-09 | 7.670700e-10..1.519420e-09 | 0 | 0 | `—` |
 | `window` | `twin_c1` | — | 8.034540e-10..1.589160e-09 | 8.034540e-10..1.589160e-09 | 0 | 0 | `—` |
 | `window` | `twin_c10` | — | 1.113600e-09..2.210050e-09 | 1.113600e-09..2.210050e-09 | 0 | 0 | `—` |
@@ -630,4 +684,49 @@ The four `proxy` rows are the pad-referred observables and the sixteen
 `window` rows are the normative measurand; the policy scoring those four
 produce is in § "The one real finding" above, because it is a reduction over
 the grid and not a per-corner row this table can reach.
+
+## `lock-window-trim`
+
+Regenerate with:
+
+```bash
+python3 sim/lib/record_delta.py \
+  sim/lock-window-trim/records/20260917-185928-8adff3d.md \
+  sim/lock-window-trim/records/20261117-201624-7252a70.md
+```
+
+### `20261117-201624-7252a70` vs `20260917-185928-8adff3d`
+
+| topology | measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|---|
+| `window` | `twin_f` | — | 7.575920e-10..2.536810e-09 | 7.575920e-10..2.536810e-09 | 0 | 0 | `—` |
+| `window` | `twin_r` | min_spread_pct=30 | 7.670730e-10..2.571660e-09 | 7.670730e-10..2.571660e-09 | 0 | 0 | `—` |
+
+**Per-corner verdicts**: unchanged on all 1872 graded rows.
+
+**Stated limits**: identical in both records.
+
+The result is a **null on every one of the 1872 points** — `twin_r` and
+`twin_f` are identical to the last printed digit at every corner, and the
+derived `trim_code_table.csv` / `trim_ladder.csv` are byte-identical to the
+predecessor's (§ "Verdict" above). That is the expected finding this grid was
+re-run to measure, not to argue: the record's nominal control
+(`typical_27c_3.30v_c7`, `twin_r` 1.357890e-09 s / `twin_f` 1.340040e-09 s)
+had already been observed bit-identical across both variables in the single-
+point probes, and the full grid confirms the same holds everywhere.
+
+One provenance note a reader of the record needs: 1871 of its 1872 points
+were **adopted** from earlier attempts' stored logs rather than simulated by
+the minting attempt (the record's own **Artifact-adopted points** bullet
+names the split, the fingerprint and the source attempts). The adoption path
+fetches each point's logs from the artifact store, re-verifies every sha256,
+and replays it through the same parser and qualification gate a resumed run
+uses — the same gate that grades the fresh point. The one point simulated
+fresh is the one the previous attempt never banked — its Spot reclamation
+landed before the point reached the per-point store (the attempt's artifact
+manifest holds the log; its per-point bank does not) — so it was never
+adoptable; it too reproduces its predecessor's value exactly. Nothing in the tables above
+mixes evidence levels: every row is either a sha-verified replay of a
+batch-executed log or a fresh batch execution, all under ngspice-47 on
+open_pdks `f6eeac7`.
 

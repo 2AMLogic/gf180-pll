@@ -1,0 +1,44 @@
+* gf180-pll :: devchar-passives :: DR-042 Decision 3.1 -- option-B C2 vs option-A
+*
+* The two 2 fF/um^2 MIM devices the loop filter's C2 can be drawn as, side by
+* side in one deck at the size DR-042 draws C2 (31.4 um x 31.4 um, m = 1, the
+* XCF5 instance line of design/netlist/loop_filter.spice):
+*
+*   a  cap_mim_2f0_m2m3_noshield   option A, Metal2 / FuseTop under Metal3 (DR-006)
+*   b  cap_mim_2f0_m4m5_noshield   option B, Metal4 / FuseTop under Metal5 (DR-042)
+*
+* Both names resolve inside the cap_mim_new section the mimcap_* corner
+* sections pull in, so no extra section is needed. The model cards differ
+* only in name, which is exactly the claim under test and not a reason to
+* skip measuring it (DR-042 Decision 3).
+*
+* Measurement topology: the devchar-passives cap deck's, unchanged. A linear
+* 0 -> 3.63 V ramp in 1 us drives a shared node; each device hangs from it
+* through its own 0 V ammeter, so C(V) = i / (dv/dt) is the differential
+* capacitance. After the ramp the node is held for 1 us; the residual branch
+* current is leakage. One deck holds both devices so the ratio C2_B / C2_A is
+* taken between two branches of the same solved circuit at the same corner,
+* temperature and time grid.
+*
+* Expects from the generated header (see sim/harness/README.md):
+*   .lib <corner sections>   .temp <temp_c>
+
+.param cw=31.4u
+.param cl=31.4u
+
+*------------------------------------------------------------------ ramp source
+* 0 V for 10 ns, linear to 3.63 V at 1.01 us, then held to 2 us.
+vramp r 0 pwl(0 0 10n 0 1.01u 3.63 2u 3.63)
+
+*------------------------------------------------------- option A (DR-006 device)
+vam_a r n_a 0
+xa n_a 0 cap_mim_2f0_m2m3_noshield c_length=cl c_width=cw m=1
+
+*------------------------------------------------------- option B (DR-042 device)
+vam_b r n_b 0
+xb n_b 0 cap_mim_2f0_m4m5_noshield c_length=cl c_width=cw m=1
+
+*------------------------------------------------------------------- analysis
+* Same tightened tolerances as the parent cap deck: leakage in this model is
+* femtoamps, far below the default abstol.
+.option abstol=1e-18 reltol=1e-7 vntol=1e-9 gmin=1e-15

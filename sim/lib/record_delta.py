@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Grade one evidence record against the record it supersedes.
 
-    python3 sim/lib/record_delta.py <old-record.md> <new-record.md>
+    python3 sim/lib/record_delta.py [--alias OLD_ID=NEW_ID ...] \\
+        <old-record.md> <new-record.md>
 
 Prints a Markdown delta table: for every measurement the two records share,
 the old and new value range over the grid, the largest absolute and relative
-change, the corner that moved most, and whether any per-corner `pass/fail`
-verdict or any `limits` entry changed.
+change, the corner with the largest relative change (ties use the larger
+absolute change), and whether any per-corner `pass/fail` verdict or any
+`limits` entry changed.
 
 WHY THIS EXISTS (#825)
 ----------------------
@@ -75,8 +77,13 @@ def _num(text: str) -> float | None:
         return None
 
 
-def parse_record(path: Path) -> tuple[dict, dict]:
+def parse_record(path: Path, alias: dict[str, str] | None = None) -> tuple[dict, dict]:
     """Return ``(values, limits)``.
+
+    ``alias`` renames corner ids as they are read (``{old_id: new_id}``), for
+    a record whose corner-id scheme predates its successor's (e.g. before a
+    sweep axis was added to the id). It is an explicit, caller-verified
+    one-to-one mapping; nothing is inferred.
 
     ``values`` maps ``(topology, measurement, corner_id)`` to a float, plus
     ``(topology, "pass/fail", corner_id)`` to the verdict string.
@@ -121,6 +128,7 @@ def parse_record(path: Path) -> tuple[dict, dict]:
         m = _ROW.match(line)
         if m and columns:
             corner, cells = m.group(1), _cells(m.group(2))
+            corner = (alias or {}).get(corner, corner)
             for name, cell in zip(columns, cells):
                 if name == "pass/fail":
                     values[(topo, name, corner)] = cell
@@ -150,9 +158,13 @@ def _strip_replayed(cell: str) -> str:
     return cell.replace(" (replayed)", "")
 
 
-def compare(old_path: Path, new_path: Path) -> tuple[list[str], int]:
-    """Render the delta tables. Returns ``(lines, n_findings)``."""
-    old_v, old_l = parse_record(old_path)
+def compare(old_path: Path, new_path: Path,
+            old_alias: dict[str, str] | None = None) -> tuple[list[str], int]:
+    """Render the delta tables. Returns ``(lines, n_findings)``.
+
+    ``old_alias`` maps the old record's corner ids onto the new record's.
+    """
+    old_v, old_l = parse_record(old_path, old_alias)
     new_v, new_l = parse_record(new_path)
 
     def measurements(values):
@@ -181,6 +193,7 @@ def compare(old_path: Path, new_path: Path) -> tuple[list[str], int]:
 
         worst_abs = 0.0
         worst_rel = 0.0
+        abs_at_worst_rel = 0.0
         worst_corner = "—"
         for c, o, n in zip(corners, olds, news):
             d = abs(n - o)
@@ -188,9 +201,9 @@ def compare(old_path: Path, new_path: Path) -> tuple[list[str], int]:
             # reader is comparing against. A zero baseline has no meaningful
             # relative change, so it contributes to the absolute column only.
             r = (d / abs(o) * 100.0) if o != 0 else 0.0
-            if r > worst_rel or (r == worst_rel and d > worst_abs):
-                worst_abs, worst_rel, worst_corner = d, r, c
             worst_abs = max(worst_abs, d)
+            if (r, d) > (worst_rel, abs_at_worst_rel):
+                worst_rel, abs_at_worst_rel, worst_corner = r, d, c
 
         limit = new_l.get((topo, meas), old_l.get((topo, meas), "—")) or "—"
         lines.append(
@@ -259,14 +272,24 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("old", type=Path, help="the superseded record (.md)")
     ap.add_argument("new", type=Path, help="the superseding record (.md)")
+    ap.add_argument(
+        "--alias", action="append", default=[], metavar="OLD_ID=NEW_ID",
+        help="treat the old record's corner id OLD_ID as the new record's "
+             "NEW_ID (repeatable); for records whose id scheme differs")
     args = ap.parse_args(argv)
+    alias: dict[str, str] = {}
+    for a in args.alias:
+        old_id, sep, new_id = a.partition("=")
+        if not sep or not old_id or not new_id:
+            ap.error(f"--alias expects OLD_ID=NEW_ID, got {a!r}")
+        alias[old_id] = new_id
 
     for p in (args.old, args.new):
         if not p.is_file():
             print(f"record-delta: no such record: {p}", file=sys.stderr)
             return 2
 
-    lines, findings = compare(args.old, args.new)
+    lines, findings = compare(args.old, args.new, alias)
     print(f"### `{args.new.stem}` vs `{args.old.stem}`")
     print()
     print("\n".join(lines))

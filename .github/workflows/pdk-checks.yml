@@ -21,11 +21,9 @@ name: PDK checks
 # own opened/synchronize runs -- a red head stays red and a green head
 # stays green, whatever labels land on the PR afterwards.
 #
-#   design-changed -- per-job path filter for pdk-checks below. GitHub
-#                    Actions has no per-job `paths:` key, and a
-#                    workflow-level `paths:` on the pull_request trigger
-#                    would gate ci.yml's headless `checks` job too -- so ask
-#                    the API which files the PR touches.
+#   design-changed -- checks the PR's changed files. Filtering paths at the
+#                     workflow trigger would prevent ci:full from opting in
+#                     a PR that leaves design/ untouched.
 #   pdk-checks    -- requires the gf180mcu PDK (via ciel) and xschem on
 #                    PATH. Runs on the nightly schedule, on manual dispatch,
 #                    and on any PR that touches design/; the `ci:full`
@@ -61,10 +59,6 @@ jobs:
   design-changed:
     name: design-changed (path filter for pdk-checks)
     runs-on: ubuntu-latest
-    # Per-job path filter for pdk-checks below. GitHub Actions has no per-job
-    # `paths:` key, and a workflow-level `paths:` on the pull_request trigger
-    # would gate the headless `checks` job in ci.yml too -- so ask the API
-    # which files the PR touches. No checkout, no PDK, a couple of seconds.
     if: >-
       github.event_name == 'pull_request'
     permissions:

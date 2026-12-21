@@ -84,9 +84,9 @@ class Block:
 #: Deliberately explicit rather than discovered: a discovered list silently
 #: shrinks when a generator is renamed, which is precisely the failure this
 #: module exists to catch. ``layout/tests/test_gds_reproducibility.py``
-#: asserts that this list covers every ``*.gds`` in the evidence tree except
-#: the deliberate exclusions below, so adding a block without registering it
-#: fails the suite.
+#: asserts that this list covers every Git-committed ``*.gds`` in the evidence
+#: tree except the deliberate exclusions below, so adding a block without
+#: registering it fails the suite.
 BLOCKS: tuple[Block, ...] = (
     Block("evidence/vco-layout/vco_ring.gds", "pll_top.vco.ring"),
     Block("evidence/vco-layout/vco_block.gds", "pll_top.vco.block"),
@@ -117,6 +117,10 @@ BLOCKS: tuple[Block, ...] = (
     # ratified device to option B, so the generator's default is now B and this
     # historical artifact is reproduced from its explicit option-A path.
     Block("evidence/loop-filter-layout/loop_filter.gds", "pll_top.loop_filter.block", ("--mim-option", "A")),
+    # The ratified option-B drawing (DR-042) that layout/evidence/
+    # loop-filter-optionB-variantD/ records the stock variant-D DRC/LVS runs
+    # on (issue #753): the generator's default, so no historical switch.
+    Block("evidence/loop-filter-optionB-variantD/loop_filter.gds", "pll_top.loop_filter.block"),
     # Not a device block: the floorplan's block-placement skeleton (layer 0/0
     # boundary rectangles). Excluded by name through issue #451 -- its
     # committed file was six merges behind the plan and the module had no
@@ -216,9 +220,28 @@ def layer_differences(committed: Path, rebuilt: Path, drawing_only: bool = True)
     return out
 
 
-def committed_gds_files() -> list[str]:
-    """Every ``*.gds`` under ``layout/evidence/``, relative to ``layout/``."""
-    return sorted(str(p.relative_to(LAYOUT_DIR)) for p in EVIDENCE_DIR.rglob("*.gds"))
+def committed_gds_files(layout_dir: Path = LAYOUT_DIR) -> list[str]:
+    """Every Git-committed ``*.gds`` under ``layout/evidence/``, relative to ``layout/``.
+
+    Reads the index (``git ls-files``) rather than walking the disk, because
+    what this registry is accountable for is what the repository carries, not
+    what happens to be lying in a working tree. ``layout/evidence/work/`` is
+    the DRC/LVS harness's Git-ignored scratch directory, and a GDS left there
+    by a PV run is not evidence: nothing re-derives it and no reviewer can see
+    it, yet an ``rglob`` counted it and failed the coverage check for a file
+    that was never committed (issue #1161).
+    """
+    proc = subprocess.run(
+        ["git", "ls-files", "-z", "--", "evidence"],
+        cwd=layout_dir,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"git ls-files exited {proc.returncode} in {layout_dir} -- the registry check needs a Git checkout:\n"
+            + proc.stderr.decode(errors="replace")
+        )
+    return sorted(p for p in proc.stdout.decode().split("\0") if p.endswith(".gds"))
 
 
 def main() -> int:

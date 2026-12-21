@@ -285,8 +285,12 @@ class Extraction:
 
 def extract(gds: Path, *, plate_aware: bool = True) -> Extraction:
     """See the module docstring. ``plate_aware=False`` is the naive metal-only flood."""
+    return extract_layout(*_read(gds), plate_aware=plate_aware)
+
+
+def extract_layout(ly, top, *, plate_aware: bool = True) -> Extraction:
+    """Extract connectivity from a loaded layout, including any in-memory edits."""
     db = _db()
-    ly, top = _read(gds)
     l2n = db.LayoutToNetlist(db.RecursiveShapeIterator(ly, top, []))
 
     def raw(name):
