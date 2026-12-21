@@ -41,7 +41,7 @@ ACC_LOCK_FRAC = 0.90     # LOCK flag level in the late window, fraction of the r
 ACC_PWR_MW = 5.0         # draft power target (placeholder pending #1)
 ACC_FDEV_PPM = 1000      # |f_out(vdd) - f_out(3.30 V)| / f_out(3.30 V), ppm
 
-#: The threshold the FROZEN predecessors were judged at, before #394 replaced
+#: The threshold the original full grid was judged at, before #394 replaced
 #: it: ACC_PHI_FRAC = 0.02 of a reference period (1.6 ns at 12.5 MHz).
 ACC_PHI_FRAC_FROZEN = 0.02
 
@@ -50,7 +50,7 @@ VERDICT_CHAIN = ("ferr", "phi", "N", "fout", "lock", "power")
 
 
 def frozen_phi_bound(fref: float) -> float:
-    """The static-phase bound the frozen records judged at, in seconds."""
+    """The original full grid's static-phase bound, in seconds."""
     return ACC_PHI_FRAC_FROZEN / fref
 
 
@@ -59,8 +59,8 @@ def steady_verdict(ferr: float, phi_b: float, nmeas: float, fout: float, lock_lv
     """report.sh's per-row verdict, first failure wins.
 
     ``phi_bound`` is ``ACC_PHI_S`` for the campaign's current criterion or
-    ``frozen_phi_bound(fref)`` to re-judge a row the way the frozen records
-    were judged; every other threshold is the same in both readings.
+    ``frozen_phi_bound(fref)`` to re-judge a row as in the original full grid.
+    The trimmed predecessor already used the ratified bound.
     """
     if abs(ferr) > ACC_FERR:
         return "FAIL:ferr"

@@ -52,10 +52,10 @@ FROZEN_TRIMMED = "20260920-180604-0f91a9b"
 LD_RAW = SIM / "lock-detector" / "corners" / "20260919-002812-1b12179" / "raw_measures.csv"
 
 #: Both sides carry the verdict word twice -- at the static-phase threshold the
-#: frozen records were judged at (0.02 of a reference period; the committed
+#: original full grid was judged at (0.02 of a reference period; the committed
 #: legacy `verdict` column, `verdict_frozen_phi` once rebuilt) and at today's
 #: ratified 1 ns bound (`verdict`). The like-for-like pairing, in which a flip
-#: is a measurement change rather than #394's threshold, is frozen vs frozen.
+#: is a measurement change rather than #394's threshold, depends on the record.
 VERDICT_PAIR = ("verdict_frozen_phi", "verdict_frozen_phi")
 TODAY_PAIR = ("verdict", "verdict")
 
@@ -82,6 +82,8 @@ STEADY_MEASURES = (
 )
 SPLIT_MEASURES = ("i_at_100mhz_a", "i_at_50mhz_a", "i_quiescent_a", "i_dynamic_a",
                   "p_quiescent_w", "p_dynamic_w")
+TRIMMED_MEASURES = tuple((name, group, "min=-1e-9, max=1e-9" if name == "phi_b_s" else limit)
+                         for name, group, limit in STEADY_MEASURES)
 WINDOW_MEASURES = (("travel_v", "max=1.2 (Budget 2, DR-037; superseded 0.6 reported)"),
                    ("dvctrl_dvdd", None), ("ripple_min_v", None), ("ripple_max_v", None),
                    ("margin_mv", None), ("fdev_hi_ppm", None))
@@ -148,11 +150,32 @@ def _run_view(points) -> SimpleNamespace:
     return SimpleNamespace(points=tuple(points), failed_points=(), joins=joins, join=joins.__getitem__)
 
 
+def trimmed_deviations(rows: list[dict]) -> list[dict]:
+    """Reference each frequency to the nominal hold published for its cell.
+
+    The frozen CSV selects the hold. Each side supplies its own measured fout.
+    """
+    published = _csv(EXP / "corners" / FROZEN_TRIMMED / "supply_steady.csv")
+    holds = {(r["bundle"], r["temp_c"]): steady._seconds(r["tstop"])
+             for r in published if r["vdd_v"] == "3.30"}
+    nominal = {(r["bundle"], r["temp_c"]): float(r["fout_hz"]) for r in rows
+               if r["vdd_v"] == "3.30" and steady._seconds(r["tstop"]) == holds.get((r["bundle"], r["temp_c"]))}
+    adjusted = []
+    for row in rows:
+        ref = nominal.get((row["bundle"], row["temp_c"]))
+        ppm = "%.4g" % ((float(row["fout_hz"]) - ref) / ref * 1e6) if ref else "nan"
+        adjusted.append(dict(row, fdev_ppm=ppm))
+    return adjusted
+
+
 def legacy_tables(record: str = FROZEN, logs: str = "f*_*.log") -> dict[str, list[dict[str, str]]]:
     """The frozen record's tables, rebuilt from its committed logs."""
     names = _legacy_names("tb_supply_lock.sp")
     points = [_legacy_point(log, names) for log in sorted(EXP.joinpath("corners", record).glob(logs))]
-    return {t.name: _rows([t], t.name) for t in steady.derive_tables(_run_view(points))}
+    tables = {t.name: _rows([t], t.name) for t in steady.derive_tables(_run_view(points))}
+    if record == FROZEN_TRIMMED:
+        tables["supply_steady"] = trimmed_deviations(tables["supply_steady"])
+    return tables
 
 
 def legacy_dyn_rows() -> dict[tuple[str, str], dict]:
@@ -327,7 +350,7 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     old_steady = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
     old_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in trimmed["supply_steady"]}
     new_base = steady_side(new["supply_steady"])
-    new_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in new["supply_steady"]
+    new_trim = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r for r in trimmed_deviations(new["supply_steady"])
                 if (r["bundle"], r["temp_c"], r["vdd_v"], r["window"]) in old_trim}
 
     out = {"steady_id": steady_id, "dyn_id": dyn_id, "cal_id": cal_id}
@@ -357,8 +380,8 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                             WINDOW_MEASURES, "vctrl window")
     out["window_old"] = window_summary(frozen["vctrl_window"])
     out["window_new"] = window_summary(new["vctrl_window"])
-    out["trimmed"] = compare(old_trim, new_trim, STEADY_MEASURES, "0f91a9b")
-    out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *VERDICT_PAIR, "verdict")
+    out["trimmed"] = compare(old_trim, new_trim, TRIMMED_MEASURES, "0f91a9b")
+    out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *TODAY_PAIR)
     out["dyn"] = compare(old_dyn, new_dyn, DYN_MEASURES, "dyn")
     out["dyn_flips"] = verdict_flips(old_dyn, new_dyn, "row_verdict", "criterion3_verdict")
     out["dyn_best"] = {f"{k[0]}_{k[1]}c": {"prof": row["prof"], "verdict": row["criterion3_verdict"],
@@ -407,7 +430,7 @@ def markdown(data: dict) -> str:
     for name, title, show_today in (
         ("flips_frozen", "Steady-state verdict flips at the frozen phase bound", True),
         ("flips_today", "Steady-state verdict flips at the ratified phase bound", False),
-        ("trimmed_flips", "Trimmed-subset verdict flips at the frozen phase bound", True),
+        ("trimmed_flips", "Trimmed-subset verdict flips at its ratified 1 ns phase bound", False),
         ("dyn_flips", "Step/ramp verdict flips at each corner's longest hold", False),
     ):
         out.extend((f"**{title}**", ""))

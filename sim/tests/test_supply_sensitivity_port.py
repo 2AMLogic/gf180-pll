@@ -182,7 +182,8 @@ class TestOperatingPointTable(unittest.TestCase):
                 writer = csv.writer(handle)
                 writer.writerow(("corner_id", "bundle", "temp_c", "vdd_v", "fref_hz", "vctrl_cal_v"))
                 for row in op.vpre_points():
-                    writer.writerow([row[key] for key in ("id", "bundle", "temp", "vdd", "fref", "vpred")])
+                    # Identical clamped solves are valid, even in the same band at different trims.
+                    writer.writerow([row[key] for key in ("id", "bundle", "temp", "vdd", "fref")] + [2.95])
 
             script = exp / "testbench" / "op_points.py"
             for option, folder, points, legacy in (
@@ -196,7 +197,12 @@ class TestOperatingPointTable(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     manifest = tb_mod.load(target)
-                    self.assertEqual(len(manifest.declared_grid()), points)
+                    grid = manifest.declared_grid()
+                    self.assertEqual(len(grid), points)
+                    for point in grid:
+                        self.assertEqual(campaign.trim_of(point.params), campaign.TRIM_CODE[point.corner.name],
+                                         point.corner_id)
+                        self.assertEqual(float(point.params["vctrl0"]), 2.95)
                     self.assertEqual(tuple(manifest.raw_measures), _legacy_names(legacy))
                     self.assertTrue(manifest.netlist.is_file())
                     self.assertTrue(manifest.derived.tables)
@@ -271,6 +277,19 @@ class TestOperatingPointTable(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 class TestCalibrationSolve(unittest.TestCase):
+
+    def test_failed_planned_solve_is_reported_in_the_record(self):
+        tb = tb_mod.load(EXP / "testbench-vpre")
+        good, bad = tb.declared_grid()[:2]
+        results = [SimpleNamespace(point=point, status=status, measurements={"vctrl_cal": 1.2}, raw_files={})
+                   for point, status in ((good, "ok"), (bad, "error"))]
+        table = _table(build_derived_tables(tb, results, []), "vctrl_cal")
+        self.assertEqual(table.verdict, "fail")
+        rows = {row["corner_id"]: row for row in _rows(table)}
+        self.assertEqual(rows[good.corner_id]["status"], "solved")
+        self.assertEqual((rows[bad.corner_id]["status"], rows[bad.corner_id]["vctrl_cal_v"]), ("unsolved", "nan"))
+        self.assertIn(f"1 of 2 point(s) had no solution: {bad.corner_id}", table.notes)
+        self.assertEqual(_table(build_derived_tables(tb, [], []), "vctrl_cal").verdict, "incomplete")
 
     def test_the_solve_is_run_shs_secant_with_its_clamp(self):
         # v0 + (ft - f0)*(v1 - v0)/(f1 - f0): the legacy awk, verbatim.
@@ -357,7 +376,7 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
                 self.assertNotEqual(got["verdict"], "PASS", key)
         self.assertEqual(over_bound_passing, 7)
         notes = _table(self.tables, "supply_steady").notes
-        self.assertEqual(notes[1], "10 of 45 base row(s) fail at the frozen records' static-phase threshold")
+        self.assertEqual(notes[1], "10 of 45 base row(s) fail at the original full grid's static-phase threshold")
         self.assertTrue(notes[0].startswith("17 of 45"), notes[0])
 
     def test_the_power_split_reproduces_the_committed_table(self):
@@ -387,6 +406,18 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
         # the frozen record's own "4 of 45" was graded on the superseded 0.9-2.4 V.
         self.assertEqual(sum(r["inside_window"] == "no" for r in rows), 0)
         self.assertEqual(_table(self.tables, "vctrl_window").verdict, "pass")
+
+    def test_power_split_needs_both_planned_frequencies_at_each_rail(self):
+        for mhz in (50, 100):
+            with self.subTest(mhz=mhz):
+                failed = next(p for p in self.points if p.corner == "typical" and p.temp_c == 27
+                              and p.vdd == 3.30 and float(p.params["fref"]) * 8 == mhz * 1e6)
+                run = _run_view(p for p in self.points if p is not failed)
+                run.failed_points = (failed,)
+                table = _table(steady.derive_tables(run), "power_split")
+                self.assertEqual((table.verdict, len(table.rows)), ("incomplete", 6))
+                self.assertIn("2 of 3 planned frequency pairs measured", table.notes)
+                self.assertIn(f"typical/27C/3.30V/{mhz}MHz", table.notes[-1])
 
     def test_missing_steady_measurements_leave_both_tables_incomplete(self):
         point = SimpleNamespace(**vars(self.points[0]))
@@ -559,6 +590,37 @@ class TestDynTraceReduction(unittest.TestCase):
         self.assertEqual(dyn.derive_point(point), {})
         self.assertIsNone(dyn._reduce_point(point))
 
+    def test_dynamic_verdict_requires_phase_and_samples_through_the_hold(self):
+        point = _legacy_point(CORNERS / FROZEN / "dynend_typical_27c_3.30v.log", DYN_NAMES, {"prof": "xend"})
+        point.raw = lambda name: SimpleNamespace(exists=self.path.is_file, path=self.path)
+        run = _run_view([point])
+        step = 10e-9
+        count = round(float(point.params["tstop"]) / step) + 1
+        complete, flat = [], []
+        for i in range(count):
+            signal = 3.3 if i % 8 >= 4 else 0.0
+            complete.append(_wr(i * step, 1.5, 3.3, 3.3, signal, signal))
+            flat.append(_wr(i * step, 1.5, 3.3, 3.3, 0, 0))
+        self.path.write_text("".join(complete))
+        self.assertEqual(_table(dyn.derive_tables(run), "supply_dynamic").verdict, "pass")
+        for problem, data in (("empty", []), ("wrong width", ["0 1\n"]),
+                              ("invalid number", ["bad " * 10]), ("nonfinite", ["nan " * 10]),
+                              ("no crossings", flat), ("truncated", complete[:-10]),
+                              ("gap during hold", complete[:500] + complete[1000:]),
+                              ("no late phase", complete[:500] + flat[500:])):
+            with self.subTest(problem=problem):
+                self.path.write_text("".join(data))
+                tables = dyn.derive_tables(run)
+                grades = _table(tables, "supply_dynamic")
+                self.assertNotEqual(grades.verdict, "pass")
+                row = _rows(grades)[0]
+                self.assertEqual((row["row_verdict"], row["criterion3_verdict"]),
+                                 ("incomplete-trace", "incomplete-trace"))
+                for name in ("supply_transient", "phase_trace"):
+                    table = _table(tables, name)
+                    self.assertEqual((table.verdict, table.rows), ("incomplete", ()))
+                    self.assertIn(point.corner_id, table.notes[0])
+
 
 # --------------------------------------------------------------------------
 # the ledger's comparison tool, on the frozen records alone
@@ -603,6 +665,18 @@ class TestLedgerComparisonTool(unittest.TestCase):
             ("ss", "-40"): "end-plateau-unsettled"})
         self.assertTrue(all(v["prof"] == "xend" for v in best.values()))
 
+    def test_trimmed_replay_matches_the_six_published_holds(self):
+        rows = repin.legacy_tables(FROZEN_TRIMMED, "f100*_*c_*.log")["supply_steady"]
+        by_hold = {(r["bundle"], r["temp_c"], r["vdd_v"], r["tstop"]): r for r in rows}
+        published = _csv(CORNERS / FROZEN_TRIMMED / "supply_steady.csv")
+        self.assertEqual(len(published), 6)
+        for row in published:
+            key = (row["bundle"], row["temp_c"], row["vdd_v"], row["tstop"])
+            replay = by_hold[key]
+            self.assertEqual(replay["verdict"], row["verdict"], key)
+            for field in row.keys() - {"bundle", "verdict", "tstop", "tmax"}:
+                _assert_close(self, replay[field], row[field], msg=f"{key} {field}")
+
     def test_the_markdown_table_is_the_ledgers_shape(self):
         frozen = repin.legacy_tables()
         old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r for r in frozen["supply_steady"]}
@@ -622,6 +696,13 @@ class TestLedgerComparisonTool(unittest.TestCase):
         corner = repin.key_label((before["bundle"], before["temp_c"], before["vdd_v"]))
         old = before["verdict_frozen_phi"]
         before["verdict_frozen_phi"] = after
+        trimmed = repin.legacy_tables(FROZEN_TRIMMED, "f100*_*c_*.log")["supply_steady"]
+        trimmed_ids = {r["corner_id"] for r in trimmed}
+        frozen["supply_steady"] = [r for r in frozen["supply_steady"] if r["corner_id"] not in trimmed_ids] + trimmed
+        for row in trimmed:
+            row["fdev_ppm"] = "999"  # the successor's base-reference column is irrelevant to this comparison
+            if row["corner_id"] == "f100x_ff_27c_3.30v":
+                row["verdict"] = "PASS"
         with tempfile.TemporaryDirectory() as directory:
             steady_dir, dyn_dir = [Path(directory) / name for name in ("steady", "dynamic")]
             for folder in (steady_dir, dyn_dir):
@@ -645,6 +726,9 @@ class TestLedgerComparisonTool(unittest.TestCase):
             data = json.loads(out)
             self.assertEqual((data["split"]["n"], data["window"]["n"], data["dyn"]["n"]), (9, 15, 3))
             self.assertEqual(data["flips_frozen"][0][:3], [corner, old, after])
+            self.assertEqual(data["trimmed_flips"], [["ff_27c_3.30v (x368)", "FAIL:phi", "PASS", ""]])
+            ppm = next(r for r in data["trimmed"]["rows"] if r["measurement"] == "fdev_ppm")
+            self.assertEqual(ppm["max_abs"], 0)
             self.assertIn("99.9e6, max=100.1e6", data["steady"]["rows"][0]["limit"])
             md = subprocess.run(command + ["--markdown"], capture_output=True, text=True, check=True).stdout
             self.assertIn(f"| `{corner}` | {old} | {after} |", md)
@@ -666,9 +750,13 @@ class TestJobProvenance(unittest.TestCase):
         provenance.EXP = self._old_exp
         self.tmp.cleanup()
 
-    def _job(self, record: str, stem: str, log: bytes, committed: bytes | None, pdk: str) -> str:
-        job_id = f"gf180-pll-sim-{stem}-0c017bb6"
-        outputs = self.exp / "work" / record / f".batch-{job_id}" / "outputs"
+    def _job(self, record: str, stem: str, log: bytes, committed: bytes | None, pdk: str,
+             *, raw=False, suffix="0c017bb6") -> str:
+        job_id = f"gf180-pll-sim-{stem}-{suffix}"
+        rundir = self.exp / "work" / record
+        if raw:
+            rundir = rundir / f"{stem}.d"
+        outputs = rundir / f".batch-{job_id}" / "outputs"
         outputs.mkdir(parents=True)
         (outputs / f"{stem}.spice").write_text("* deck\n")
         (outputs / "pll_top.spice").write_text("* DUT upload\n")
@@ -737,6 +825,22 @@ class TestJobProvenance(unittest.TestCase):
         (self.exp / "corners" / record / "executing-job-provenance.csv").write_text("# record_id: x\n")
         with self.assertRaises(SystemExit):
             provenance.write(record, [{"corner_id": "x"}])
+
+    def test_raw_jobs_in_current_and_adopted_attempts_must_match_uniquely(self):
+        pdk = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
+        fresh, adopted = "typical_27c_3.30v_xend", "ss_-40c_3.30v_dflt"
+        fresh_id = self._job("current", fresh, b"fresh", b"fresh", pdk, raw=True)
+        adopted_id = self._job("earlier", adopted, b"adopted", None, pdk, raw=True)
+        (self.exp / "corners/current" / f"{adopted}.log").write_bytes(b"adopted")
+        earlier = self.exp / "work/earlier"
+        rows = provenance.collect("current", (earlier,))
+        self.assertEqual({(r["job_id"], r["log_match"], r["problem"]) for r in rows},
+                         {(fresh_id, "yes", ""), (adopted_id, "yes", "")})
+        other_id = self._job("current", adopted, b"adopted", None, pdk, suffix="deadbeef")
+        row = next(r for r in provenance.collect("current", (earlier,)) if r["corner_id"] == adopted)
+        self.assertIn("multiple matching jobs", row["problem"])
+        self.assertIn(adopted_id, row["problem"])
+        self.assertIn(other_id, row["problem"])
 
 
 def _wr(t: float, vctrl: float, lock: float, vdd: float, fb: float, ref: float) -> str:

@@ -31,6 +31,7 @@ criterion-3 verdict read at its longest hold, which is ``run.sh``'s own rule.
 from __future__ import annotations
 
 import sys
+from math import isfinite
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -56,7 +57,7 @@ PLATEAU = (
 )
 PROBES = tuple(f"phi{i:02d}" for i in range(1, 13))
 
-_cache: dict[str, dict] = {}
+_cache: dict[str, tuple[tuple, dict | None]] = {}
 
 
 def seconds(literal: str) -> float:
@@ -65,7 +66,7 @@ def seconds(literal: str) -> float:
     return value * {"u": 1e-6, "n": 1e-9, "p": 1e-12}.get(literal[-1], 1.0)
 
 
-def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> dict:
+def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> dict | None:
     """One pass over ``wrdata``'s ten columns -> two sequences and late numbers.
 
     Column pairs are (t, vctrl), (t, lock), (t, vdd), (t, fb), (t, ref).
@@ -77,13 +78,30 @@ def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> di
     ref_vdd: list[float] = []
     fb_t: list[float] = []
     next_t = 0.0
+    last_step = 0.0
     prev_t = prev_fb = prev_ref = None
     with path.open() as handle:
         for line in handle:
             parts = line.split()
-            if len(parts) != 10:
+            if not parts:
                 continue
-            t, vctrl, _, lock, _, vdd, _, fb, _, ref = map(float, parts)
+            if len(parts) != 10:
+                return None
+            try:
+                values = tuple(map(float, parts))
+            except ValueError:
+                return None
+            if not all(map(isfinite, values)):
+                return None
+            t, vctrl, _, lock, _, vdd, _, fb, _, ref = values
+            # The raw trace must cover the profile at the reported 20 ns resolution.
+            if prev_t is None:
+                if t > DECIM_S:
+                    return None
+            else:
+                last_step = t - prev_t
+                if not 0 <= last_step <= DECIM_S + 1e-15:
+                    return None
             if t + 1e-15 >= next_t:
                 decimated.append((t, vctrl, lock, vdd, fb))
                 next_t = t + DECIM_S
@@ -96,6 +114,8 @@ def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> di
                 if prev_fb < vth <= fb:
                     fb_t.append(prev_t + (t - prev_t) * (vth - prev_fb) / (fb - prev_fb))
             prev_t, prev_fb, prev_ref = t, fb, ref
+    if prev_t is None or abs(prev_t - tstop) > last_step + 1e-15:
+        return None
     # phase_trace.awk's pairing: each REF crossing takes the nearest FB crossing,
     # found with a monotone cursor; |phi| >= half a period is dropped.
     phase: list[tuple] = []
@@ -110,11 +130,13 @@ def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> di
             phase.append((tr, delta * 1e9, ref_lock[i], ref_vctrl[i], ref_vdd[i]))
     late = [row for row in decimated if row[0] >= tstop - LATE_S]
     late_phi = [row[1] for row in phase if row[0] >= tstop - LATE_S]
+    if not late or not late_phi:
+        return None
     return {
         "decimated": decimated,
         "phase": phase,
-        "lock_last_avg": (sum(r[2] for r in late) / len(late)) if late else None,
-        "phi_last_ns": (sum(late_phi) / len(late_phi)) if late_phi else None,
+        "lock_last_avg": sum(r[2] for r in late) / len(late),
+        "phi_last_ns": sum(late_phi) / len(late_phi),
     }
 
 
@@ -132,16 +154,21 @@ def reassert_time(trace: dict, edge_end: float) -> float | None:
 
 
 def _reduce_point(point) -> dict | None:
-    cached = _cache.get(point.corner_id)
-    if cached is not None:
-        return cached
     raw = point.raw(TRACE)
     if not raw.exists():
         return None
     p = point.params
-    trace = reduce_trace(raw.path, float(p["v_lo"]) / 2.0, 0.5 / float(p["fref"]), seconds(p["tstop"]))
-    trace["reassert"] = reassert_time(trace, seconds(p["t_step"]) + seconds(p["t_edge"]))
-    _cache[point.corner_id] = trace
+    stat = raw.path.stat()
+    args = (float(p["v_lo"]) / 2.0, 0.5 / float(p["fref"]), seconds(p["tstop"]))
+    edge_end = seconds(p["t_step"]) + seconds(p["t_edge"])
+    signature = (raw.path, stat.st_size, stat.st_mtime_ns, args, edge_end)
+    cached = _cache.get(point.corner_id)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    trace = reduce_trace(raw.path, *args)
+    if trace is not None:
+        trace["reassert"] = reassert_time(trace, edge_end)
+    _cache[point.corner_id] = (signature, trace)
     return trace
 
 
@@ -188,22 +215,24 @@ def supply_dynamic_table(run) -> DerivedTable:
     for point in _points((*run.points, *run.failed_points)):
         m, p = point.measurements, point.params
         prof = point.axes["prof"]
+        trace = None if point.corner_id in failed else _reduce_point(point)
         row = {
             "point": point, "prof": prof, "rank": PROF_RANK[prof],
             "bundle": point.corner, "temp": point.temp_c, "m": m, "p": p,
-            "trace": None if point.corner_id in failed else _reduce_point(point),
+            "trace": trace, "verdict": row_verdict(m) if trace is not None else "incomplete-trace",
         }
         rows.append(row)
         key = (point.corner, point.temp_c)
         if key not in best or row["rank"] > best[key]["rank"]:
             best[key] = row
     missing = [r["point"].corner_id for r in rows if r["trace"] is None]
-    not_locked = sum(row_verdict(best[k]["m"]) != "stays-locked" for k in best)
+    not_locked = sum(row["verdict"] != "stays-locked" for row in best.values())
     out = []
     for row in rows:
         m, p, trace = row["m"], row["p"], row["trace"] or {}
         v_hi = float(p["v_hi"])
         flag_hi = m.get("lock_hi")
+        best_row = best[(row["bundle"], row["temp"])] is row
         out.append(tuple(
             [row["point"].corner_id, row["bundle"], "%g" % row["temp"], row["prof"], row["rank"],
              "%.4f" % float(p["vctrl0"]), _c.band_of(p), _c.trim_of(p),
@@ -213,17 +242,10 @@ def supply_dynamic_table(run) -> DerivedTable:
                _f(m.get("fout_end_rel"), "%.4g"),
                _f(trace.get("lock_last_avg"), "%.4g"), _f(trace.get("phi_last_ns"), "%.4g"),
                _f(trace.get("reassert"), "%.6g"), len(trace["phase"]) if trace else "nan",
-               row_verdict(m),
-               "yes" if best[(row["bundle"], row["temp"])] is row else "no",
-               "yes" if (flag_hi is not None and flag_hi >= _c.ACC_LOCK_FRAC * v_hi) else "no"]
+               row["verdict"], "yes" if best_row else "no",
+               "yes" if (flag_hi is not None and flag_hi >= _c.ACC_LOCK_FRAC * v_hi) else "no",
+               row["verdict"] if best_row else ""]
         ))
-    # criterion3_verdict is a per-corner property, carried on each corner's best row.
-    with_verdict = []
-    for entry, row in zip(out, rows):
-        if best[(row["bundle"], row["temp"])] is row:
-            with_verdict.append(entry + (row_verdict(row["m"]),))
-        else:
-            with_verdict.append(entry + ("",))
     return DerivedTable(
         name="supply_dynamic",
         description=(
@@ -247,11 +269,11 @@ def supply_dynamic_table(run) -> DerivedTable:
                  + ("fout_lo_rel", "fout_hi_rel", "fout_end_rel", "lock_last_avg", "phi_last_ns",
                     "lock_reassert_s", "n_trace_cycles", "row_verdict", "best_row",
                     "flag_hi_asserted", "criterion3_verdict")),
-        rows=tuple(with_verdict),
+        rows=tuple(out),
         verdict="fail" if (not_locked or missing) else "pass" if rows else "incomplete",
         notes=tuple(
             [f"{not_locked} of {len(best)} corner(s) not stays-locked at their longest hold"]
-            + ([f"trace missing for {', '.join(missing)}"] if missing else [])),
+            + ([f"trace missing or incomplete for {', '.join(missing)}"] if missing else [])),
     )
 
 
@@ -270,8 +292,8 @@ def sequence_tables(run) -> list[DerivedTable]:
         for tr, phi, lock, vctrl, vdd in trace["phase"]:
             phase.append((point.corner_id, prof, "%.12g" % tr, "%.6f" % phi, "%.6g" % lock,
                           "%.6g" % vctrl, "%.6g" % vdd))
-    note = (f"trace missing for {', '.join(missing)}",) if missing else ()
-    verdict = "incomplete" if missing else None
+    note = (f"trace missing or incomplete for {', '.join(missing)}",) if missing else ()
+    verdict = "incomplete" if missing or not transient else None
     return [
         DerivedTable(
             name="supply_transient",

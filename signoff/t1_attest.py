@@ -235,7 +235,10 @@ def testbench_inventory(root: Path, part: str) -> dict:
             if not mod.resolve().is_file():
                 raise AttestError(f"sim/{e}: derived.module {declared!r} does not exist")
             files.append(mod)
-        files = sorted(set(files))
+        if e == "supply-sensitivity":
+            # All three reduction modules import the shared grading criteria.
+            files.append(root / "sim" / e / "testbench" / "campaign.py")
+        paths = [str(f.relative_to(root)) for f in sorted(set(files))]
         runners = sorted(str(f.relative_to(root)) for d in tbdirs for f in d.glob("run*.sh"))
         if runnable:
             primary = root / "sim" / e / "testbench"
@@ -247,7 +250,7 @@ def testbench_inventory(root: Path, part: str) -> dict:
             raise AttestError(f"sim/{e}: no tb.json manifest and no run*.sh driver")
         entries.append({
             "experiment": e,
-            "testbenches": [{"path": str(f.relative_to(root)), "content_hash": sha(f.read_bytes())} for f in files],
+            "testbenches": [{"path": rel, "content_hash": sha(read(root, rel))} for rel in paths],
             "cold_start": cold,
             "disclosed_in": "sim/CHARACTERIZATION.md",
         })

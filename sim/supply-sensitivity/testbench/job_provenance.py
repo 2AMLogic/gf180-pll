@@ -68,7 +68,8 @@ def collect(record_id: str, job_work_dirs: tuple[Path, ...] = ()) -> list[dict]:
     logs = {path.stem: path for path in sorted(corners.glob("*.log")) if path.is_file()}
     jobs: dict[str, dict[str, list[tuple[str, Path]]]] = {}
     for work in (EXP / "work" / record_id, *job_work_dirs):
-        for outputs in sorted(work.glob(".batch-*/outputs")):
+        # The harness isolates decks with raw waveform outputs in <corner-id>.d/.
+        for outputs in sorted((*work.glob(".batch-*/outputs"), *work.glob("*.d/.batch-*/outputs"))):
             match = JOB_NAME.fullmatch(outputs.parent.name)
             log = outputs / "ngspice.log"
             if not match or not log.is_file():

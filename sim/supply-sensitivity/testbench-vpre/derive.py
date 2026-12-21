@@ -62,10 +62,12 @@ def derive_point(point) -> dict:
 
 def derive_tables(run) -> list[DerivedTable]:
     rows = []
-    for point in sorted(run.points, key=lambda p: (p.params.get("fref", ""), p.corner, p.temp_c, p.vdd)):
+    planned = (*run.points, *run.failed_points)
+    failed = {point.corner_id for point in run.failed_points}
+    for point in sorted(planned, key=lambda p: (p.params["fref"], p.corner, p.temp_c, p.vdd)):
         band = (int(point.params["b2_code"]) << 2) | (int(point.params["b1_code"]) << 1) | int(point.params["b0_code"])
         trim = sum(int(point.params[f"ldt{i}_code"]) << i for i in range(4))
-        solved = point.get("vctrl_cal")
+        solved = None if point.corner_id in failed else point.get("vctrl_cal")
         rows.append((
             point.corner_id, point.corner, "%g" % point.temp_c, "%.2f" % point.vdd,
             point.params["fref"], "%g" % (float(point.params["fref"]) * N), band, trim,
@@ -74,7 +76,13 @@ def derive_tables(run) -> list[DerivedTable]:
             _fmt(solved, "%.4f"), _fmt(point.get("cal_minus_pred"), "%+.4f"),
             "solved" if solved is not None else "unsolved",
         ))
-    unsolved = sum(1 for row in rows if row[-1] == "unsolved")
+    unsolved = [row[0] for row in rows if row[-1] == "unsolved"]
+    if unsolved:
+        verdict, note = "fail", f"{len(unsolved)} of {len(rows)} point(s) had no solution: {', '.join(unsolved)}"
+    elif rows:
+        verdict, note = "pass", f"all {len(rows)} point(s) solved"
+    else:
+        verdict, note = "incomplete", "no calibration points"
     return [DerivedTable(
         name="vctrl_cal",
         description=(
@@ -91,9 +99,8 @@ def derive_tables(run) -> list[DerivedTable]:
                  "trim_code", "vpred_v", "f_at_v0_hz", "f_at_v1_hz", "vctrl_cal_v",
                  "cal_minus_pred_v", "status"),
         rows=tuple(rows),
-        verdict="fail" if unsolved else "pass",
-        notes=((f"{unsolved} of {len(rows)} point(s) had no solution",) if unsolved
-               else (f"all {len(rows)} point(s) solved",)),
+        verdict=verdict,
+        notes=(note,),
     )]
 
 

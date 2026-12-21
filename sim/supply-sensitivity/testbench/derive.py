@@ -14,8 +14,8 @@ records carry, with ``report.sh``'s arithmetic:
 
 ``supply_steady``   one row per 100 MHz point, with the per-row verdict judged
                     twice -- at the campaign's criteria as settings.sh declares
-                    them today, and at the static-phase threshold the frozen
-                    records were judged at (0.02 of a reference period) before
+                    them today, and at the static-phase threshold the original
+                    full grid was judged at (0.02 of a reference period) before
                     #394 replaced it with the ratified 1 ns bound
 ``vctrl_window``    criterion 1b per (bundle, temperature) cell: control-
                     voltage travel over the full rail against Budget 2
@@ -122,7 +122,7 @@ def _row(point) -> dict | None:
 
 
 def _verdicts(row: dict) -> tuple[str, str]:
-    """(at today's criteria, at the frozen records' static-phase threshold)."""
+    """(at the trimmed record's 1 ns criterion, at the original grid's threshold)."""
     common = (row["ferr"], row["phi_b"], row["nmeas"], row["fout"], row["lock_lvl"],
               row["p_tot_w"], row["vdd"], row["n"], row["fref"])
     now = _c.steady_verdict(*common, _c.ACC_PHI_S)
@@ -157,7 +157,7 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
         out.append((
             r["corner_id"], r["bundle"], "%g" % r["temp"], "%.2f" % r["vdd"], r["band"], r["trim"],
             "%.4f" % r["vctrl0"], r["window"], r["tstop"],
-            _f(r["fout"], "%.6g"), _f(dev, "%.4g"), _f(r["ferr"], "%.4g"), _f(r["phi_b"], "%.6g"),
+            str(r["fout"]), _f(dev, "%.4g"), _f(r["ferr"], "%.4g"), _f(r["phi_b"], "%.6g"),
             _f(sk, "%.6g"), _f(spread, "%.6g"), _f(r["wup"], "%.6g"), _f(r["wdn"], "%.6g"),
             _f(r["nmeas"], "%.6g"), _f(r["vctrl_avg"], "%.4g"), _f(r["vctrl_min"], "%.4g"),
             _f(r["vctrl_max"], "%.4g"), _f(r["lock_lvl"], "%.4g"), _f(r["i_core"], "%.6g"),
@@ -174,7 +174,7 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
             "fdev_ppm is against the same cell's 3.30 V base row. verdict is report.sh's "
             "first-failure-wins word at the campaign's criteria as settings.sh declares them "
             "today (static phase <= 1e-9 s, the ratified Lock criterion); verdict_frozen_phi "
-            "judges the same row at the threshold the frozen records were judged at, 0.02 of a "
+            "judges the same row at the original full grid's threshold, 0.02 of a "
             "reference period, so a flip between the two columns is #394's threshold change "
             "and never a PDK effect. dphi_win_ns is |ferr|*(tb-ta): how far the phase moved "
             "across the window, i.e. how settled phi_b is. The campaign verdict grades the "
@@ -188,7 +188,7 @@ def supply_steady_table(rows: list[dict], missing: list[str]) -> DerivedTable:
         rows=tuple(out),
         verdict="fail" if fails_now else "incomplete" if missing or not base else "pass",
         notes=(f"{fails_now} of {base} base row(s) fail at today's criteria",
-               f"{fails_frozen} of {base} base row(s) fail at the frozen records' static-phase threshold")
+               f"{fails_frozen} of {base} base row(s) fail at the original full grid's static-phase threshold")
         + ((f"required measurements missing for {', '.join(missing)}",) if missing else ()),
     )
 
@@ -254,14 +254,15 @@ def vctrl_window_table(rows: list[dict], expected_cells: set[tuple]) -> DerivedT
     )
 
 
-def power_split_table(rows: list[dict]) -> DerivedTable:
+def power_split_table(rows: list[dict], expected_pairs: set[tuple]) -> DerivedTable:
     by_key = {(r["bundle"], r["temp"], round(r["vdd"], 2), r["fref"]): r for r in rows if r["window"] == "base"}
-    out = []
-    for (bundle, temp, vdd, fref), r100 in sorted(by_key.items()):
-        if abs(fref - F100) > 1.0:
-            continue
-        r050 = by_key.get((bundle, temp, vdd, F050))
-        if r050 is None:
+    out, missing = [], []
+    for bundle, temp, vdd in sorted(expected_pairs):
+        r100, r050 = (by_key.get((bundle, temp, vdd, f)) for f in (F100, F050))
+        for row, mhz in ((r100, 100), (r050, 50)):
+            if row is None:
+                missing.append(f"{bundle}/{temp:g}C/{vdd:.2f}V/{mhz}MHz")
+        if r100 is None or r050 is None:
             continue
         for domain, key in (("core", "i_core"), ("vco", "i_vco"), ("div", "i_div")):
             i100, i050 = abs(r100[key]), abs(r050[key])   # report.sh's abs(): magnitudes
@@ -286,7 +287,9 @@ def power_split_table(rows: list[dict]) -> DerivedTable:
         columns=("bundle", "temp_c", "vdd_v", "domain", "i_at_100mhz_a", "i_at_50mhz_a",
                  "i_quiescent_a", "i_dynamic_a", "p_quiescent_w", "p_dynamic_w"),
         rows=tuple(out),
-        verdict="pass" if out else "incomplete",
+        verdict="pass" if out and not missing else "incomplete",
+        notes=(f"{len(out) // 3} of {len(expected_pairs)} planned frequency pairs measured",)
+        + ((f"missing power-split points: {', '.join(missing)}",) if missing else ()),
     )
 
 
@@ -351,8 +354,12 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
 def derive_tables(run) -> list[DerivedTable]:
     rows, missing = [], []
     expected_cells = set()
+    expected_pairs = set()
+    failed = {point.corner_id for point in run.failed_points}
     for point in (*run.points, *run.failed_points):
-        row = _row(point)
+        row = None if point.corner_id in failed else _row(point)
+        if float(point.params["fref"]) == F050:
+            expected_pairs.add((point.corner, point.temp_c, round(point.vdd, 2)))
         if abs(float(point.params["fref"]) - F100) < 1.0:
             if _seconds(point.params["tstop"]) <= 20e-6:
                 expected_cells.add((point.corner, point.temp_c))
@@ -363,7 +370,7 @@ def derive_tables(run) -> list[DerivedTable]:
     return [
         supply_steady_table(rows, missing),
         vctrl_window_table(rows, expected_cells),
-        power_split_table(rows),
+        power_split_table(rows, expected_pairs),
         window_crossing_table(rows, run),
     ]
 

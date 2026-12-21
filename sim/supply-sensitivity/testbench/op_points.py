@@ -339,7 +339,7 @@ def steady_points(cal: Calibration) -> list[dict]:
             for vdd in SUPPLIES:
                 vc = solved(cal, bundle, temp, vdd, FREF)
                 rows.append({
-                    "id": point_id("f100", band, vc), "bundle": bundle, "temp": temp,
+                    "id": point_id("f100", band, vc, bundle), "bundle": bundle, "temp": temp,
                     "vdd": vdd, "band": band, "fref": FREF, "vctrl0": vc,
                     "tstop": KTSTOP_BASE, "ta": KTA, "tb": KTB,
                     "why": "the mandated PVT matrix at f_out = 100 MHz, released at this corner's solved lock voltage",
@@ -349,7 +349,7 @@ def steady_points(cal: Calibration) -> list[dict]:
     for vdd in SUPPLIES:
         vc = solved(cal, "typical", 27, vdd, FREF2)
         rows.append({
-            "id": point_id("f050", band2, vc), "bundle": "typical", "temp": 27,
+            "id": point_id("f050", band2, vc, "typical"), "bundle": "typical", "temp": 27,
             "vdd": vdd, "band": band2, "fref": FREF2, "vctrl0": vc,
             "tstop": KTSTOP_BASE, "ta": KTA, "tb": KTB,
             "why": "the second frequency of the quiescent/dynamic power split: same N, half the reference",
@@ -358,7 +358,7 @@ def steady_points(cal: Calibration) -> list[dict]:
         band = frozen_band(table, FOUT, bundle, temp)
         vc = solved(cal, bundle, temp, vdd, FREF)
         rows.append({
-            "id": point_id("f100", band, vc, "x368"), "bundle": bundle, "temp": temp,
+            "id": point_id("f100", band, vc, bundle + "x368"), "bundle": bundle, "temp": temp,
             "vdd": vdd, "band": band, "fref": FREF, "vctrl0": vc,
             "tstop": KTSTOP_X, "ta": KTA_X, "tb": KTB_X,
             "why": "record 20260920-180604-0f91a9b's 36.8 us settling escalation of this cell, replayed at the same length",
@@ -458,7 +458,7 @@ def emit_dyn(cal: Calibration) -> dict:
     for bundle, temp in DYN_CELLS:
         band = frozen_band(table, FOUT, bundle, temp)
         vc = solved(cal, bundle, temp, 3.30, FREF)
-        pid = point_id("f100", band, vc)
+        pid = point_id("f100", band, vc, bundle)
         cells[pid] = {"params": {
             "fref": FREF_LITERAL[FREF], "nratio": str(N), "vctrl0": "%.4f" % vc,
             **static_params(band, bundle),
