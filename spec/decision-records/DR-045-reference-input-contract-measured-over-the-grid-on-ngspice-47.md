@@ -8,8 +8,8 @@
 - **Decided by**: Builder agent, issue #680
 - **Revises**: DR-019 (the status of the Reference input row's three electrical
   lines, and the ideal-reference premise its Amendment A2 narrowed), DR-035
-  (Decisions 2, 4 and 6: all 288 points were executed and a FAIL record exists
-  with 286 completed points), DR-039 (Decision 3's relaxation, re-established
+  (Decisions 2, 4 and 6: all 288 points were executed and the record reports
+  `Overall: ERROR` with 286 completed points), DR-039 (Decision 3's relaxation, re-established
   on a newer executor build; Decisions 4 and 5, advanced by this record).
   #680 remains open for the unmet 288-point measurement criterion. Each earlier
   decision record gains a pointer here.
@@ -94,13 +94,14 @@ python3 sim/run_corners.py reference-input-contract --backend batch \
 
 - **All 288 declared points were executed on the fleet. 286 carry `d_ref`;
   2 do not**, for an electrical reason stated under Result — not a
-  simulator, fleet or transport failure. The manifest's `checks` therefore report
-  the failures listed in the record, and the record's own status is the one its guards give it.
+  simulator, fleet or transport failure. The harness assigns `Overall: ERROR` because these two measurements
+  are missing. Six minimum-coverage checks fail at 286 of 288 points.
 - Composition: the 45-point mandated PVT grid (5 MOS bundles × 3 temperatures × 3 supplies) at the lock point for all six `REF` waveform variants (270 points), plus the 18-point detector-gain near pair (±200 ps at `wideal`, `wedge`, `wworst`; `ss`/125 °C/2.97 V, `typical`/27 °C/3.30 V, `ff`/−40 °C/3.63 V). 31 points were replayed from earlier attempts on this host and executor (15 from before the pilot, 16 from after it), and 257 were simulated by the minting attempt; the record discloses the split. The two unmeasured points are `fs_125c_3.30v_wlevel_p0` and `fs_125c_3.30v_wworst_p0`.
 - **One executor for every point**: all 288 jobs of the record and its earlier attempts collected an `ngspice.env` naming `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`; every one exited 0 with no timestep diagnostic; 283 distinct execution hosts.
-- The 288 per-point logs and derived tables are committed under
-  `sim/reference-input-contract/corners/20261221-053627-de47ed5/`. The
-  executor note describes their verification against the artifact store.
+- The 288 log copies and three derived tables are under
+  `sim/reference-input-contract/corners/20261221-053627-de47ed5/`.
+  The [executor note](../../sim/BATCH-EXECUTOR-IDENTITY-2026-12-21.md#the-grid-record-20261221-053627-de47ed5)
+  records the mint-time hash comparison and identifies the missing store manifests.
 
 **Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured shift is 0.5198 ns, 2× inside the 1 ns bound. Duty: 0.0000 ns at 30 % and 0.0000 ns at 70 %, against the 5 ps resolution floor applied at every corner — the rising-edge-only argument holds at every corner. The `d_fb` control moved by at most 0.77 ps. `dtdv_worst` spans 2.870e-09 … 3.507e-09 s/V; the threshold model's check residual is at most 120.73 ps; `vth_off` spans -0.1399 … +0.1880 V.
 
@@ -137,7 +138,7 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
 ## Decision
 
 **1. The three electrical lines of the Reference input row are measured, and
-read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (|shift| ≤ 1 % of `d_ref`): **met at all 45 corners**; the argument is confirmed, not merely restated. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured at `fs_125c_3.30v`**. **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass.
+read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured at `fs_125c_3.30v`**. **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass.
 
 **2. The ideal-reference premise is re-argued, and survives.** The premise that
 does work in `spec/pll.md` is that *every jitter and spur number in the file is
@@ -234,5 +235,5 @@ disposition with #499 and the operator. [Market review and datasheet references]
 - #680 retains its 288-point measurement acceptance criterion (286 completed,
   six coverage checks failed) pending operator disposition. #499 owns the
   closed-loop contract decision, and #549 owns the separate overlap question.
-- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured at one** (`fs_125c_3.30v`), because the third UP rise required by the measure is absent; the record's status is **FAIL** — the `d_ref ≥ 0` guard at 7 points, the 2-point shortfall against the 288-point minimum, and 3 of 6 gain checks — so no reader may call the contract met; the evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
+- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured at one** (`fs_125c_3.30v`), because the third UP rise required by the measure is absent; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks fail. The contract remains open. The evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
 - No schematic, netlist, layout or `sim/` evidence record changes.

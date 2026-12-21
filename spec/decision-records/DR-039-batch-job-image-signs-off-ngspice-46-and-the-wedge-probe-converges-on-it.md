@@ -12,7 +12,7 @@
 - **Revised in part by**: DR-045 (2026-12-21) — the executor has since moved to
   ngspice-47; Decision 3's relaxation is re-established on that build from its
   own six-point overlap. Record `20261221-053627-de47ed5` advances Decisions 4
-  and 5 with 288 executed points, 286 completed, and FAIL. #680 remains open
+  and 5 with 288 executed points, 286 completed, and `Overall: ERROR`. #680 remains open
   for the unmet measurement criterion. The text below is unchanged.
 
 ## Context
