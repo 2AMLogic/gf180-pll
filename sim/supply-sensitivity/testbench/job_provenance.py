@@ -21,6 +21,8 @@ The job id is also what a reader needs to retrieve the job's ``ngspice.env``
 from the batch archive. For adopted logs, pass the producing attempts' work
 directories with ``--job-work-dir``. A log without uniquely matching job
 evidence makes the report incomplete and prevents writing the record's table.
+The worker environment must include a full SHA-256 init checksum and a full
+open_pdks commit ID.
 Earlier attempts may have banked logs after Python converted CRLF and CR to
 LF. Such a match is labeled legacy-newlines and retains both original hashes.
 """
@@ -75,14 +77,15 @@ def _env(outputs: Path) -> dict:
     path = outputs / "ngspice.env"
     text = path.read_text(errors="replace") if path.is_file() else ""
     simulator = re.search(r"^\*\* (ngspice-\S+) :", text, flags=re.MULTILINE)
-    init = re.search(r"^== spiceinit\n(\S+)", text, flags=re.MULTILINE)
-    pdk = re.search(r"^== pdk_variant_dir \S+\n(open_pdks \S+)", text, flags=re.MULTILINE)
+    init = re.search(r"^== spiceinit\n([0-9a-fA-F]{64})(?=[ \t]|$)", text, flags=re.MULTILINE)
+    pdk = re.search(r"^== pdk_variant_dir \S+\nopen_pdks[ \t]+([0-9a-fA-F]{40})(?=[ \t]|$)",
+                    text, flags=re.MULTILINE)
     built = re.search(r'"built_at":\s*"([^"]+)"', text)
     host = (outputs / "ngspice.host")
     return {
         "executing_simulator": simulator.group(1) if simulator else "",
         "simulator_init_sha256": init.group(1) if init else "",
-        "open_pdks": pdk.group(1).split()[-1] if pdk else "",
+        "open_pdks": pdk.group(1) if pdk else "",
         "image_built_at": built.group(1) if built else "",
         "host": host.read_text().strip() if host.is_file() else "",
     }
@@ -121,7 +124,8 @@ def collect(record_id: str, job_work_dirs: tuple[Path, ...] = ()) -> list[dict]:
             (job_id, worker_sha), (outputs, mode) = next(iter(matches.items()))
             row.update(job_id=job_id, job_log_sha256=worker_sha, log_match="yes",
                        log_match_mode=mode, **_env(outputs))
-            row["problem"] = "" if all(row[key] for key in ENV_FIELDS) else "missing worker environment"
+            missing = ", ".join(key for key in ENV_FIELDS if not row[key])
+            row["problem"] = f"invalid or missing worker environment fields: {missing}" if missing else ""
         elif matches:
             row["problem"] = f"multiple matching jobs ({', '.join(sorted(job for job, _ in matches))})"
         else:

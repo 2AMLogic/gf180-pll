@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1251,6 +1253,40 @@ class TestJobProvenance(unittest.TestCase):
         self.assertEqual(row["log_match"], "no")
         self.assertEqual(row["problem"], "no matching job log")
         self.assertNotEqual(row["committed_log_sha256"], row["job_log_sha256"])
+
+    def test_write_requires_an_init_checksum_and_full_pdk_revision(self):
+        revision = "46b92f8" + "a" * 33
+        valid_env = self._worker_env(revision)
+        checksum_line = valid_env.split("== spiceinit\n", 1)[1].splitlines()[0]
+        cases = (
+            ("missing-init", "simulator_init_sha256", valid_env.replace(
+                checksum_line, "sha256sum: .spiceinit: No such file or directory")),
+            ("long-checksum", "simulator_init_sha256", valid_env.replace(checksum_line, "a" + checksum_line)),
+            ("unknown-pdk", "open_pdks", self._worker_env("unknown")),
+            ("short-pdk", "open_pdks", self._worker_env(revision[:7])),
+            ("long-pdk", "open_pdks", self._worker_env(revision + "a")),
+        )
+        for record, field, invalid_env in cases:
+            with self.subTest(record=record):
+                job = self._job(record, "vpre0_x_y", b"log\n", b"log\n", revision)
+                worker_env = self.exp / "work" / record / f".batch-{job}/outputs/ngspice.env"
+                table = self.exp / "corners" / record / "executing-job-provenance.csv"
+                worker_env.write_text(invalid_env)
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with patch.object(sys, "argv", ["job_provenance.py", record, "--write"]), \
+                        redirect_stdout(stdout), redirect_stderr(stderr):
+                    self.assertEqual(provenance.main(), 1, stdout.getvalue())
+                    self.assertIn("0/1 phase log(s) with complete job evidence", stdout.getvalue())
+                    self.assertIn(f"vpre0_x_y: invalid or missing worker environment fields: {field}",
+                                  stderr.getvalue())
+                    self.assertFalse(table.exists())
+                    worker_env.write_text(valid_env)
+                    self.assertEqual(provenance.main(), 0)
+                rows = _csv(table)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["open_pdks"], revision)
+                self.assertEqual(rows[0]["simulator_init_sha256"], checksum_line.split()[0])
 
     def test_published_fresh_and_adopted_phases_require_matching_worker_logs(self):
         record = "successor"
