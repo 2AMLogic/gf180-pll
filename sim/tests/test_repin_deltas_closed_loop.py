@@ -33,6 +33,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import re
+import subprocess
 import sys
 import unittest
 from decimal import Decimal
@@ -303,7 +304,13 @@ class TheDispositionTableAndDerivedProse(unittest.TestCase):
         pattern.
         """
         lines = self._norm(_doc_text()).splitlines()
-        heads = [i for i, ln in enumerate(lines) if ln.startswith("| corner |")]
+        # Scoped to the `reference-spur` section: the later #828 sections carry
+        # generated tables whose header rows also begin "| corner |".
+        start = lines.index("## `reference-spur`")
+        end = next(i for i in range(start + 1, len(lines))
+                   if lines[i].startswith("## "))
+        heads = [i for i in range(start, end)
+                 if lines[i].startswith("| corner |")]
         self.assertEqual(len(heads), 1,
                          f"Disposition table header rows at {heads}, "
                          "expected exactly one")
@@ -825,6 +832,301 @@ class PeriodJitterRepin(unittest.TestCase):
                 self.assertEqual(
                     new_rel, f"sim/period-jitter/records/{self.NEW_ID}.md")
                 self.assertIn(old_rel.split("/")[-1][:-3], self.PAIRS)
+
+
+class SupplySensitivityRepin(unittest.TestCase):
+    """The `supply-sensitivity` re-qualification (#828).
+
+    Three successor records on the `batch` backend under `f6eeac7`: the
+    in-loop control-voltage calibration the grids were released from (CAL),
+    the steady-state grid and power split (STEADY) and the criterion-3 supply
+    step and ramp (DYN), the last two superseding `20260901-155456-46b92f8`
+    per bench. The frozen predecessors predate the harness, so
+    `sim/lib/record_delta.py` cannot grade the pair: `testbench/repin_delta.py`
+    rebuilds the old side from the committed logs and prints the ledger's
+    tables, and the document's section is asserted here to be that output.
+    Everything is re-derived from committed files; no simulator runs.
+    """
+
+    EXP = SIM_DIR / "supply-sensitivity"
+    CAL = "20261221-105834-8299026"
+    STEADY = "20261221-111830-3550af2"
+    DYN = "20261221-115030-2798f8d"
+    PREDECESSOR = "20260901-155456-46b92f8"
+    TRIMMED = "20260920-180604-0f91a9b"
+    PIN = "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"
+    FINDINGS = "#1206"
+    SECTION = "## `supply-sensitivity`"
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SIM_DIR))
+        from harness.derived import load_module
+        cls.repin = load_module(cls.EXP / "testbench" / "repin_delta.py")
+        cls.data = cls.repin.build(cls.STEADY, cls.DYN, cls.CAL)
+
+    def _record(self, record_id):
+        path = self.EXP / "records" / f"{record_id}.md"
+        self.assertTrue(path.is_file(), f"{path} missing")
+        return path.read_text(encoding="utf-8")
+
+    def _csv(self, record_id, name):
+        with (self.EXP / "corners" / record_id / f"{name}.csv").open(
+                encoding="utf-8") as fh:
+            return list(csv.DictReader(ln for ln in fh if not ln.startswith("#")))
+
+    def _section(self):
+        lines = _doc_text().splitlines()
+        start = lines.index(self.SECTION)
+        end = next(i for i in range(start + 1, len(lines))
+                   if lines[i].startswith("## "))
+        return lines[start:end]
+
+    def _prose(self):
+        return re.sub(r"\s+", " ", self._norm("\n".join(self._section())))
+
+    @staticmethod
+    def _norm(text):
+        return text.replace("\u2212", "-")
+
+    def test_each_record_exists_carries_the_pin_and_ran_on_the_batch_backend(self):
+        for record_id in (self.CAL, self.STEADY, self.DYN):
+            with self.subTest(record=record_id):
+                record = self._record(record_id)
+                self.assertIn(self.PIN, record)
+                self.assertIn("`batch` execution backend", record)
+                self.assertIn("Simulator: ngspice-47", record)
+                self.assertIn("(clean tree)", record)
+
+    def test_the_grids_supersede_the_predecessor_per_bench_and_the_calibration_nothing(self):
+        steady, dyn, cal = (self._record(r) for r in (self.STEADY, self.DYN, self.CAL))
+        self.assertIn(f"- **Supersedes**: {self.PREDECESSOR}"
+                      " -- steady-state grid and power split only", steady)
+        self.assertIn(f"- **Supersedes**: {self.PREDECESSOR}"
+                      " -- criterion-3 step/ramp half only", dyn)
+        self.assertIn("- **Supersedes**: (none)", cal)
+        # The grids name the calibration they were released from.
+        self.assertIn(self.CAL, self._record(self.STEADY))
+        self.assertIn(self.CAL, self._record(self.DYN))
+
+    def test_the_grids_are_released_at_the_committed_calibration(self):
+        cal_csv = self.EXP / "corners" / self.CAL / "vctrl_cal.csv"
+        result = subprocess.run(
+            [sys.executable, str(self.EXP / "testbench" / "op_points.py"),
+             "--check", "--vctrl-cal", str(cal_csv)],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for manifest in ("testbench/tb.json", "testbench-dyn/tb.json"):
+            self.assertIn(f"PASS: {manifest}: matches the static manifest and "
+                          "calibration grid", result.stdout)
+
+    def test_the_calibration_reproduces_the_predecessors_warm_start(self):
+        """Same operating point on both sides: the solve lands on the
+        predecessors' committed `vctrl0` at every point, to 0.1 mV."""
+        frozen = self.repin._frozen_headers()
+        worst = 0.0
+        for row in self._csv(self.CAL, "vctrl_cal"):
+            tag = "f100" if float(row["fout_target_hz"]) >= 9e7 else "f050"
+            stem = f"{tag}_{row['bundle']}_{row['temp_c']}c_{row['vdd_v']}v"
+            self.assertIn(stem, frozen, stem)
+            worst = max(worst, abs(float(row["vctrl_cal_v"]) - float(frozen[stem])))
+        self.assertLessEqual(round(worst, 4), 1e-4)
+        self.assertIn("to within 0.1 mV", self._prose())
+
+    def test_every_phase_log_has_one_producing_job_with_the_pdk_stamp(self):
+        expected_logs = {self.CAL: 96, self.STEADY: 52, self.DYN: 9}
+        total = 0
+        for record_id, count in expected_logs.items():
+            with self.subTest(record=record_id):
+                d = self.EXP / "corners" / record_id
+                rows = self._csv(record_id, "executing-job-provenance")
+                self.assertEqual(len(rows), count)
+                self.assertEqual(sorted(r["corner_id"] for r in rows),
+                                 sorted(p.stem for p in d.glob("*.log")))
+                self.assertEqual(len({r["job_id"] for r in rows}), count)
+                for r in rows:
+                    self.assertRegex(
+                        r["job_id"],
+                        rf"^gf180-pll-sim-{re.escape(r['corner_id'])}-[0-9a-f]{{8}}$")
+                    self.assertEqual(r["log_match"], "yes")
+                    self.assertEqual(r["open_pdks"], self.PIN)
+                    self.assertEqual(r["executing_simulator"], "ngspice-47")
+                    digest = hashlib.sha256(
+                        (d / f"{r['corner_id']}.log").read_bytes()).hexdigest()
+                    self.assertEqual(r["committed_log_sha256"], digest)
+                self.assertEqual(len({r["simulator_init_sha256"] for r in rows}), 1)
+                self.assertEqual(len({r["image_built_at"] for r in rows}), 1)
+                total += count
+        self.assertEqual(total, 157)
+        prose = self._prose()
+        self.assertIn("157 jobs over the three records (96 + 52 + 9)", prose)
+        # The records are not edited after minting; the ledger names the tables.
+        self.assertIn("`corners/<record-id>/executing-job-provenance.csv`", prose)
+
+    def test_the_documents_delta_tables_are_the_generators_output(self):
+        result = subprocess.run(
+            [sys.executable, "sim/supply-sensitivity/testbench/repin_delta.py",
+             "--steady", self.STEADY, "--dyn", self.DYN, "--cal", self.CAL,
+             "--markdown"],
+            cwd=REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.data, self.repin.build(self.STEADY, self.DYN, self.CAL))
+        section = self._section()
+        missing = [ln for ln in result.stdout.splitlines()
+                   if ln.strip() and ln not in section]
+        self.assertEqual(missing[:3], [],
+                         "the section does not show the generator's output "
+                         f"({len(missing)} line(s) differ)")
+
+    def test_the_steady_state_flips_at_the_frozen_bound_are_exactly_the_six_stated(self):
+        self.assertEqual(
+            sorted(self.data["flips_frozen"]),
+            [("ff_27c_3.63v", "FAIL:lock", "PASS", "FAIL:phi"),
+             ("fs_-40c_3.30v", "FAIL:lock", "PASS", "FAIL:phi"),
+             ("ss_-40c_3.63v", "PASS", "FAIL:phi", "FAIL:phi"),
+             ("typical_-40c_3.63v", "FAIL:lock", "PASS", "FAIL:phi"),
+             ("typical_125c_3.30v", "FAIL:lock", "PASS", "FAIL:phi"),
+             ("typical_27c_3.63v", "PASS", "FAIL:phi", "FAIL:phi")])
+
+    def test_the_flips_at_the_ratified_bound_are_exactly_the_four_stated(self):
+        self.assertEqual(
+            sorted(self.data["flips_today"]),
+            [("ss_-40c_3.63v", "PASS", "FAIL:phi", ""),
+             ("ss_27c_3.63v", "FAIL:phi", "PASS", ""),
+             ("typical_27c_3.30v", "FAIL:phi", "PASS", ""),
+             ("typical_27c_3.63v", "PASS", "FAIL:phi", "")])
+
+    def test_the_over_bound_count_and_the_settled_grading_are_unchanged(self):
+        counts = self.data["fail_counts"]
+        self.assertEqual((counts["old_over_1ns"], counts["new_over_1ns"]), (17, 17))
+        self.assertEqual((counts["old_frozen"], counts["new_frozen"]), (10, 8))
+        settled = lambda rows: {c: (p, m) for c, p, m, s in rows if s == "settled"}
+        old, new = settled(self.data["settled_old"]), settled(self.data["settled_new"])
+        self.assertEqual(sorted(old), ["ff_27c_3.63v", "typical_-40c_3.63v"])
+        self.assertEqual(sorted(new), sorted(old))
+        self.assertAlmostEqual(old["ff_27c_3.63v"][0], 1.2272, places=4)
+        self.assertAlmostEqual(new["ff_27c_3.63v"][0], 1.2436, places=4)
+        self.assertAlmostEqual(old["typical_-40c_3.63v"][0], 1.0488, places=4)
+        self.assertAlmostEqual(new["typical_-40c_3.63v"][0], 1.0111, places=4)
+        moving = lambda rows: sorted(c for c, _p, _m, s in rows if s == "moving")
+        self.assertEqual(len(moving(self.data["settled_old"])), 15)
+        entered = set(moving(self.data["settled_new"])) - set(moving(self.data["settled_old"]))
+        self.assertEqual(entered, {"ss_-40c_3.63v", "typical_27c_3.63v"})
+        # The 36.8 us hold resolves typical/-40 C/3.63 V inside the bound.
+        new_rows = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
+                    for r in self._csv(self.STEADY, "supply_steady")}
+        self.assertLess(abs(float(new_rows[("typical", "-40", "3.63", "x368")]["phi_b_s"])),
+                        1e-9)
+
+    def test_the_lock_flag_follows_the_rule_selected_trim(self):
+        crossings = {(c["corner"], c["old_verdict"], c["new_verdict"])
+                     for c in self.data["steady"]["limit_crossings"]
+                     if c["measurement"] == "lock_lvl_v"}
+        self.assertEqual(
+            crossings,
+            {("ff_27c_3.63v", "FAIL", "PASS"), ("fs_-40c_3.30v", "FAIL", "PASS"),
+             ("typical_-40c_3.63v", "FAIL", "PASS"),
+             ("typical_125c_3.30v", "FAIL", "PASS"),
+             ("ss_-40c_3.63v", "PASS", "FAIL"), ("typical_27c_3.63v", "PASS", "FAIL")})
+        campaign = self.repin.campaign
+        new = self.repin.steady_side(self._csv(self.STEADY, "supply_steady"))
+        for corner, _old, _new in sorted(crossings):
+            bundle, temp, vdd = corner.split("_")
+            row = new[(bundle, temp[:-1], vdd[:-1])]
+            self.assertEqual(int(row["trim_code"]), campaign.TRIM_CODE[bundle], corner)
+        # The frozen full grid commanded no trim at all.
+        frozen = self.repin._header_params(
+            self.EXP / "corners" / self.PREDECESSOR / "f100_typical_27c_3.30v.log")
+        self.assertNotIn("ldt0_code", frozen)
+        self.assertIn("every `FAIL:lock` -> `PASS` flip below is this change",
+                      self._prose())
+
+    def test_the_two_entering_cells_are_moving_and_the_skew_is_what_moved(self):
+        old = {(r["bundle"], r["temp_c"], r["vdd_v"]): r
+               for r in self.repin.legacy_tables()["supply_steady"]}
+        new = self.repin.steady_side(self._csv(self.STEADY, "supply_steady"))
+        for corner, wup_move, wdn_move in (("ss_-40c_3.63v", 0.98, 0.00),
+                                           ("typical_27c_3.63v", 1.87, -1.03)):
+            with self.subTest(corner=corner):
+                bundle, temp, vdd = corner.split("_")
+                key = (bundle, temp[:-1], vdd[:-1])
+                o, n = old[key], new[key]
+                self.assertGreater(float(n["dphi_win_ns"]), 0.7)
+                self.assertAlmostEqual((float(n["wup_s"]) - float(o["wup_s"])) * 1e9,
+                                       wup_move, places=2)
+                self.assertAlmostEqual((float(n["wdn_s"]) - float(o["wdn_s"])) * 1e9,
+                                       wdn_move, places=2)
+                self.assertLessEqual(abs(float(n["vctrl_avg_v"]) - float(o["vctrl_avg_v"])),
+                                     1e-3)
+                self.assertLess(abs(float(n["ferr"])), 1e-3)
+                self.assertGreater(abs(float(n["phi_b_s"])), 1.6e-9)
+                self.assertLess(float(n["lock_lvl_v"]), 0.9 * float(vdd[:-1]))
+
+    def test_the_trimmed_subset_flips_and_the_dr013_crossing_are_the_ones_stated(self):
+        self.assertEqual(
+            sorted(self.data["trimmed_flips"]),
+            [("ff_27c_2.97v (base)", "FAIL:phi", "PASS", ""),
+             ("ff_27c_2.97v (x368)", "FAIL:phi", "PASS", ""),
+             ("typical_-40c_3.63v (base)", "PASS", "FAIL:phi", "")])
+        self.assertEqual(self.data["crossing_flips"],
+                         [("ff_27c_3.63v (base)", "confirmed", "moved", "")])
+
+    def test_criterion_3_the_window_and_budget_2_did_not_move(self):
+        data = self.data
+        self.assertEqual(data["dyn_flips"], [])
+        self.assertEqual(data["dyn"]["limit_crossings"], [])
+        self.assertEqual(data["inside_window_flips"], [])
+        self.assertEqual(data["budget2_flips"], [])
+        self.assertEqual(data["dyn_missing_comparisons"], [])
+        # Compared at the same longest hold on both sides, three corners.
+        self.assertEqual(data["dyn"]["n"], 3)
+        self.assertEqual({r["prof"] for r in data["dyn_best"].values()}, {"xend"})
+        self.assertEqual({k: r["verdict"] for k, r in data["dyn_best"].items()},
+                         {"ff_125c": "stays-locked", "typical_27c": "stays-locked",
+                          "ss_-40c": "end-plateau-unsettled"})
+        for side in ("window_old", "window_new"):
+            summary = data[side]
+            self.assertEqual((summary["over_budget2"], summary["over_legacy"],
+                              summary["cells_outside"]), (0, 9, 0))
+        self.assertAlmostEqual(data["window_old"]["worst_travel"][0], 0.8461, places=4)
+        self.assertAlmostEqual(data["window_new"]["worst_travel"][0], 0.8464, places=4)
+        self.assertAlmostEqual(data["window_old"]["tightest_margin"][0], 53.3, places=1)
+        self.assertAlmostEqual(data["window_new"]["tightest_margin"][0], 54.0, places=1)
+
+    def test_frequency_and_power_stay_inside_their_limits(self):
+        new = self.repin.steady_side(self._csv(self.STEADY, "supply_steady"))
+        self.assertLess(max(self.repin.absolute_values(new, "ferr")), 1e-3)
+        self.assertLess(max(self.repin.absolute_values(new, "fdev_ppm")), 1000)
+        worst = max(new, key=lambda k: float(new[k]["p_tot_w"]))
+        self.assertEqual(worst, ("ff", "125", "3.63"))
+        self.assertAlmostEqual(float(new[worst]["p_tot_w"]) * 1e3, 2.103, places=3)
+        self.assertLess(max(self.repin.absolute_values(new, "p_tot_w")), 5e-3)
+        prose = self._prose()
+        self.assertIn("0.986–1.980 -> 0.986–2.103 mW across the grid", prose)
+        self.assertIn("The worst cell is `ff`/125 °C/3.63 V on both sides "
+                      "(1.980 -> 2.103 mW, +6.2 %)", prose)
+
+    def test_the_disposition_row_names_the_successors_and_lock_time_stays_owed(self):
+        doc = _doc_text()
+        self.assertIn(
+            "| `supply-sensitivity` | 12 | **re-qualified here** "
+            f"([`{self.STEADY}`](supply-sensitivity/records/{self.STEADY}.md), "
+            f"[`{self.DYN}`](supply-sensitivity/records/{self.DYN}.md)) |", doc)
+        self.assertNotIn("| `supply-sensitivity` | 12 | still owed under #828 |", doc)
+        self.assertIn("| `lock-time` | 5 | still owed under #828 |", doc)
+        prose = self._prose()
+        self.assertIn(f"Routed to **{self.FINDINGS}**; no limit is changed.", prose)
+        self.assertIn("**Supersedes: `20260901-155456-46b92f8`**, per bench", prose)
+
+    def test_the_reader_facing_documents_name_the_successors(self):
+        for name in ("sim/CHARACTERIZATION.md",
+                     "docs/chipalooza/challenge-5-proposal.md"):
+            with self.subTest(document=name):
+                text = (REPO_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn(self.PREDECESSOR, text)
+                self.assertIn(self.STEADY, text)
+                self.assertIn(self.DYN, text)
+                self.assertIn("REPIN-DELTAS-f6eeac7-closed-loop.md", text)
 
 
 if __name__ == "__main__":

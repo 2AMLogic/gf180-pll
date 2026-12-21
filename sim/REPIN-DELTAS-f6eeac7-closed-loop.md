@@ -19,7 +19,7 @@ per-directory increments, each `Part of #828`. Nothing here edits a record.
 | `reference-spur` | `20260816-132150-5f405e7` | **re-qualified here** (`20261118-212630-1649033`) |
 | `reference-phase-transfer` | 3 | **re-qualified here** ([`20261120-151718-d0000b5`](reference-phase-transfer/records/20261120-151718-d0000b5.md)) |
 | `period-jitter` | 6 | **re-qualified here** ([`20261121-184803-04533bf`](period-jitter/records/20261121-184803-04533bf.md)) |
-| `supply-sensitivity` | 12 | still owed under #828 |
+| `supply-sensitivity` | 12 | **re-qualified here** ([`20261221-111830-3550af2`](supply-sensitivity/records/20261221-111830-3550af2.md), [`20261221-115030-2798f8d`](supply-sensitivity/records/20261221-115030-2798f8d.md)) |
 | `lock-time` | 5 | still owed under #828 |
 | `pll-top-smoke` | `20260802-160926-8456ff3` | **re-qualified** ([`20261120-025417-fe7841e`](pll-top-smoke/records/20261120-025417-fe7841e.md)) |
 | `loop-dynamics` | `20260731-202550-82af5a9` | **provenance-verified here** ([`20261111-092132-343bafa`](loop-dynamics/records/20261111-092132-343bafa.md)) |
@@ -738,6 +738,401 @@ One corner only: 19 shared numeric measurements and 4 graded verdicts. The large
 raw phase difference and this record's wrap-safe `dphi` form (see "What changed
 besides the PDK") -- on a near-zero quantity, so it is not a like-for-like loop
 comparison; both values (1.6e-6, 2.9e-5) are far inside the +-1e-3 gate.
+
+## `supply-sensitivity`
+
+The frozen campaign re-run through the batch-manifest port of PR #1204, as
+three records on the `batch` backend under `f6eeac7`, at the frozen band
+table, operating point and settings:
+
+- the in-loop control-voltage calibration every closed-loop point is released
+  from, [`20261221-105834-8299026`](supply-sensitivity/records/20261221-105834-8299026.md):
+  48 points (the 45-point PVT matrix at 100 MHz plus `typical`/27 °C at
+  50 MHz) x two forced-VCTRL phases, 96 jobs, 48/48 ok. Supersedes nothing --
+  the predecessor's calibration was `run.sh --one-vpre`'s inline pre-pass and
+  was never a record.
+- the steady-state grid and power split,
+  [`20261221-111830-3550af2`](supply-sensitivity/records/20261221-111830-3550af2.md):
+  the 45 mandated PVT points, the three 50 MHz power-split points and the
+  trimmed predecessor's four 36.8 µs settling escalations, 52 jobs, 52/52 ok,
+  **Overall: FAIL**.
+- the criterion-3 supply step and ramp,
+  [`20261221-115030-2798f8d`](supply-sensitivity/records/20261221-115030-2798f8d.md):
+  the predecessor's three corners on all three hold profiles, 9 jobs, 9/9 ok,
+  **Overall: FAIL**.
+
+**Supersedes: `20260901-155456-46b92f8`**, per bench -- the steady-state
+record for "steady-state grid and power split only", the step/ramp record for
+"criterion-3 step/ramp half only". That is the live one of this directory's 12
+cited ids; the four it superseded (`20260831-220545-c19e066`,
+`20260831-133708-35c5a33`, `20260801-114140-f87afc5`,
+`20260801-024935-c4fe724`) are covered through it, and the trimmed subset
+`20260920-180604-0f91a9b` is compared on its own ten points below. The six
+arithmetic records (`20260915-105055-2d6ab99`, `20260915-124108-49f539f`,
+`20260915-202323-62391c6`, `20260916-051708-8cedbba`, `20260925-044237-4ff4f65`
+and the DR-025 band-rule audit `20260925-090649-4422f1d`) re-read the
+predecessor's own logs and supersede nothing; the readings they are cited for
+-- DR-012's settled grading, DR-021's window and Budget 2 counts -- are
+recomputed from the new grid below, by the tool that replays the old logs.
+
+**Executing job per point.** One producing fleet job per phase log is
+recovered from the job outputs the harness collected on the minting host and
+matched by the SHA-256 of its `ngspice.log`, as the `period-jitter` section
+does it: 157 jobs over the three records (96 + 52 + 9), committed as
+`corners/<record-id>/executing-job-provenance.csv` -- corner, job id,
+committed-log sha256, executing simulator, simulator-init sha256, resolved
+`open_pdks` stamp and image build time -- and asserted by
+`sim/tests/test_repin_deltas_closed_loop.py`. Every job reports **ngspice-47**,
+simulator init `d6efd5b2…`, and `open_pdks
+f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7` on the image built
+2026-12-15T03:25:41Z. The stamp was read off the first collected calibration
+job (`gf180-pll-sim-vpre0_ff_-40c_2.97v_f100b6vc1p1300-6bc4be07`, host
+`ip-172-31-3-26`) before either grid was submitted; the tables state it for
+every producing worker, not just that job. Each record was minted against a
+clean tree at its own commit. The 12 calibration points PR #1204 had banked in
+the artifact store were not adopted: their producing jobs ran on another host,
+whose collected job outputs a provenance table cannot reach, and the whole
+calibration is 17 minutes on the fleet.
+
+### What changed besides the PDK
+
+- **Simulator and host.** Both predecessors executed on ngspice-46 as local
+  runs on Darwin/arm64; this run executed on the fleet image's ngspice-47 --
+  the same simulator transition the `reference-spur` section carries (DR-028,
+  DR-039).
+- **DUT.** The composed netlist differs from the predecessor's frozen snapshot
+  in the two design edits every closed-loop re-run here carries: `XCF5` moves
+  to the option-B MIM (`m2m3_noshield` -> `m4m5_noshield`, DR-042, same
+  31.4 µm x 31.4 µm `m=1` geometry) and `XLD` gains the `LDT0`-`LDT3` trim
+  ports (DR-014, DR-026). The deck keeps the nonlinear-moscap `m=` trigger of
+  #153/#926 (4x `cap_nmos_03v3_b` in `loop_filter`, 2x `cap_nmos_03v3` in
+  `vco`), so per #932 the movement below is **not attributable to the PDK
+  alone**.
+- **Lock-detector window trim, the one configuration difference.** The full
+  grid `46b92f8` ran the untrimmed detector (effective code 0). The port
+  commands the rule-selected code at every point (`ss` 3, `fs` 6, `typical`
+  and `sf` 7, `ff` 11), as the trimmed subset `0f91a9b` did at its two cells
+  (7 and 11). The flag is therefore not compared like for like against the
+  full grid, and every `FAIL:lock` -> `PASS` flip below is this change.
+- **What did not change.** The band table is the frozen one -- band 6 at
+  −40 °C, band 5 at 125 °C, and at 27 °C band 5 except `ff`, which ran band 6
+  (the retired mid-window heuristic; the rule-selected `ff`/27 °C band-5 cell
+  remains owed exactly as DR-025 left it). The warm start is the same solve
+  (`run.sh --one-vpre`'s two-point secant), and the calibration reproduces the
+  predecessors' committed `vctrl0` at all 48 points to within 0.1 mV. The
+  solver options, `.tran` line and every measurement card are the legacy
+  deck's, moved into the manifests; `sim/tests/test_supply_sensitivity_port.py`
+  holds the ported decks to the legacy ones minus what the harness owns, and
+  replays the frozen records' committed logs through the ported reductions to
+  their committed CSVs digit for digit.
+- **Calibration window.** The port runs every calibration point at the length
+  `run.sh` reserved for a retry (2.72 µs at 100 MHz, 5.12 µs at 50 MHz); the
+  predecessor's nominal window was 1.44 µs with a retry path it did not log,
+  so the two cannot be separated point by point. Both measure the same 100
+  cycles from `tb`.
+
+### Overlap point: pinned ngspice-46 under `f6eeac7`, one corner
+
+Not re-run here: the pinned ngspice-46 is not installed on the minting host
+and building it is outside a Builder session. The one measured for this
+campaign is the port's (PR #1204): this deck's circuit, same PDK pin
+(`f6eeac7`), new DUT, trimmed detector, `typical`/27 °C/3.30 V, one local
+unit, `--no-write`, nothing minted. Its figures are quoted from that PR.
+
+| measurement | predecessor (ngspice-46, `c6d73a3`, untrimmed) | ngspice-46, `f6eeac7` (new DUT, trimmed; PR #1204) | this record (ngspice-47, `f6eeac7`, batch) |
+|---|---|---|---|
+| `phi_b` (ns) | 1.069 | 0.381 | 0.634 |
+| `ferr` | 1.58e-4 | 6.1e-5 | 9.60e-5 |
+| `p_tot` (mW) | 1.469 | 1.384 | 1.402 |
+| `vctrl_avg` (V) | 2.162 | 2.16186 | 2.162 |
+
+- The static phase moved 0.69 ns between the predecessor and that overlap and
+  0.25 ns between the overlap and this record, at a corner whose phase is
+  still moving (0.31 ns across this record's late window). The control voltage
+  is unchanged to five digits in all three.
+- One corner, and the overlap differs from the predecessor in the trim as well
+  as in the PDK and the DUT, so it separates nothing cleanly. It says the
+  movement at this corner is not the simulator's alone; it attributes no
+  other cell.
+
+### Disposition: the lock flag follows the trim, two cells cross the bound, criterion 3 holds
+
+Routed to **#1206**; no limit is changed.
+
+- **The lock flag at six cells** (the like-for-like comparison, at the
+  predecessor's own 1.6 ns threshold). Four go `FAIL:lock` -> `PASS` because
+  the flag now asserts -- `ff`/27 °C/3.63 V (6.9 nV -> 3.63 V), `fs`/−40 °C/
+  3.30 V (0.615 -> 3.30 V), `typical`/−40 °C/3.63 V (2.924 -> 3.63 V),
+  `typical`/125 °C/3.30 V (1.775 -> 3.30 V) -- with the static phase at those
+  cells moved by at most 0.04 ns: the rule-selected trim. Two go `PASS` ->
+  `FAIL:phi` and lose the flag: `ss`/−40 °C/3.63 V (0.923 -> 1.899 ns) and
+  `typical`/27 °C/3.63 V (−0.942 -> +1.943 ns).
+- **Two cells enter the over-bound set at the ratified 1 ns bound and two
+  leave.** 17 of 45 rows over it before and after, and DR-012's grading keeps
+  its shape: **2 settled** (`ff`/27 °C/3.63 V 1.227 -> 1.244 ns and
+  `typical`/−40 °C/3.63 V 1.049 -> 1.011 ns, the latter 0.814 -> 0.799 ns at
+  the 36.8 µs hold) and **15 moving**. `ss`/27 °C/3.63 V (1.225 -> −0.720 ns)
+  and `typical`/27 °C/3.30 V (1.069 -> 0.634 ns) leave it; the two cells above
+  enter it, both **moving** -- 0.75 and 0.83 ns of phase travel across the
+  late window, where DR-012 reads 0.1 ns as settled. What moved there is the
+  UP/DN pulse-width skew (`wup` +0.98 and +1.87 ns, `wdn` +0.00 and −1.03 ns)
+  while the control voltage moved 1 mV and the frequency error stayed inside
+  ±2.6e-4. The predecessor passed both at its 1.6 ns threshold and so never
+  escalated them; the re-run replays the frozen escalation set, so no longer
+  hold exists for them at this pin.
+- **Versus the trimmed subset `0f91a9b`** (same trim, ratified bound), three
+  rows move: `ff`/27 °C/2.97 V `FAIL:phi` -> `PASS` at both holds (1.601 ->
+  −0.037 ns at 12 µs, both sides moving; 1.027 -> 0.957 ns at 36.8 µs) and
+  `typical`/−40 °C/3.63 V `PASS` -> `FAIL:phi` at 12 µs (0.982 -> 1.011 ns;
+  inside the bound at 36.8 µs on both sides). DR-013's window-vs-offset
+  crossing at `ff`/27 °C/3.63 V reads `confirmed` before and **`moved`** now:
+  the flag asserts at 1.244 ns where it stayed low at 1.233 ns.
+- **Criterion 3 is unchanged** at matching longest holds (the `xend` profile,
+  its windows ending at 81.9 µs): `ff`/125 °C and `typical`/27 °C
+  `stays-locked`; `ss`/−40 °C `end-plateau-unsettled`, `ferr_end`
+  −1.705e-3 -> −1.700e-3 against ±1e-3, the recovery DR-021 found about 8 µs
+  short. The twelve phase probes through the step and the ramp agree within
+  3.1 % and the control-node extremes within 0.005 %; the flag still does not
+  recover on the high and end plateaus at any of the three corners.
+- **Frequency, window and power.** Worst |ferr| 2.26e-4 -> 2.60e-4 of 1e-3;
+  worst |fdev| 294 -> 243 ppm of 1000. Control window: 0 of 45 points outside
+  0.9–2.7 V, 0 of 15 cells over the ratified 1.2 V Budget 2 (worst travel
+  0.8461 -> 0.8464 V at `ss`/−40 °C), 9 of 15 over the superseded 0.6 V;
+  tightest ripple-peak margin 53.3 -> 54.0 mV. Power 0.986–1.980 ->
+  0.986–2.103 mW across the grid, under the 5 mW draft target everywhere. The
+  worst cell is `ff`/125 °C/3.63 V on both sides (1.980 -> 2.103 mW, +6.2 %);
+  the largest relative move is `typical`/−40 °C/3.63 V, down 15.3 %
+  (1.940 -> 1.644 mW) as its `i_core` falls from 172 to 91 µA where the flag
+  comes to assert. The
+  power split's terms move while the total does not: at the nominal corner the
+  quiescent share is 0.424 -> 0.370 mW and the dynamic 1.045 -> 1.032 mW; the
+  largest single move is the core domain's dynamic current at 3.63 V,
+  76.2 -> 39.9 µA (−47.6 %), offset by its quiescent term, 35.9 -> 55.3 µA.
+  The 197 % relative figure in the table is on a quiescent term under 1 µA.
+
+### Delta table
+
+Reproduce with:
+
+```bash
+python3 sim/supply-sensitivity/testbench/repin_delta.py \
+  --steady 20261221-111830-3550af2 --dyn 20261221-115030-2798f8d \
+  --cal 20261221-105834-8299026 --markdown
+```
+
+`record_delta.py` cannot grade this pair -- the predecessors predate the
+harness and were minted by `report.sh` in its own CSV shapes -- so this is its
+job done on both sides' derived tables: the old side rebuilt by replaying the
+frozen records' committed logs through the ported reductions, the new side
+read from the successor records' committed CSVs. Both verdict words are
+carried on the steady-state rows, at the threshold the full grid was judged at
+(`verdict_frozen_phi`) and at today's ratified 1 ns bound (`verdict`), so
+#394's threshold change is never read as a PDK effect. Everything from here to
+the end of the section is that command's output.
+
+**Steady-state grid, 45 base points vs `20260901-155456-46b92f8`** (45 shared point(s))
+
+| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|
+| `fout_hz` | min=99.9e6, max=100.1e6 (abs(ferr_out) <= 1e-3) | 9.99826e+07..1.00015e+08 | 9.99854e+07..1.0002e+08 | 37400 | 0.03741 | `typical_27c_3.63v` |
+| `fdev_ppm` | min=-1000, max=1000 ppm | -293.965..100 | -242.968..129.991 | 423.956 | 1550 | `ff_27c_2.97v` |
+| `ferr` | min=-1e-3, max=1e-3 | -0.000200421..0.000225509 | -0.000142739..0.000259529 | 0.00045995 | 582.6 | `typical_-40c_3.63v` |
+| `phi_b_s` | min=-1e-9, max=1e-9 (frozen: +-1.6e-9) | -9.42167e-10..2.13644e-09 | -7.19564e-10..2.16701e-09 | 2.88473e-09 | 306.2 | `typical_27c_3.63v` |
+| `nmeas` | min=7.99, max=8.01 | 7.99961..8.00037 | 7.99913..8.00027 | 0.00078 | 0.00975 | `ss_125c_3.63v` |
+| `lock_lvl_v` | min=0.9*VDD | 4.29893e-09..3.63 | 4.7346e-09..3.63 | 3.63 | 5.224e+10 | `ff_27c_3.63v` |
+| `skew_s` | — | -9.33852e-10..2.10456e-09 | -7.1786e-10..2.11741e-09 | 2.82474e-09 | 302.5 | `typical_27c_3.63v` |
+| `skew_spread_s` | — | 7.94e-13..7.403e-11 | 6.6e-14..7.781e-11 | 5.8062e-11 | 385.5 | `typical_-40c_2.97v` |
+| `wup_s` | — | 1.53259e-09..3.97258e-09 | 1.53902e-09..3.97745e-09 | 1.87292e-09 | 111.2 | `typical_27c_3.63v` |
+| `wdn_s` | — | 1.23265e-09..2.83726e-09 | 1.22965e-09..2.84536e-09 | 1.02684e-09 | 39.03 | `ss_27c_3.63v` |
+| `vctrl_avg_v` | — | 0.9826..2.642 | 0.9826..2.643 | 0.001 | 0.04003 | `typical_27c_3.63v` |
+| `vctrl_min_v` | min=0.9 (ripple peak) | 0.977795..2.64045 | 0.978095..2.64075 | 0.00198 | 0.07936 | `typical_27c_3.63v` |
+| `vctrl_max_v` | max=2.7 (ripple peak) | 0.984569..2.64666 | 0.984389..2.64596 | 0.0007 | 0.02645 | `ss_-40c_3.63v` |
+| `i_core_a` | — | -0.000172048..-7.23234e-05 | -0.000130931..-7.22707e-05 | 8.12536e-05 | 47.23 | `typical_-40c_3.63v` |
+| `i_vco_a` | — | -0.00029805..-0.000152606 | -0.000298075..-0.000152663 | 2.01e-07 | 0.08987 | `ff_27c_3.30v` |
+| `i_div_a` | — | -0.000150582..-0.000103673 | -0.000150446..-0.00010361 | 7.72e-07 | 0.5352 | `ff_27c_3.63v` |
+| `p_tot_w` | max=0.005 W (5 mW draft target) | 0.00098629..0.00197976 | 0.000985912..0.00210341 | 0.000296323 | 15.27 | `typical_-40c_3.63v` |
+
+**Independent steady-state limit crossings**
+
+| corner | measurement | limit | old | new | old verdict | new verdict |
+|---|---|---|---|---|---|---|
+| `ff_27c_3.63v` | `lock_lvl_v` | >= 3.267 V | 6.94827e-09 | 3.63 | FAIL | PASS |
+| `fs_-40c_3.30v` | `lock_lvl_v` | >= 2.97 V | 0.614661 | 3.3 | FAIL | PASS |
+| `ss_-40c_3.63v` | `phi_b_s` | abs <= 1e-09 s (ratified) | 9.23221e-10 | 1.89856e-09 | PASS | FAIL |
+| `ss_-40c_3.63v` | `lock_lvl_v` | >= 3.267 V | 3.63 | 5.27514e-09 | PASS | FAIL |
+| `ss_-40c_3.63v` | `phi_b_s` | abs <= 1.6e-09 s (frozen) | 9.23221e-10 | 1.89856e-09 | PASS | FAIL |
+| `ss_27c_3.63v` | `phi_b_s` | abs <= 1e-09 s (ratified) | 1.22512e-09 | -7.19564e-10 | FAIL | PASS |
+| `typical_-40c_3.63v` | `lock_lvl_v` | >= 3.267 V | 2.92426 | 3.63 | FAIL | PASS |
+| `typical_125c_3.30v` | `lock_lvl_v` | >= 2.97 V | 1.77531 | 3.3 | FAIL | PASS |
+| `typical_27c_3.30v` | `phi_b_s` | abs <= 1e-09 s (ratified) | 1.06935e-09 | 6.34152e-10 | FAIL | PASS |
+| `typical_27c_3.63v` | `phi_b_s` | abs <= 1e-09 s (ratified) | -9.42167e-10 | 1.94256e-09 | PASS | FAIL |
+| `typical_27c_3.63v` | `lock_lvl_v` | >= 3.267 V | 3.63 | 6.173e-09 | PASS | FAIL |
+| `typical_27c_3.63v` | `phi_b_s` | abs <= 1.6e-09 s (frozen) | -9.42167e-10 | 1.94256e-09 | PASS | FAIL |
+
+**Power split vs the same record** (9 shared point(s))
+
+| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|
+| `i_at_100mhz_a` | — | 7.53044e-05..0.000254344 | 7.45952e-05..0.000254519 | 2.02372e-05 | 19.53 | `3.30v_core` |
+| `i_at_50mhz_a` | — | 5.42579e-05..0.000155707 | 5.4275e-05..0.000155807 | 1.85988e-05 | 20.45 | `3.30v_core` |
+| `i_quiescent_a` | — | -2.318e-07..7.8298e-05 | -7.44e-08..6.47638e-05 | 1.94353e-05 | 197.4 | `3.63v_div` |
+| `i_dynamic_a` | — | 1.34734e-05..0.000197274 | 9.8314e-06..0.000197424 | 3.62578e-05 | 47.61 | `3.63v_core` |
+| `p_quiescent_w` | — | -7.6494e-07..0.000258383 | -2.4552e-07..0.000207255 | 7.055e-05 | 197.4 | `3.63v_div` |
+| `p_dynamic_w` | — | 4.0016e-05..0.000716105 | 2.91993e-05..0.000716649 | 0.000131616 | 47.61 | `3.63v_core` |
+
+**Control-voltage window vs the same record** (15 shared point(s))
+
+| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|
+| `travel_v` | max=1.2 (Budget 2, DR-037; superseded 0.6 reported) | 0.3853..0.8461 | 0.3853..0.8464 | 0.0011 | 0.1575 | `typical_27c` |
+| `dvctrl_dvdd` | — | 0.5837..1.282 | 0.5837..1.282 | 0.002 | 0.189 | `typical_27c` |
+| `ripple_min_v` | — | 0.9778..1.839 | 0.9781..1.839 | 0.001 | 0.0625 | `ss_27c` |
+| `ripple_max_v` | — | 1.4..2.647 | 1.399..2.646 | 0.001 | 0.07143 | `ff_27c` |
+| `margin_mv` | — | 53.3..552.8 | 54..552.9 | 0.7 | 1.313 | `ss_-40c` |
+| `fdev_hi_ppm` | min=-1000, max=1000 ppm | -293.965..100 | -242.968..129.991 | 423.956 | 886.7 | `ss_27c` |
+
+**The trimmed subset's ten points vs `20260920-180604-0f91a9b`** (10 shared point(s))
+
+| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|
+| `fout_hz` | min=99.9e6, max=100.1e6 (abs(ferr_out) <= 1e-3) | 9.9991e+07..1.00003e+08 | 9.99909e+07..1.00006e+08 | 6300 | 0.0063 | `ff_27c_2.97v (base)` |
+| `fdev_ppm` | min=-1000, max=1000 ppm | -99.999..19.9998 | -100.999..61.0001 | 62.9994 | 315 | `ff_27c_2.97v (base)` |
+| `ferr` | min=-1e-3, max=1e-3 | -7.41293e-05..8.18812e-05 | -7.79779e-05..2.61603e-05 | 0.000159859 | 303 | `ff_27c_2.97v (x368)` |
+| `phi_b_s` | min=-1e-9, max=1e-9 | 2.32826e-11..1.60097e-09 | -3.7383e-11..1.24364e-09 | 1.63835e-09 | 102.3 | `ff_27c_2.97v (base)` |
+| `nmeas` | min=7.99, max=8.01 | 7.99981..8.00018 | 7.99991..8.00022 | 0.00041 | 0.005125 | `ff_27c_2.97v (base)` |
+| `lock_lvl_v` | min=0.9*VDD | 5.26619e-09..3.63 | 2.97..3.63 | 3.63 | 5.64e+10 | `ff_27c_2.97v (base)` |
+| `skew_s` | — | 1.13015e-11..1.56983e-09 | -5.48766e-11..1.22479e-09 | 1.62471e-09 | 103.5 | `ff_27c_2.97v (base)` |
+| `skew_spread_s` | — | 5.8e-13..4.091e-11 | 6.6e-14..3.5646e-11 | 1.3812e-11 | 422.4 | `ff_27c_3.30v (x368)` |
+| `wup_s` | — | 1.54396e-09..3.22176e-09 | 1.53902e-09..2.64016e-09 | 1.58296e-09 | 49.13 | `ff_27c_2.97v (base)` |
+| `wdn_s` | — | 1.40199e-09..1.69778e-09 | 1.4152e-09..1.70484e-09 | 7.015e-11 | 4.305 | `ff_27c_2.97v (base)` |
+| `vctrl_avg_v` | — | 0.9887..1.476 | 0.9887..1.476 | 0 | 0 | `typical_-40c_3.63v (x368)` |
+| `vctrl_min_v` | min=0.9 (ripple peak) | 0.984091..1.47126 | 0.984108..1.47123 | 0.00098 | 0.09728 | `ff_27c_2.97v (base)` |
+| `vctrl_max_v` | max=2.7 (ripple peak) | 0.990642..1.47878 | 0.990649..1.4788 | 0.00092 | 0.0907 | `ff_27c_2.97v (base)` |
+| `i_core_a` | — | -9.71402e-05..-7.61728e-05 | -9.65922e-05..-7.30531e-05 | 1.19117e-05 | 14.02 | `ff_27c_2.97v (base)` |
+| `i_vco_a` | — | -0.000258864..-0.00015824 | -0.000258518..-0.00015826 | 3.46e-07 | 0.1337 | `ff_27c_3.63v (base)` |
+| `i_div_a` | — | -0.000144589..-0.000104737 | -0.000145024..-0.000104634 | 5.75e-07 | 0.513 | `ff_27c_2.97v (x368)` |
+| `p_tot_w` | max=0.005 W (5 mW draft target) | 0.00101937..0.00181715 | 0.00101936..0.00181549 | 3.53807e-05 | 3.086 | `ff_27c_2.97v (base)` |
+
+**Independent steady-state limit crossings**
+
+| corner | measurement | limit | old | new | old verdict | new verdict |
+|---|---|---|---|---|---|---|
+| `ff_27c_2.97v (base)` | `phi_b_s` | abs <= 1e-09 s (ratified) | 1.60097e-09 | -3.7383e-11 | FAIL | PASS |
+| `ff_27c_2.97v (base)` | `lock_lvl_v` | >= 2.673 V | 5.26619e-09 | 2.97 | FAIL | PASS |
+| `ff_27c_2.97v (x368)` | `phi_b_s` | abs <= 1e-09 s (ratified) | 1.0267e-09 | 9.57135e-10 | FAIL | PASS |
+| `ff_27c_3.63v (base)` | `lock_lvl_v` | >= 3.267 V | 6.94917e-09 | 3.63 | FAIL | PASS |
+| `typical_-40c_3.63v (base)` | `phi_b_s` | abs <= 1e-09 s (ratified) | 9.81921e-10 | 1.01106e-09 | PASS | FAIL |
+
+**Step/ramp, matching longest holds vs the same record** (3 shared point(s))
+
+| measurement | limit | old min..max | new min..max | max abs delta | max rel delta % | worst corner |
+|---|---|---|---|---|---|---|
+| `phi01` | — | 1.37369e-09..2.41573e-09 | 1.38244e-09..2.41223e-09 | 1.577e-11 | 1.06 | `typical_27c` |
+| `phi02` | — | 1.11118e-09..1.96728e-09 | 1.14564e-09..1.97548e-09 | 3.446e-11 | 3.101 | `ss_-40c` |
+| `phi03` | — | 3.24016e-08..4.47544e-08 | 3.24052e-08..4.4799e-08 | 4.46e-11 | 0.09966 | `ss_-40c` |
+| `phi04` | — | -2.58263e-08..8.46236e-09 | -2.5824e-08..8.48658e-09 | 2.422e-11 | 0.2862 | `ss_-40c` |
+| `phi05` | — | -3.23399e-08..-4.06439e-09 | -3.23331e-08..-4.05766e-09 | 6.8e-12 | 0.1656 | `ss_-40c` |
+| `phi06` | — | -3.84522e-08..3.31506e-08 | -3.84524e-08..3.31535e-08 | 2.9e-12 | 0.008748 | `ff_125c` |
+| `phi07` | — | 2.18459e-09..3.21056e-09 | 2.16419e-09..3.20328e-09 | 2.04e-11 | 0.9338 | `ff_125c` |
+| `phi08` | — | 1.55889e-09..2.29808e-09 | 1.55212e-09..2.28436e-09 | 2.265e-11 | 1.201 | `typical_27c` |
+| `phi09` | — | -3.19759e-08..3.84002e-08 | -3.19593e-08..3.83794e-08 | 2.08e-11 | 0.05417 | `typical_27c` |
+| `phi10` | — | 7.81689e-09..2.75096e-08 | 7.80362e-09..2.75408e-08 | 3.12e-11 | 0.1698 | `ss_-40c` |
+| `phi11` | — | -1.85685e-08..-3.21549e-09 | -1.85587e-08..-3.25526e-09 | 3.977e-11 | 1.237 | `ff_125c` |
+| `phi12` | — | -1.31141e-08..-2.20692e-09 | -1.31177e-08..-2.22107e-09 | 1.896e-11 | 0.6412 | `ff_125c` |
+| `ferr_lo` | min=-1e-3, max=1e-3 | 0.000164073..0.000280286 | 0.000148002..0.000272966 | 1.6071e-05 | 9.795 | `ss_-40c` |
+| `ferr_hi` | min=-1e-3, max=1e-3 | 0.000195533..0.000285148 | 0.000191273..0.000287162 | 4.26e-06 | 2.179 | `ff_125c` |
+| `ferr_end` | min=-1e-3, max=1e-3 | -0.00170451..-0.000315178 | -0.00170031..-0.000323182 | 8.004e-06 | 2.54 | `ff_125c` |
+| `fout_lo` | — | 1.00016e+08..1.0003e+08 | 1.00016e+08..1.00031e+08 | 2000 | 0.002 | `typical_27c` |
+| `fout_hi` | — | 1.00021e+08..1.00028e+08 | 1.0002e+08..1.00029e+08 | 1000 | 0.0009998 | `ff_125c` |
+| `fout_end` | — | 9.98215e+07..9.99691e+07 | 9.98217e+07..9.99661e+07 | 3000 | 0.003001 | `ff_125c` |
+| `fout_s` | — | 8.64817e+07..9.01034e+07 | 8.64714e+07..9.01058e+07 | 10300 | 0.01191 | `ss_-40c` |
+| `fout_r` | — | 1.01456e+08..1.02394e+08 | 1.01465e+08..1.02393e+08 | 9000 | 0.008871 | `ff_125c` |
+| `vc_lo` | — | 2.0236..2.22706 | 2.02357..2.22702 | 4e-05 | 0.001796 | `ss_-40c` |
+| `vc_hi` | — | 2.29569..2.64282 | 2.2957..2.64284 | 2e-05 | 0.0008004 | `typical_27c` |
+| `vc_end` | — | 1.73194..1.79818 | 1.73192..1.79821 | 3e-05 | 0.001668 | `typical_27c` |
+| `vc_smax` | — | 2.33306..2.67807 | 2.33305..2.67812 | 5e-05 | 0.001867 | `ss_-40c` |
+| `vc_smin` | — | 2.02293..2.22703 | 2.02285..2.22704 | 0.0001 | 0.004626 | `typical_27c` |
+| `vc_rmax` | — | 2.29937..2.64534 | 2.29937..2.64533 | 8e-05 | 0.003197 | `typical_27c` |
+| `vc_rmin` | — | 1.77351..2.22469 | 1.77349..2.22465 | 4e-05 | 0.001798 | `ss_-40c` |
+| `vc_all_max` | — | 2.33306..2.67863 | 2.33305..2.67859 | 4e-05 | 0.001493 | `ss_-40c` |
+| `vc_all_min` | — | 1.69822..1.76561 | 1.69822..1.76568 | 7e-05 | 0.003965 | `typical_27c` |
+| `lock_lo` | — | 5.42204e-09..0.490493 | 5.15264e-07..0.949795 | 0.949795 | 1.752e+10 | `typical_27c` |
+| `lock_stp` | — | 8.20635e-07..0.0773116 | 8.20666e-07..0.0773807 | 0.0002828 | 0.3668 | `typical_27c` |
+| `lock_hi` | — | 5.25696e-09..5.56397e-07 | 5.24771e-09..5.56344e-07 | 5.3e-11 | 0.176 | `ss_-40c` |
+| `lock_rmp` | — | -4.0759e-07..3.89557e-08 | -4.07573e-07..0.304537 | 0.304537 | 7.818e+08 | `ff_125c` |
+| `lock_end` | — | 4.46142e-09..4.85595e-07 | 4.46246e-09..4.85737e-07 | 1.42e-10 | 0.36 | `typical_27c` |
+| `lock_min` | — | -0.148792..-0.000167656 | -0.143924..-0.00139869 | 0.139799 | 734.3 | `ff_125c` |
+| `i_core_lo` | — | -0.000121007..-9.15379e-05 | -0.00014645..-9.64147e-05 | 5.16718e-05 | 54.52 | `typical_27c` |
+| `i_vco_lo` | — | -0.000260976..-0.000186887 | -0.00026093..-0.000186895 | 1.46e-07 | 0.06695 | `typical_27c` |
+| `i_div_lo` | — | -0.000134007..-0.000118108 | -0.000133848..-0.000117896 | 2.12e-07 | 0.1795 | `ss_-40c` |
+| `i_core_hi` | — | -9.6737e-05..-8.52193e-05 | -0.000110311..-8.56759e-05 | 1.3574e-05 | 14.03 | `ff_125c` |
+| `i_vco_hi` | — | -0.000298559..-0.000222442 | -0.000298449..-0.000222473 | 1.34e-07 | 0.05265 | `typical_27c` |
+| `i_div_hi` | — | -0.000150961..-0.000133388 | -0.000151028..-0.000133328 | 8.5e-08 | 0.06105 | `typical_27c` |
+| `i_core_end` | — | -8.67935e-05..-8.03904e-05 | -9.11739e-05..-8.07002e-05 | 4.3804e-06 | 5.047 | `ff_125c` |
+| `i_vco_end` | — | -0.000224832..-0.000152488 | -0.000224874..-0.000152412 | 7.6e-08 | 0.04984 | `ss_-40c` |
+| `i_div_end` | — | -0.000117681..-0.000103543 | -0.000117622..-0.000103575 | 1.72e-07 | 0.1589 | `typical_27c` |
+
+**Independent step/ramp plateau crossings**
+
+None.
+
+**Steady-state verdict flips at the frozen phase bound**
+
+| corner | old verdict | new verdict | new at ratified bound |
+|---|---|---|---|
+| `ff_27c_3.63v` | FAIL:lock | PASS | FAIL:phi |
+| `fs_-40c_3.30v` | FAIL:lock | PASS | FAIL:phi |
+| `ss_-40c_3.63v` | PASS | FAIL:phi | FAIL:phi |
+| `typical_-40c_3.63v` | FAIL:lock | PASS | FAIL:phi |
+| `typical_125c_3.30v` | FAIL:lock | PASS | FAIL:phi |
+| `typical_27c_3.63v` | PASS | FAIL:phi | FAIL:phi |
+
+**Steady-state verdict flips at the ratified phase bound**
+
+| corner | old verdict | new verdict |
+|---|---|---|
+| `ss_-40c_3.63v` | PASS | FAIL:phi |
+| `ss_27c_3.63v` | FAIL:phi | PASS |
+| `typical_27c_3.30v` | FAIL:phi | PASS |
+| `typical_27c_3.63v` | PASS | FAIL:phi |
+
+**Trimmed-subset verdict flips at its ratified 1 ns phase bound**
+
+| corner | old verdict | new verdict |
+|---|---|---|
+| `ff_27c_2.97v (base)` | FAIL:phi | PASS |
+| `ff_27c_2.97v (x368)` | FAIL:phi | PASS |
+| `typical_-40c_3.63v (base)` | PASS | FAIL:phi |
+
+**Control-window changes (inside_window)**
+
+None.
+
+**Ratified Budget 2 changes (budget2_over)**
+
+None.
+
+**DR-013 crossing verdict flips**
+
+| corner | old verdict | new verdict |
+|---|---|---|
+| `ff_27c_3.63v (base)` | confirmed | moved |
+
+**Step/ramp verdict flips at matching longest holds**
+
+None.
+
+**Control-window cells with incomplete evidence**
+
+None.
+
+**DR-013 corners without comparable crossing evidence**
+
+None.
+
+**Step/ramp corners without comparable longest-hold evidence**
+
+None.
 
 ## `pll-top-smoke`
 
