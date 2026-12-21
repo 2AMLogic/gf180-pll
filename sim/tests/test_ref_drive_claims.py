@@ -280,11 +280,13 @@ class TestUnqualifiedClaim(_TreeTest):
 class TestDeviatingDeckHasNoRecord(_TreeTest):
     """Rule 5: the substance, which needs no wording at all."""
 
+    CAMPAIGN = "unlisted-ref-probe"
+
     def test_a_deviating_deck_with_a_record_fails_whatever_any_document_says(self):
         self.tree.deck(
-            "sim/reference-input-contract/testbench/tb_ref_contract.spice", VARYING
+            f"sim/{self.CAMPAIGN}/testbench/tb_ref_contract.spice", VARYING
         )
-        self.tree.record("reference-input-contract")
+        self.tree.record(self.CAMPAIGN)
         self.assertFails(
             "varies the reference waveform",
             "committed record(s)",
@@ -293,7 +295,7 @@ class TestDeviatingDeckHasNoRecord(_TreeTest):
 
     def test_the_same_deck_without_a_record_passes(self):
         self.tree.deck(
-            "sim/reference-input-contract/testbench/tb_ref_contract.spice", VARYING
+            f"sim/{self.CAMPAIGN}/testbench/tb_ref_contract.spice", VARYING
         )
         self.assertPasses()
 
