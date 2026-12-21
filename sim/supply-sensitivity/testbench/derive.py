@@ -294,13 +294,16 @@ def power_split_table(rows: list[dict], expected_pairs: set[tuple]) -> DerivedTa
 
 
 def window_crossing_table(rows: list[dict], run) -> DerivedTable:
-    best: dict[tuple, dict] = {}
-    for r in rows:
-        if abs(r["fref"] - F100) > 1.0:
+    # Select the longest planned hold before consulting measured rows.
+    # A failed escalation must never be replaced by a shorter measurement.
+    planned = {}
+    for point in (*run.points, *run.failed_points):
+        if abs(float(point.params["fref"]) - F100) >= 1.0:
             continue
-        key = (r["bundle"], r["temp"], round(r["vdd"], 2))
-        if key not in best or r["window"] == "x368":
-            best[key] = r
+        key = (point.corner, point.temp_c, round(point.vdd, 2))
+        if key not in planned or _seconds(point.params["tstop"]) > _seconds(planned[key].params["tstop"]):
+            planned[key] = point
+    measured = {r["corner_id"]: r for r in rows}
     twin = {}
     try:
         for record in run.join(LD_RAW_JOIN).rows:
@@ -311,13 +314,24 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
                 continue
     except Exception:  # noqa: BLE001 - corroboration only; it never sets the verdict
         twin = {}
-    out = []
+    out, missing = [], []
     for bundle, temp, vdd in XING_PICKS:
-        r = best.get((bundle, temp, vdd))
+        point = planned.get((bundle, temp, vdd))
+        if point is None:
+            missing.append(f"no planned point for {bundle}/{temp:g}C/{vdd:.2f}V")
+            continue
+        crossed, window_ns, offset_ns = CITE_DR013_XING[(bundle, temp, vdd)]
+        r = measured.get(point.corner_id)
         if r is None:
+            window = "x368" if _seconds(point.params["tstop"]) > 20e-6 else "base"
+            missing.append(f"{point.corner_id} ({window}, {point.params['tstop']})")
+            out.append((
+                bundle, "%g" % temp, "%.2f" % vdd, _c.trim_of(point.params), window,
+                "nan", "nan", "nan", "", "", "nan", "nan",
+                crossed, "%g" % window_ns, "%g" % offset_ns, "incomplete",
+            ))
             continue
         asserted = r["lock_lvl"] >= _c.ACC_LOCK_FRAC * r["vdd"]
-        crossed, window_ns, offset_ns = CITE_DR013_XING[(bundle, temp, vdd)]
         yes_no = "yes" if asserted else "no"
         if crossed == "crossed":
             verdict = "confirmed" if asserted else "refuted"
@@ -334,7 +348,7 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
         name="window_crossing",
         description=(
             "DR-013 Consequences' window-vs-offset crossing read out of ONE closed-loop transient "
-            "per cell, at each named cell's best-resolved row (the x368 escalation where one "
+            "per cell, at each named cell's longest planned hold (the x368 escalation where one "
             "exists, as in record 20260920-180604-0f91a9b). phi_b_ns is this run's settled "
             "REF->FB offset; lock_asserted is the block's own flag at >= 0.90 VDD in the same "
             "window, which IS the comparison evaluated by the detector. twin_r_ns / twin_f_ns "
@@ -347,7 +361,8 @@ def window_crossing_table(rows: list[dict], run) -> DerivedTable:
                  "lock_lvl_v", "lock_asserted", "in_loop_window_vs_offset", "twin_r_ns", "twin_f_ns",
                  "dr013_crossed", "dr013_window_ns", "dr013_offset_ns", "verdict"),
         rows=tuple(out),
-        verdict="pass" if len(out) == len(XING_PICKS) else "incomplete",
+        verdict="incomplete" if missing else "pass",
+        notes=(f"missing planned crossing measurements: {', '.join(missing)}",) if missing else (),
     )
 
 

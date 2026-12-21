@@ -28,7 +28,7 @@ SIM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM))
 
 from harness import testbench as tb_mod  # noqa: E402
-from harness.cli import build_derived_tables  # noqa: E402
+from harness.cli import _adopt_stored_points, build_derived_tables  # noqa: E402
 from harness.derived import DerivedSpec, JoinTable, load_module  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
 
@@ -209,6 +209,58 @@ class TestOperatingPointTable(unittest.TestCase):
             result = subprocess.run([sys.executable, str(script), "--check", "--vctrl-cal", str(cal)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_artifact_retry_requires_the_waveform_but_calibration_reuses_both_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exp = root / EXP.name
+            for source in (TB, EXP / "testbench-dyn"):
+                shutil.copytree(source, exp / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+            path = exp / "testbench-dyn" / "tb.json"
+            fragment = op.emit_dyn(SimpleNamespace(vctrl=lambda *args: 2.16, record_id="fixture"))
+            path.write_text(json.dumps(op._manifest(path, fragment)))
+            dynamic = tb_mod.load(path.parent)
+            point = next(p for p in dynamic.declared_grid()
+                         if p.corner.name == "typical" and p.axes["prof"] == "xend")
+            workdir, log_dir = root / "work", root / "logs"
+            workdir.mkdir()
+            log_dir.mkdir()
+            frozen_log = CORNERS / FROZEN / "dynend_typical_27c_3.30v.log"
+            stored = {point.corner_id: {point.corner_id: "stored-dynamic"}}
+
+            def fetch_dynamic(sha, dest):
+                shutil.copyfile(frozen_log, dest)
+                return True
+
+            with patch("harness.artifacts.lookup_stored_points", return_value=(stored, ["earlier"])), \
+                    patch("harness.artifacts.fetch_stored_log", side_effect=fetch_dynamic):
+                adopted, _ = _adopt_stored_points(dynamic, [point], workdir, log_dir, "fingerprint")
+            self.assertEqual(adopted, {}, "the retry must dispatch the full waveform-producing deck")
+            self.assertEqual(list(log_dir.iterdir()), [])
+
+            calibration = tb_mod.load(EXP / "testbench-vpre")
+            point = next(p for p in calibration.declared_grid()
+                         if p.corner.name == "typical" and p.temp_c == 27 and p.vdd == 3.30
+                         and float(p.params["fref"]) == 12.5e6)
+            texts = {}
+            for phase, frequency in zip(calibration.run_phases, (8.5e7, 9.5e7)):
+                run_id = phase.run_id(point.corner_id)
+                texts[run_id] = "".join(f"{name} = {frequency if name.startswith('f_at') else 100 / frequency}\n"
+                                        for name in phase.required_measure_names)
+
+            def fetch_calibration(sha, dest):
+                dest.write_text(texts[sha])
+                return True
+
+            stored = {point.corner_id: {run_id: run_id for run_id in texts}}
+            with patch("harness.artifacts.lookup_stored_points", return_value=(stored, ["earlier"])), \
+                    patch("harness.artifacts.fetch_stored_log", side_effect=fetch_calibration):
+                adopted, sources = _adopt_stored_points(calibration, [point], workdir, log_dir, "fingerprint")
+            self.assertEqual(sources, ["earlier"])
+            result = adopted[point.corner_id]
+            self.assertEqual(len(result.phases), 2)
+            self.assertEqual(result.status, "ok")
+            self.assertIn("vctrl_cal", result.measurements)
 
     def test_the_retired_heuristic_differs_from_the_rule_at_exactly_ff_27c(self):
         notes = op.rule_disagreements(op.op_table(100e6))
@@ -488,6 +540,24 @@ class TestSteadyReductionOnTheFrozenRecord(unittest.TestCase):
                 else:
                     self.assertEqual(got[column], want[column], column)
 
+    def test_crossing_requires_the_planned_escalation_even_with_a_valid_base_row(self):
+        points = [_legacy_point(log, STEADY_NAMES)
+                  for log in _legacy_logs(FROZEN_TRIMMED, "f100*_*c_*.log")]
+        escalation = next(p for p in points if p.corner_id == "f100x_typical_-40c_3.63v")
+        for failed in (True, False):
+            with self.subTest(failed=failed):
+                missing = SimpleNamespace(**vars(escalation))
+                missing.measurements = {}
+                measured = [p for p in points if p is not escalation]
+                run = _run_view(measured if failed else measured + [missing], _ld_join())
+                run.failed_points = (escalation,) if failed else ()
+                table = _table(steady.derive_tables(run), "window_crossing")
+                self.assertEqual(table.verdict, "incomplete")
+                typical = next(r for r in _rows(table) if r["bundle"] == "typical")
+                self.assertEqual((typical["window"], typical["verdict"], typical["phi_b_ns"]),
+                                 ("x368", "incomplete", "nan"))
+                self.assertIn(escalation.corner_id, table.notes[0])
+
 
 # --------------------------------------------------------------------------
 # the step/ramp trace reduction, against the awk it ports
@@ -688,6 +758,59 @@ class TestLedgerComparisonTool(unittest.TestCase):
     def test_it_refuses_to_name_a_record_that_is_not_committed(self):
         with self.assertRaises(FileNotFoundError):
             repin.new_tables("20260101-000000-abc1234")
+
+    def test_dynamic_comparison_requires_matching_profiles_and_windows(self):
+        frozen = repin.legacy_tables()
+        profiles = repin.legacy_dyn_rows()
+        for prof, expected_count in (("dflt", 0), ("xend", 3)):
+            with self.subTest(prof=prof):
+                rows = [dict(rows[prof], bundle=bundle, temp_c=temp, best_row="yes",
+                             criterion3_verdict=rows[prof]["row_verdict"], flag_hi_asserted="yes",
+                             lock_reassert_s="nan", phi_last_ns="nan")
+                        for (bundle, temp), rows in profiles.items()]
+                if prof == "xend":
+                    # The generated deck uses suffixes while predecessor logs use seconds.
+                    rows[0]["tstop"] = "84.3u"
+                with patch.object(repin, "new_tables", side_effect=[frozen, {"supply_dynamic": rows}]):
+                    data = repin.build("steady", "dynamic", "cal")
+                self.assertEqual(data["dyn"]["n"], expected_count)
+                self.assertEqual(data["dyn_flips"], [])
+                self.assertEqual(len(data["dyn_missing_comparisons"]), 3 - expected_count)
+                if prof == "dflt":
+                    md = repin.markdown(data)
+                    self.assertIn("typical_27c", md)
+                    self.assertIn("prof=xend, tstop=84.3", md)
+                    self.assertIn("prof=dflt, tstop=30.4", md)
+                else:
+                    rows[0]["p7"] = "37u"  # same profile name, different measurement window
+                    with patch.object(repin, "new_tables", side_effect=[frozen, {"supply_dynamic": rows}]):
+                        changed = repin.build("steady", "dynamic", "cal")
+                    self.assertEqual(changed["dyn"]["n"], 2)
+                    self.assertEqual(len(changed["dyn_missing_comparisons"]), 1)
+
+    def test_ledger_reports_window_budget_and_crossing_changes(self):
+        full = [_legacy_point(log, STEADY_NAMES) for log in
+                _legacy_logs(FROZEN, "f1*_*.log") + _legacy_logs(FROZEN, "f050_*.log")]
+        high = next(p for p in full if p.corner_id == "f100_typical_27c_3.63v")
+        high.measurements.update(vctrl_avg=2.74, vctrl_max=2.75)
+        low = next(p for p in full if p.corner_id == "f100_typical_27c_2.97v")
+        low.measurements.update(vctrl_avg=1.5, vctrl_min=1.49)
+        new = {table.name: _rows(table) for table in steady.derive_tables(_run_view(full))}
+        trimmed = [_legacy_point(log, STEADY_NAMES)
+                   for log in _legacy_logs(FROZEN_TRIMMED, "f100*_*c_*.log")]
+        ff = next(p for p in trimmed if p.corner_id == "f100_ff_27c_3.63v")
+        ff.measurements["lock_lvl"] = ff.vdd
+        trimmed_tables = steady.derive_tables(_run_view(trimmed, _ld_join()))
+        new["window_crossing"] = _rows(_table(trimmed_tables, "window_crossing"))
+        with patch.object(repin, "new_tables", side_effect=[new, {"supply_dynamic": []}]):
+            data = repin.build("steady", "dynamic", "cal")
+        self.assertEqual(data["inside_window_flips"], [("typical_27c", "yes", "no", "")])
+        self.assertEqual(data["budget2_flips"], [("typical_27c", "no", "yes", "")])
+        self.assertEqual(data["crossing_flips"], [("ff_27c_3.63v (base)", "confirmed", "moved", "")])
+        md = repin.markdown(data)
+        self.assertIn("| `typical_27c` | yes | no |", md)
+        self.assertIn("| `typical_27c` | no | yes |", md)
+        self.assertIn("| `ff_27c_3.63v (base)` | confirmed | moved |", md)
 
     def test_cli_outputs_complete_deltas_and_flips_from_separate_records(self):
         frozen = repin.legacy_tables()

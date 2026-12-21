@@ -87,6 +87,7 @@ TRIMMED_MEASURES = tuple((name, group, "min=-1e-9, max=1e-9" if name == "phi_b_s
 WINDOW_MEASURES = (("travel_v", "max=1.2 (Budget 2, DR-037; superseded 0.6 reported)"),
                    ("dvctrl_dvdd", None), ("ripple_min_v", None), ("ripple_max_v", None),
                    ("margin_mv", None), ("fdev_hi_ppm", None))
+DYN_WINDOW_FIELDS = ("tstop", "t_ramp", "t_rend", "p7", "p8", "p11", "p12")
 DYN_MEASURES = tuple(
     [(f"phi{i:02d}", None) for i in range(1, 13)]
     + [("ferr_lo", "min=-1e-3, max=1e-3"), ("ferr_hi", "min=-1e-3, max=1e-3"),
@@ -191,8 +192,8 @@ def legacy_dyn_rows() -> dict[tuple[str, str], dict]:
             params = _header_params(log)
             key = (_bundle_of(text), "%g" % int(float(params["sim_temp"])))
             row = parse_measurements(text, list(names))
-            row.update({"prof": prof, "tstop": params["tstop"], "vctrl0_v": params["vctrl0"],
-                        "p7": params["p7"], "p8": params["p8"], "p11": params["p11"], "p12": params["p12"]})
+            row.update({"prof": prof, "vctrl0_v": params["vctrl0"],
+                        **{name: params[name] for name in DYN_WINDOW_FIELDS}})
             row["row_verdict"] = dyn.row_verdict(row)
             out.setdefault(key, {})[prof] = row
     return out
@@ -302,6 +303,14 @@ def dyn_side(rows) -> dict[tuple, dict]:
     return {(r["bundle"], r["temp_c"]): r for r in rows if r["best_row"] == "yes"}
 
 
+def dyn_window(row: dict | None) -> dict | None:
+    """Profile and measurement times in microseconds, normalized across SPICE literals."""
+    if row is None:
+        return None
+    return {"prof": row["prof"],
+            **{name: "%.12g" % (dyn.seconds(row[name]) * 1e6) for name in DYN_WINDOW_FIELDS}}
+
+
 def settled_violations(rows: dict[tuple, dict]) -> list[tuple]:
     """Rows over the ratified 1 ns bound whose phase is settled: DR-012's
     grading (#394) -- |phi_b| > 1e-9 and |dphi_win| <= 0.1 ns (a tenth of the
@@ -375,15 +384,30 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
     out["split"] = compare({(r["vdd_v"], r["domain"]): r for r in frozen["power_split"]},
                            {(r["vdd_v"], r["domain"]): r for r in new["power_split"]},
                            SPLIT_MEASURES, "power split", format_key=lambda key: f"{float(key[0]):.2f}v_{key[1]}")
-    out["window"] = compare({(r["bundle"], r["temp_c"]): r for r in frozen["vctrl_window"]},
-                            {(r["bundle"], r["temp_c"]): r for r in new["vctrl_window"]},
-                            WINDOW_MEASURES, "vctrl window")
+    old_window = {(r["bundle"], r["temp_c"]): r for r in frozen["vctrl_window"]}
+    new_window = {(r["bundle"], r["temp_c"]): r for r in new["vctrl_window"]}
+    out["window"] = compare(old_window, new_window, WINDOW_MEASURES, "vctrl window")
+    out["inside_window_flips"] = verdict_flips(old_window, new_window, "inside_window", "inside_window")
+    out["budget2_flips"] = verdict_flips(old_window, new_window, "budget2_over", "budget2_over")
     out["window_old"] = window_summary(frozen["vctrl_window"])
     out["window_new"] = window_summary(new["vctrl_window"])
     out["trimmed"] = compare(old_trim, new_trim, TRIMMED_MEASURES, "0f91a9b")
     out["trimmed_flips"] = verdict_flips(old_trim, new_trim, *TODAY_PAIR)
-    out["dyn"] = compare(old_dyn, new_dyn, DYN_MEASURES, "dyn")
-    out["dyn_flips"] = verdict_flips(old_dyn, new_dyn, "row_verdict", "criterion3_verdict")
+    # Criterion 3 is read at the longest hold on each side. A comparison
+    # at different profiles or different windows is not a measurement delta.
+    matched = {}
+    out["dyn_missing_comparisons"] = []
+    for key in sorted(set(old_dyn) | set(new_dyn)):
+        old_profile = dyn_window(old_dyn.get(key))
+        new_profile = dyn_window(new_dyn.get(key))
+        if old_profile == new_profile:
+            matched[key] = new_dyn[key]
+        else:
+            out["dyn_missing_comparisons"].append({
+                "corner": key_label(key), "old": old_profile, "new": new_profile,
+            })
+    out["dyn"] = compare(old_dyn, matched, DYN_MEASURES, "dyn")
+    out["dyn_flips"] = verdict_flips(old_dyn, matched, "row_verdict", "criterion3_verdict")
     out["dyn_best"] = {f"{k[0]}_{k[1]}c": {"prof": row["prof"], "verdict": row["criterion3_verdict"],
                                            "flag_hi": row["flag_hi_asserted"], "ferr_hi": row["ferr_hi"],
                                            "ferr_end": row["ferr_end"], "lock_hi": row["lock_hi"],
@@ -395,6 +419,11 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                                            "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
                                            "lock_hi": "%.6g" % row["lock_hi"]}
                          for k, row in old_dyn.items()}
+    old_crossing = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
+                    for r in trimmed["window_crossing"]}
+    new_crossing = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
+                    for r in new["window_crossing"]}
+    out["crossing_flips"] = verdict_flips(old_crossing, new_crossing, "verdict", "verdict")
     out["crossing"] = {
         "old": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in trimmed["window_crossing"]},
         "new": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in new["window_crossing"]},
@@ -422,7 +451,7 @@ def markdown(data: dict) -> str:
                         ("split", "Power split vs the same record"),
                         ("window", "Control-voltage window vs the same record"),
                         ("trimmed", "The trimmed subset's ten points vs `20260920-180604-0f91a9b`"),
-                        ("dyn", "Step/ramp, each corner's best-resolved row vs the same record")):
+                        ("dyn", "Step/ramp, matching longest holds vs the same record")):
         out.append(f"**{title}** ({data[name]['n']} shared point(s))")
         out.append("")
         out += _table(data[name])
@@ -431,7 +460,10 @@ def markdown(data: dict) -> str:
         ("flips_frozen", "Steady-state verdict flips at the frozen phase bound", True),
         ("flips_today", "Steady-state verdict flips at the ratified phase bound", False),
         ("trimmed_flips", "Trimmed-subset verdict flips at its ratified 1 ns phase bound", False),
-        ("dyn_flips", "Step/ramp verdict flips at each corner's longest hold", False),
+        ("inside_window_flips", "Control-window changes (inside_window)", False),
+        ("budget2_flips", "Ratified Budget 2 changes (budget2_over)", False),
+        ("crossing_flips", "DR-013 crossing verdict flips", False),
+        ("dyn_flips", "Step/ramp verdict flips at matching longest holds", False),
     ):
         out.extend((f"**{title}**", ""))
         if data[name]:
@@ -442,6 +474,19 @@ def markdown(data: dict) -> str:
         else:
             out.append("None.")
         out.append("")
+    out.extend(("**Step/ramp corners without matching longest holds**", ""))
+    if data["dyn_missing_comparisons"]:
+        out.extend(("| corner | old profile and times (µs) | new profile and times (µs) |",
+                    "|---|---|---|"))
+        for row in data["dyn_missing_comparisons"]:
+            windows = []
+            for side in ("old", "new"):
+                profile = row[side]
+                windows.append(", ".join(f"{k}={v}" for k, v in profile.items()) if profile else "missing")
+            out.append(f"| `{row['corner']}` | {windows[0]} | {windows[1]} |")
+    else:
+        out.append("None.")
+    out.append("")
     return "\n".join(out)
 
 

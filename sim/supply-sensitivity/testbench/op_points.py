@@ -43,6 +43,13 @@ predecessor is the point -- and both selectors are computed here so the one
 disagreement is printed, not hidden.  The rule-selected `ff`/27 C band-5 cell
 remains owed exactly as DR-025 left it; nothing here measures it.
 
+Calibration-manifest methodology clarification: the 100 MHz band at -40 C
+is 6 in every bundle except ss, where it is 5. The full-grid predecessor
+ran the untrimmed detector, while the trimmed subset commanded codes 7
+and 11 (see DR-026 for the trim MSB wiring). Keep the calibration manifest's
+bytes for adoption of its banked points: its hash is part of the grid
+fingerprint.
+
 The predicted control voltage per (bundle, temperature, supply) is
 `run.sh`'s `derive_op_points` arithmetic: linear interpolation of #8's
 committed standalone-VCO f(Vctrl) table at the frozen band, with no

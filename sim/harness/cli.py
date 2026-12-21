@@ -282,8 +282,9 @@ def build_parser() -> argparse.ArgumentParser:
         "retained raw files) with sim/lib/artifact-put.sh and commit only its "
         "manifest; each completed point's raw logs are also banked in the "
         "store as it finishes (keyed by the grid fingerprint), so a later run "
-        "on any host with an identical grid adopts them instead of "
-        "re-simulating. Fails closed -- before dispatching and before any "
+        "on any host with an identical log-only grid adopts them instead of "
+        "re-simulating. Points declaring raw files run afresh since the per-point "
+        "store lacks those files. Fails closed -- before dispatching and before any "
         "record is published -- when the broker is unreachable (needs "
         "$KLT_ARTIFACT_BROKER; ignored with --no-write)",
     )
@@ -793,9 +794,15 @@ def _adopt_stored_points(
     adoption -- a point resumed from local logs keeps that attribution
     rather than being demoted to an unattributed store fetch.
 
+    The per-point store carries logs only. A bench declaring raw files needs
+    the waveform evidence from the same simulation as its logs, which this
+    store cannot supply or authenticate. Dispatch those points afresh.
+
     Returns ``({corner_id: PointResult}, [source record ids])``; a point that
     does not qualify is simply absent from the dict and runs as usual.
     """
+    if tb.raw_files:
+        return {}, []
     stored, sources = artifacts_mod.lookup_stored_points(tb.experiment, fingerprint)
     adopted: dict[str, runner.PointResult] = {}
     if not stored:
