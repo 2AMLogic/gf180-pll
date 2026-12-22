@@ -45,6 +45,7 @@ from harness.runner import parse_measurements  # noqa: E402
 
 steady = load_module(HERE / "derive.py")
 campaign = load_module(HERE / "campaign.py")
+crossing_levels = load_module(HERE / "crossing_levels.py")
 dyn = load_module(EXP / "testbench-dyn" / "derive.py")
 
 FROZEN = "20260901-155456-46b92f8"
@@ -216,10 +217,13 @@ STEADY_TABLES = ("supply_steady", "vctrl_window", "power_split", "window_crossin
 DYNAMIC_TABLES = ("supply_dynamic",)
 
 
-def new_tables(record: str, tables=STEADY_TABLES) -> dict[str, list[dict[str, str]]]:
+def record_folder(record: str) -> Path:
     folder = Path(record)
-    if not folder.is_dir():
-        folder = EXP / "corners" / record
+    return folder if folder.is_dir() else EXP / "corners" / record
+
+
+def new_tables(record: str, tables=STEADY_TABLES) -> dict[str, list[dict[str, str]]]:
+    folder = record_folder(record)
     return {name: _csv(folder / f"{name}.csv") for name in tables}
 
 
@@ -383,8 +387,65 @@ def dynamic_evidence(row: dict | None, verdict_col: str) -> str:
     return "incomplete verdict"
 
 
-def crossing_evidence(row: dict | None) -> str:
-    if row is None:
+def _saved_crossing_levels(folder: Path) -> dict:
+    path = folder / "crossing_levels.csv"
+    if not path.is_file():
+        return {}
+    jobs = {row["corner_id"]: row["job_log_sha256"]
+            for row in _csv(folder / "executing-job-provenance.csv")}
+    readings = {}
+    for row in _csv(path):
+        corner = row["corner_id"]
+        if corner in readings:
+            raise ValueError(f"{path}: duplicate corner {corner}")
+        if jobs.get(corner) != row["log_sha256"]:
+            raise ValueError(f"{path}: source digest mismatch for {corner}")
+        readings[corner] = row
+    return readings
+
+
+def crossing_rows(record: str, tables: dict) -> dict:
+    """Attach the detector's effective trim to each measured corner and hold.
+
+    The CSV records the commanded code. Read the four DC levels on XLD's
+    actual terminals, including the disconnected MSB in the DR-026 snapshot.
+    Stored runs keep these readings and their source-log digests in a CSV.
+    """
+    folder = record_folder(record).resolve()
+    snapshot = folder.parent.parent / "netlist-snapshots" / f"{folder.name}.spice"
+    wiring = None
+    if snapshot.is_file():
+        netlist = snapshot.read_text().expandtabs()
+        wiring = re.search(r"^ *XLD +UP +DN +LOCK +VWIN +LDT0 +LDT1 +LDT2 +(LDT3|net1) +VDD +VSS +lock_detector *$",
+                           netlist, re.MULTILINE | re.IGNORECASE)
+    fields = ("bundle", "temp_c", "vdd_v", "window")
+    corners = {tuple(row[f] for f in fields): row["corner_id"]
+               for row in tables["supply_steady"] if row.get("corner_id")}
+    readings = _saved_crossing_levels(folder)
+
+    rows = {}
+    for row in tables["window_crossing"]:
+        key = tuple(row[f] for f in fields)
+        corner = corners.get(key)
+        rows[key] = dict(row, effective_trim_code=None)
+        if not wiring or not corner:
+            continue
+        reading = readings.get(corner)
+        if reading is None:
+            log = folder / f"{corner}.log"
+            if not log.is_file():
+                continue
+            reading = crossing_levels.log_levels(log)
+        msb = "ldt3" if wiring[1].lower() == "ldt3" else "xdut.net1"
+        levels = [_num(reading[node]) for node in ("ldt0", "ldt1", "ldt2", msb)]
+        if all(level is not None for level in levels):
+            threshold = float(row["vdd_v"]) / 2
+            rows[key]["effective_trim_code"] = sum(1 << bit for bit, level in enumerate(levels) if level > threshold)
+    return rows
+
+
+def crossing_evidence(row: dict) -> str:
+    if not row:
         return "missing row"
     if (row.get("verdict") in ("confirmed", "refuted", "moved")
             and row.get("lock_asserted") in ("yes", "no") and _num(row.get("lock_lvl_v")) is not None):
@@ -558,23 +619,27 @@ def build(steady_id: str, dyn_id: str, cal_id: str) -> dict:
                                            "ferr_hi": "%.6g" % row["ferr_hi"], "ferr_end": "%.6g" % row["ferr_end"],
                                            "lock_hi": "%.6g" % row["lock_hi"]}
                          for k, row in old_dyn.items()}
-    old_crossing = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
-                    for r in trimmed["window_crossing"]}
-    new_crossing = {(r["bundle"], r["temp_c"], r["vdd_v"], r["window"]): r
-                    for r in new["window_crossing"]}
+    old_crossing = crossing_rows(FROZEN_TRIMMED, trimmed)
+    new_crossing = crossing_rows(steady_id, new)
     matched_crossings = {}
     out["crossing_missing_comparisons"] = []
     for key in sorted(old_crossing.keys() | new_crossing.keys()):
-        before = crossing_evidence(old_crossing.get(key))
-        after = crossing_evidence(new_crossing.get(key))
-        if before == after == "measured":
-            matched_crossings[key] = new_crossing[key]
+        old_row, new_row = old_crossing.get(key, {}), new_crossing.get(key, {})
+        before = crossing_evidence(old_row)
+        after = crossing_evidence(new_row)
+        old_code, new_code = old_row.get("effective_trim_code"), new_row.get("effective_trim_code")
+        if before == after == "measured" and old_code is not None and old_code == new_code:
+            matched_crossings[key] = new_row
         else:
-            out["crossing_missing_comparisons"].append({"corner": key_label(key), "old": before, "new": after})
+            out["crossing_missing_comparisons"].append({
+                "corner": key_label(key), "old_code": old_code, "new_code": new_code,
+                "old": before, "new": after,
+                "old_verdict": old_row.get("verdict"), "new_verdict": new_row.get("verdict"),
+            })
     out["crossing_flips"] = verdict_flips(old_crossing, matched_crossings, "verdict", "verdict")
     out["crossing"] = {
-        "old": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in trimmed["window_crossing"]},
-        "new": {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in new["window_crossing"]},
+        side: {f"{r['bundle']}_{r['temp_c']}c_{r['vdd_v']}": r for r in rows.values()}
+        for side, rows in (("old", old_crossing), ("new", new_crossing))
     }
     return out
 
@@ -623,7 +688,7 @@ def markdown(data: dict) -> str:
         ("trimmed_flips", "Trimmed-subset verdict flips at its ratified 1 ns phase bound", False),
         ("inside_window_flips", "Control-window changes (inside_window)", False),
         ("budget2_flips", "Ratified Budget 2 changes (budget2_over)", False),
-        ("crossing_flips", "DR-013 crossing verdict flips", False),
+        ("crossing_flips", "DR-013 crossing verdict flips at matching effective trim codes", False),
         ("dyn_flips", "Step/ramp verdict flips at matching longest holds", False),
     ):
         out.extend((f"**{title}**", ""))
@@ -647,9 +712,15 @@ def markdown(data: dict) -> str:
         out.append("None.")
     out.extend(("", "**DR-013 corners without comparable crossing evidence**", ""))
     if data["crossing_missing_comparisons"]:
-        out.extend(("| corner and hold | old evidence | new evidence |", "|---|---|---|"))
+        out.extend(("| corner and hold | old effective code | old evidence | new effective code | new evidence |",
+                    "|---|---|---|---|---|"))
         for row in data["crossing_missing_comparisons"]:
-            out.append("| `{corner}` | {old} | {new} |".format(**row))
+            cells = []
+            for side in ("old", "new"):
+                code = row[f"{side}_code"]
+                evidence = row[f"{side}_verdict"] if row[side] == "measured" else row[side]
+                cells.extend((str(code) if code is not None else "unknown", evidence))
+            out.append(f"| `{row['corner']}` | " + " | ".join(cells) + " |")
     else:
         out.append("None.")
     out.extend(("", "**Step/ramp corners without comparable longest-hold evidence**", ""))

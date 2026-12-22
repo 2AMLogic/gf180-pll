@@ -1,0 +1,509 @@
+{
+  "name": "supply-sensitivity-dynamic",
+  "description": "Supply step and ramp at the three legacy corners, each on all three hold profiles.",
+  "claim": "#14 criterion 3: lock through the supply step and ramp.",
+  "methodology": [
+    "Start from the nominal-rail voltage solved by testbench-vpre. Replay the frozen band codes and apply the rule-selected lock-detector trim.",
+    "Run the default hold and both settling escalations. Grade the longest hold per corner against the residual frequency bound on the low, high and end plateaus."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-13",
+    "vntol=1e-6"
+  ],
+  "netlist": "tb_supply_dyn_batch.sp",
+  "analyses": [
+    "tran {tstep} {tstop} 0 {tmax}",
+    "wrdata supply_transient_full.csv v(vctrl) v(lock) v(vdd) v(fb) v(ref)"
+  ],
+  "raw_measures": {
+    "phi01": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p1'  targ v(fb) val='v_lo/2' rise=1 td='p1'"
+    },
+    "phi02": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p2'  targ v(fb) val='v_lo/2' rise=1 td='p2'"
+    },
+    "phi03": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p3'  targ v(fb) val='v_lo/2' rise=1 td='p3'"
+    },
+    "phi04": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p4'  targ v(fb) val='v_lo/2' rise=1 td='p4'"
+    },
+    "phi05": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p5'  targ v(fb) val='v_lo/2' rise=1 td='p5'"
+    },
+    "phi06": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p6'  targ v(fb) val='v_lo/2' rise=1 td='p6'"
+    },
+    "phi07": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p7'  targ v(fb) val='v_lo/2' rise=1 td='p7'"
+    },
+    "phi08": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p8'  targ v(fb) val='v_lo/2' rise=1 td='p8'"
+    },
+    "phi09": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p9'  targ v(fb) val='v_lo/2' rise=1 td='p9'"
+    },
+    "phi10": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p10' targ v(fb) val='v_lo/2' rise=1 td='p10'"
+    },
+    "phi11": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p11' targ v(fb) val='v_lo/2' rise=1 td='p11'"
+    },
+    "phi12": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p12' targ v(fb) val='v_lo/2' rise=1 td='p12'"
+    },
+    "ferr_lo": {
+      "analysis": "tran",
+      "expr": "param='-(phi02-phi01)/(p2-p1)'"
+    },
+    "ferr_hi": {
+      "analysis": "tran",
+      "expr": "param='-(phi08-phi07)/(p8-p7)'"
+    },
+    "ferr_end": {
+      "analysis": "tran",
+      "expr": "param='-(phi12-phi11)/(p12-p11)'"
+    },
+    "tclk_lo": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_lo/2' rise=1 td='p1'  targ v(clk) val='v_lo/2' rise=101 td='p1'"
+    },
+    "fout_lo": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_lo'"
+    },
+    "tclk_hi": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='p7'  targ v(clk) val='v_hi/2' rise=101 td='p7'"
+    },
+    "fout_hi": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_hi'"
+    },
+    "tclk_end": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_end/2' rise=1 td='p11' targ v(clk) val='v_end/2' rise=101 td='p11'"
+    },
+    "fout_end": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_end'"
+    },
+    "tclk_s": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='t_step+t_edge' targ v(clk) val='v_hi/2' rise=21 td='t_step+t_edge'"
+    },
+    "fout_s": {
+      "analysis": "tran",
+      "expr": "param='20/tclk_s'"
+    },
+    "tclk_r": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='p9' targ v(clk) val='v_hi/2' rise=21 td='p9'"
+    },
+    "fout_r": {
+      "analysis": "tran",
+      "expr": "param='20/tclk_r'"
+    },
+    "vc_lo": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p1' to='p2'"
+    },
+    "vc_hi": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p7' to='p8'"
+    },
+    "vc_end": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p11' to='p12'"
+    },
+    "vc_smax": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='t_step' to='p6'"
+    },
+    "vc_smin": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='t_step' to='p6'"
+    },
+    "vc_rmax": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='t_ramp' to='t_rend'"
+    },
+    "vc_rmin": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='t_ramp' to='t_rend'"
+    },
+    "vc_all_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='p1' to='tstop'"
+    },
+    "vc_all_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='p1' to='tstop'"
+    },
+    "lock_lo": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p1' to='p2'"
+    },
+    "lock_stp": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='t_step' to='p6'"
+    },
+    "lock_hi": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p7' to='p8'"
+    },
+    "lock_rmp": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='t_ramp' to='t_rend'"
+    },
+    "lock_end": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p11' to='p12'"
+    },
+    "lock_min": {
+      "analysis": "tran",
+      "expr": "min v(lock) from='p1' to='tstop'"
+    },
+    "i_core_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p1' to='p2'"
+    },
+    "i_vco_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p1' to='p2'"
+    },
+    "i_div_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p1' to='p2'"
+    },
+    "i_core_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p7' to='p8'"
+    },
+    "i_vco_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p7' to='p8'"
+    },
+    "i_div_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p7' to='p8'"
+    },
+    "i_core_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p11' to='p12'"
+    },
+    "i_vco_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p11' to='p12'"
+    },
+    "i_div_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p11' to='p12'"
+    }
+  },
+  "raw_files": {
+    "supply_transient_full.csv": {
+      "description": "Full transient reduced to the decimated supply waveform and reference-cycle phase trace.",
+      "columns": [
+        "t",
+        "vctrl",
+        "t_lock",
+        "lock",
+        "t_vdd",
+        "vdd",
+        "t_fb",
+        "fb",
+        "t_ref",
+        "ref"
+      ],
+      "retain": false
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "fout_lo_rel",
+      "fout_hi_rel",
+      "fout_end_rel",
+      "lock_last_avg",
+      "phi_last_ns",
+      "lock_reassert_s",
+      "n_trace_cycles"
+    ],
+    "tables": [
+      "supply_dynamic",
+      "supply_transient",
+      "phase_trace"
+    ]
+  },
+  "sweeps": {
+    "cell": {
+      "description": "the step/ramp corner's operating point: the band code the frozen predecessor ran at that cell, the rule-selected window trim, and `vctrl0`, the 3.30 V control voltage calibration record 20261221-105834-8299026 solved for that cell (op_points.py recomputes it).",
+      "points": {
+        "f100b5vc2p1619typical": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.1619",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2266ss": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.2266",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p0230ff": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vctrl0": "2.0230",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        }
+      }
+    },
+    "prof": {
+      "description": "the supply profile and its twelve snapped phase probes, exactly as run.sh passes them: dflt -- 3.30 -> 3.63 V step at 5.6 us, 3.63 -> 2.97 V ramp 16.0..22.4 us, hold to 30.4 us, high-plateau window 12.8..14.4 us; xhi -- the #253 high-plateau escalation, window 36.9..40.1 us, ramp 41.1..47.5 us, hold to 55.5 us; xend -- the #255 end-plateau escalation on the escalated profile, post-ramp probes at t_rend + 31.2 / 34.4 us, hold to t_rend + 36.8 us. The predecessor escalated a corner only when the shorter hold missed ACC_FERR; the batch port cannot branch, so every corner runs every profile and derive.py selects each corner's best-resolved row by the same rule.",
+      "points": {
+        "dflt": {
+          "params": {
+            "v_lo": "3.30",
+            "v_hi": "3.63",
+            "v_end": "2.97",
+            "t_step": "5.6u",
+            "t_edge": "100n",
+            "tstep": "20n",
+            "tmax": "100p",
+            "t_ramp": "16.0u",
+            "t_rend": "22.4u",
+            "tstop": "30.4u",
+            "p1": "2.4e-06",
+            "p2": "4e-06",
+            "p3": "5.92e-06",
+            "p4": "6.72e-06",
+            "p5": "8e-06",
+            "p6": "1.12e-05",
+            "p7": "1.28e-05",
+            "p8": "1.44e-05",
+            "p9": "1.84e-05",
+            "p10": "2.16e-05",
+            "p11": "2.4e-05",
+            "p12": "2.88e-05"
+          }
+        },
+        "xhi": {
+          "params": {
+            "v_lo": "3.30",
+            "v_hi": "3.63",
+            "v_end": "2.97",
+            "t_step": "5.6u",
+            "t_edge": "100n",
+            "tstep": "20n",
+            "tmax": "100p",
+            "t_ramp": "41.1u",
+            "t_rend": "47.5u",
+            "tstop": "55.5u",
+            "p1": "2.4e-06",
+            "p2": "4e-06",
+            "p3": "5.92e-06",
+            "p4": "6.72e-06",
+            "p5": "8e-06",
+            "p6": "1.12e-05",
+            "p7": "3.688e-05",
+            "p8": "4.008e-05",
+            "p9": "4.352e-05",
+            "p10": "4.672e-05",
+            "p11": "4.912e-05",
+            "p12": "5.392e-05"
+          }
+        },
+        "xend": {
+          "params": {
+            "v_lo": "3.30",
+            "v_hi": "3.63",
+            "v_end": "2.97",
+            "t_step": "5.6u",
+            "t_edge": "100n",
+            "tstep": "20n",
+            "tmax": "100p",
+            "t_ramp": "41.1u",
+            "t_rend": "47.5u",
+            "tstop": "84.3e-6",
+            "p1": "2.4e-06",
+            "p2": "4e-06",
+            "p3": "5.92e-06",
+            "p4": "6.72e-06",
+            "p5": "8e-06",
+            "p6": "1.12e-05",
+            "p7": "3.688e-05",
+            "p8": "4.008e-05",
+            "p9": "4.352e-05",
+            "p10": "4.672e-05",
+            "p11": "7.872e-05",
+            "p12": "8.192e-05"
+          }
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "description": "typical / 27 C -- one of the three step/ramp corners run.sh names (nominal, the slow/cold extreme, the fast/hot extreme), at the 3.30 V rail the profile starts from, released at that cell's solved 3.30 V calibration, on all three profiles: the default hold, the #253 high-plateau escalation and the #255 end-plateau escalation. One block per corner because the band and the release are per corner.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "cell": [
+          "f100b5vc2p1619typical"
+        ],
+        "prof": [
+          "dflt",
+          "xhi",
+          "xend"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C -- one of the three step/ramp corners run.sh names (nominal, the slow/cold extreme, the fast/hot extreme), at the 3.30 V rail the profile starts from, released at that cell's solved 3.30 V calibration, on all three profiles: the default hold, the #253 high-plateau escalation and the #255 end-plateau escalation. One block per corner because the band and the release are per corner.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "cell": [
+          "f100b5vc2p2266ss"
+        ],
+        "prof": [
+          "dflt",
+          "xhi",
+          "xend"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C -- one of the three step/ramp corners run.sh names (nominal, the slow/cold extreme, the fast/hot extreme), at the 3.30 V rail the profile starts from, released at that cell's solved 3.30 V calibration, on all three profiles: the default hold, the #253 high-plateau escalation and the #255 end-plateau escalation. One block per corner because the band and the release are per corner.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "cell": [
+          "f100b5vc2p0230ff"
+        ],
+        "prof": [
+          "dflt",
+          "xhi",
+          "xend"
+        ]
+      }
+    }
+  ]
+}
