@@ -8,14 +8,13 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T07:39:20Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T15:20:23Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
 - **#1033**: ci: move the labeled trigger out of ci.yml so label adds never re-run checks *(held: champion merge-risk hold)*
 - **#1201**: docs: record DR-042's measured evidence; ratification outstanding *(held: champion ratification hold)*
-- **#1203**: Bump Repo Skills 0.29.24 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -64,7 +63,6 @@ PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-me
 
 - **#1033**: ci: move the labeled trigger out of ci.yml so label adds never re-run checks — closes #1015 *(held: champion merge-risk hold)*
 - **#1201**: docs: record DR-042's measured evidence; ratification outstanding *(held: champion ratification hold)*
-- **#1203**: Bump Repo Skills 0.29.24 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Proposed
 
@@ -93,14 +91,14 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 3 |
+| Operator merge-risk holds | 2 |
 | Very important | 1 |
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 3 |
 | Held, no other bucket | 12 |
 | PRs awaiting review | 1 |
-| Approved PRs awaiting merge | 3 |
+| Approved PRs awaiting merge | 2 |
 | Curated | 10 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |
