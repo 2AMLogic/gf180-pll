@@ -1,0 +1,2313 @@
+{
+  "name": "supply-sensitivity-vpre",
+  "description": "closed-loop supply sensitivity (#14) -- the in-loop control-voltage calibration that precedes the steady-state grid: VCTRL forced at two points per corner, f_out measured, and the control voltage that gives the target frequency solved per point. 48 points (the 45-point PVT matrix at 100 MHz plus typical/27 C at 50 MHz), two forced phases each",
+  "claim": "#14 -> #8: at which control voltage does the VCO, as loaded inside pll_top, run at the campaign's target frequency at every PVT point? The warm start of every steady-state and step/ramp point of this campaign is this solve, not #8's standalone-VCO prediction -- the standalone table does not transfer to the loaded VCO, and a warm start that misses by a few percent of frequency costs tens of microseconds of settling at the loop's 9.3 us time constant.",
+  "methodology": [
+    "PORT, NOT A NEW MEASUREMENT (#828). This is `run.sh`'s `--one-vpre` pre-pass (sim/supply-sensitivity/testbench/run.sh) on the batch manifest workflow: the same steady-state deck, tb_supply_lock_batch.sp, run twice per point with `rforce` at a milliohm so VCTRL is forced to `vpred` and then to `vpred + 0.25 V`, f_out measured over 100 whole output cycles from `tb` exactly as the closed-loop deck measures it, and the control voltage solved on the two measured (Vctrl, f_out) points as `v = v0 + (ft - f0) * (v1 - v0) / (f1 - f0)`, clamped to 0.40..2.95 V. derive.py is that arithmetic; no number in vctrl_cal.csv is typed.",
+    "WHERE EACH POINT STARTS. `vpred` is `run.sh`'s `derive_op_points` prediction: the control voltage at which sim/vco-tuning-range's committed standalone-VCO f(Vctrl) table (record 20260731-175947-0a12e6c) puts that corner's ring at the target frequency in the band the frozen predecessor records ran. It is only the starting guess of the solve; the grid is released at the solved value.",
+    "THE FROZEN BAND TABLE, AND THE ONE CELL WHERE IT IS NOT THE RULE. The band code per (bundle, temperature) is the one every predecessor record ran (20260901-155456-46b92f8 and 20260920-180604-0f91a9b), read off the `.param` header of their committed per-corner logs: band 6 at -40 C, band 5 at 125 C, and at 27 C band 5 everywhere except `ff`, which ran band 6. That is the table `run.sh`'s retired mid-window heuristic produced; the normative band-selection rule (spec/pll.md, DR-025) picks band 5 at `ff`/27 C. The re-qualification replays the frozen configuration so the delta against the predecessor is like for like; the rule-selected `ff`/27 C band-5 cell remains owed exactly as DR-025 left it, and nothing here measures it. op_points.py computes both selectors from the committed VCO record and asserts the frozen one against every committed predecessor band code.",
+    "CALIBRATION WINDOW. Every point runs the transient at the length `run.sh` reserved for a retry -- 0.32 us plus 2.4 x the 100 output cycles the deck counts, i.e. 2.72 us at 100 MHz and 5.12 us at 50 MHz -- so the 100-cycle measurement always fits the transient, whether or not the standalone prediction undershoots. The measured quantity is the same one the nominal 1.44 us window measures whenever it fits; the predecessor re-ran at this length only on a failed nominal window, an outcome it did not log, so the port cannot tell which of its points took which path and takes the always-fits one.",
+    "TRIM AND Icp. The lock-detector window trim is the code spec/pll.md's trim-code rule selects per bundle (ss 3, fs 6, typical and sf 7, ff 11 -- settings.sh `window_trim_code_of`, the campaign's `KWINTRIM=rule` default) and the charge-pump Icp trim is code 2. The frozen records pre-date the trim and ran the untrimmed detector; see the steady-state record for what that changes.",
+    "LIMITATIONS. (1) A two-point secant, not a root-find: the solved voltage inherits the curvature of f(Vctrl) over the 0.25 V span, which is why the starting guess is frozen to the predecessor's. (2) With VCTRL forced there is no loop to settle, so the forced f_out is the VCO's own and differs from the closed-loop lock point by whatever static phase offset the pump stands off; the solve is a warm start, never a measurement of the lock. (3) Statistical switches at their design.ngspice defaults (nominal skew, no Monte Carlo)."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "tstep": "20n",
+    "tmax": "100p"
+  },
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-13",
+    "vntol=1e-6"
+  ],
+  "phases": {
+    "vpre0": {
+      "description": "VCTRL forced to the standalone-VCO prediction vpred -- open-loop f(Vctrl) of the VCO as loaded in pll_top",
+      "netlist": "../testbench/tb_supply_lock_batch.sp",
+      "params": {
+        "rforce": "1m",
+        "vctrl0": "'vpred'",
+        "ta": "0.16u",
+        "tb": "0.32u"
+      },
+      "analyses": [
+        "tran {tstep} {tstop} 0 {tmax}"
+      ],
+      "raw_measures": {
+        "tclkn0": {
+          "analysis": "tran",
+          "expr": "trig v(clk) val='vdd_val/2' rise=1 td='tb' targ v(clk) val='vdd_val/2' rise=101 td='tb'"
+        },
+        "f_at_v0": {
+          "analysis": "tran",
+          "expr": "param='100/tclkn0'"
+        }
+      }
+    },
+    "vpre1": {
+      "description": "VCTRL forced to vpred + 0.25 V -- the second point of the line",
+      "netlist": "../testbench/tb_supply_lock_batch.sp",
+      "params": {
+        "rforce": "1m",
+        "vctrl0": "'vpred+0.25'",
+        "ta": "0.16u",
+        "tb": "0.32u"
+      },
+      "analyses": [
+        "tran {tstep} {tstop} 0 {tmax}"
+      ],
+      "raw_measures": {
+        "tclkn1": {
+          "analysis": "tran",
+          "expr": "trig v(clk) val='vdd_val/2' rise=1 td='tb' targ v(clk) val='vdd_val/2' rise=101 td='tb'"
+        },
+        "f_at_v1": {
+          "analysis": "tran",
+          "expr": "param='100/tclkn1'"
+        }
+      }
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "vctrl_cal",
+      "cal_minus_pred"
+    ],
+    "tables": [
+      "vctrl_cal"
+    ]
+  },
+  "checks": {},
+  "sweeps": {
+    "op": {
+      "description": "one operating point per calibration point: the VCO band code the frozen predecessor records ran (run.sh's retired mid-window heuristic, DR-025), the rule-selected lock-detector window trim, and `vpred` -- the control voltage at which sim/vco-tuning-range's committed f(Vctrl) table (record 20260731-175947-0a12e6c) puts that corner's standalone ring at the target frequency in that band. op_points.py in sim/supply-sensitivity/testbench/ recomputes all 48 and diffs them against this manifest. `vpred` only decides where the solve starts; the two forced phases measure f_out at `vpred` and at `vpred + 0.25` V and derive.py solves the line for the target.",
+      "points": {
+        "f100b6vc0p9845": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "0.9845",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2468": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.2468",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4761": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.4761",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7999": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.7999",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1682": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.1682",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p4994": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.4994",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5657": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.5657",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8831": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.8831",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1820": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.1820",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p1300": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.1300",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p3519": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.3519",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p5478": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.5478",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p0078": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.0078",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2146": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.2146",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p3942": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.3942",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7308": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.7308",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p0214": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.0214",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2894": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.2894",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7953": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.7953",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2246": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.2246",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p6430": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.6430",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p6008": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.6008",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p9884": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.9884",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p3581": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.3581",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p3673": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.3673",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7082": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.7082",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p0340": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.0340",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc0p9800": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "0.9800",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2283": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.2283",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4499": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.4499",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p7592": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.7592",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1113": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.1113",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p4426": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.4426",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5407": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.5407",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8500": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.8500",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p1421": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.1421",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc0p9890": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "0.9890",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p2627": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.2627",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b6vc1p4951": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.4951",
+            "tstop": "2.72u",
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p8402": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.8402",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2100": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.2100",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p5474": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.5474",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p5872": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.5872",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc1p9112": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "1.9112",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f100b5vc2p2117": {
+          "params": {
+            "fref": "12.5e6",
+            "nratio": "8",
+            "vpred": "2.2117",
+            "tstop": "2.72u",
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc1p5025": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vpred": "1.5025",
+            "tstop": "5.12u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc1p7949": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vpred": "1.7949",
+            "tstop": "5.12u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        },
+        "f050b4vc2p0566": {
+          "params": {
+            "fref": "6.25e6",
+            "nratio": "8",
+            "vpred": "2.0566",
+            "tstop": "5.12u",
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "cpb0_code": "0",
+            "cpb1_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0",
+            "sel0_code": "0",
+            "sel1_code": "0",
+            "sel2_code": "1",
+            "sel3_code": "0",
+            "sel4_code": "0",
+            "sel5_code": "0",
+            "p0_code": "0",
+            "p1_code": "0",
+            "p2_code": "0",
+            "p3_code": "0",
+            "p4_code": "0",
+            "p5_code": "0"
+          }
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "description": "typical / -40 C / 2.97 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 0.9845 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9845"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 3.30 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.2468 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2468"
+        ]
+      }
+    },
+    {
+      "description": "typical / -40 C / 3.63 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.4761 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4761"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.7999 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7999"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.1682 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1682"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.4994 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p4994"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.5657 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5657"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.8831 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8831"
+        ]
+      }
+    },
+    {
+      "description": "typical / 125 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.1820 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1820"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 2.97 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.1300 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p1300"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 3.30 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.3519 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p3519"
+        ]
+      }
+    },
+    {
+      "description": "ff / -40 C / 3.63 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.5478 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p5478"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 2.97 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.0078 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p0078"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 3.30 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.2146 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2146"
+        ]
+      }
+    },
+    {
+      "description": "ff / 27 C / 3.63 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.3942 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p3942"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.7308 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7308"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.0214 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p0214"
+        ]
+      }
+    },
+    {
+      "description": "ff / 125 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.2894 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ff"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2894"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.7953 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7953"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.2246 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2246"
+        ]
+      }
+    },
+    {
+      "description": "ss / -40 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.6430 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p6430"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.6008 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p6008"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.9884 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p9884"
+        ]
+      }
+    },
+    {
+      "description": "ss / 27 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.3581 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p3581"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.3673 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p3673"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.7082 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7082"
+        ]
+      }
+    },
+    {
+      "description": "ss / 125 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.0340 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "ss"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p0340"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 2.97 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 0.9800 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9800"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 3.30 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.2283 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2283"
+        ]
+      }
+    },
+    {
+      "description": "fs / -40 C / 3.63 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.4499 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4499"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.7592 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p7592"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.1113 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1113"
+        ]
+      }
+    },
+    {
+      "description": "fs / 27 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.4426 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p4426"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.5407 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5407"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.8500 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8500"
+        ]
+      }
+    },
+    {
+      "description": "fs / 125 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.1421 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "fs"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p1421"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 2.97 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 0.9890 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc0p9890"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 3.30 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.2627 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p2627"
+        ]
+      }
+    },
+    {
+      "description": "sf / -40 C / 3.63 V at f_out = 100 MHz, band 6 -- this corner's warm-start calibration, started at 1.4951 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        -40
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b6vc1p4951"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.8402 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p8402"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.2100 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2100"
+        ]
+      }
+    },
+    {
+      "description": "sf / 27 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.5474 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p5474"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 2.97 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.5872 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p5872"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 3.30 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 1.9112 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc1p9112"
+        ]
+      }
+    },
+    {
+      "description": "sf / 125 C / 3.63 V at f_out = 100 MHz, band 5 -- this corner's warm-start calibration, started at 2.2117 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "sf"
+      ],
+      "temperatures_c": [
+        125
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f100b5vc2p2117"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 2.97 V at f_out = 50 MHz, band 4 -- this corner's warm-start calibration, started at 1.5025 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "low"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc1p5025"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.30 V at f_out = 50 MHz, band 4 -- this corner's warm-start calibration, started at 1.7949 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc1p7949"
+        ]
+      }
+    },
+    {
+      "description": "typical / 27 C / 3.63 V at f_out = 50 MHz, band 4 -- this corner's warm-start calibration, started at 2.0566 V, the control voltage VCO record 20260731-175947-0a12e6c puts this corner's standalone ring at in this band. One block per point because the band and the start are per point; the 45 f100 blocks are exactly the mandated PVT matrix, the 3 f050 ones the power split's cells.",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "high"
+      ],
+      "axes": {
+        "op": [
+          "f050b4vc2p0566"
+        ]
+      }
+    }
+  ]
+}

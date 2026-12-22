@@ -228,13 +228,13 @@ def testbench_inventory(root: Path, part: str) -> dict:
             raise AttestError(f"sim/{e}: no committed tb_*.sp/.spice under testbench*/")
         if not list((root / "sim" / e / "records").glob("*.md")):
             raise AttestError(f"sim/{e}/records: no committed record")
-        has_manifest = any(f.name == "tb.json" for f in files)
+        runnable = [f.parent for f in files if f.name == "tb.json"]
         # Pin each manifest's declared reduction module (derived.module)
         # alongside the tb* files: it produces reported columns of the record,
         # including graded ones, so an edit to it must fail --check exactly
         # like a testbench edit does (issue #1021).  Resolution mirrors
         # sim/harness/testbench.py -- relative to the manifest's directory.
-        for f in [f for f in files if f.name == "tb.json"]:
+        for f in [f for f in files if f.name in ("tb.json", "tb_manifest.json")]:
             declared = (json.loads(f.read_bytes()).get("derived") or {}).get("module")
             if not declared:
                 continue
@@ -248,17 +248,22 @@ def testbench_inventory(root: Path, part: str) -> dict:
             if not mod.resolve().is_file():
                 raise AttestError(f"sim/{e}: derived.module {declared!r} does not exist")
             files.append(mod)
-        files = sorted(set(files))
+        if e == "supply-sensitivity":
+            # All three reduction modules import the shared grading criteria.
+            files.append(root / "sim" / e / "testbench" / "campaign.py")
+        paths = [str(f.relative_to(root)) for f in sorted(set(files))]
         runners = sorted(str(f.relative_to(root)) for d in tbdirs for f in d.glob("run*.sh"))
-        if has_manifest:
-            cold = f"python3 sim/run_corners.py {e}"
+        if runnable:
+            primary = root / "sim" / e / "testbench"
+            target = e if primary in runnable else str(runnable[0].relative_to(root / "sim"))
+            cold = f"python3 sim/run_corners.py {target}"
         elif runners:
             cold = runners[0]
         else:
             raise AttestError(f"sim/{e}: no tb.json manifest and no run*.sh driver")
         entries.append({
             "experiment": e,
-            "testbenches": [{"path": str(f.relative_to(root)), "content_hash": sha(f.read_bytes())} for f in files],
+            "testbenches": [{"path": rel, "content_hash": sha(read(root, rel))} for rel in paths],
             "cold_start": cold,
             "disclosed_in": "sim/CHARACTERIZATION.md",
         })

@@ -245,12 +245,15 @@ exceeds one agent step can hand its completed points from host to host
   scans the manifests in `manifests/artifacts/` for per-point entries under
   its own grid fingerprint, fetches them (`klt artifact get`), re-verifies
   each fetched object's sha256, and replays each point through the same
-  parser and qualification gate `--resume` uses. Only the points that were
-  never stored — or whose stored log fails to qualify, e.g. a stored
-  killed-deck log with the timeout banner, or an object that fails its
-  sha256 check — are simulated. A grid that does not match the fingerprint
+  parser and qualification gate `--resume` uses. For a log-only bench, only
+  the points that were never stored or whose stored log fails to qualify
+  (e.g. a stored killed-deck log with the timeout banner, or an object that
+  fails its sha256 check) are simulated. A grid that does not match the fingerprint
   adopts nothing: adoption is keyed on a proven-identical grid, never a
-  best-effort one. The progress output states the adopted vs. fresh split.
+  best-effort one. Benches declaring `raw_files` simulate afresh when using
+  cross-host adoption, since the per-point store carries only logs and
+  cannot establish that a waveform came from the same simulation. The
+  progress output states the adopted vs. fresh split when points are adopted.
 - **Disclosure.** The minted record carries an **Artifact-adopted points**
   bullet naming the adopted/fresh split, the fingerprint, and the earlier
   attempt(s) whose manifests supplied the points. Adopted points carry

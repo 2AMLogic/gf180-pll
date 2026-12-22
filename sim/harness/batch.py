@@ -1079,7 +1079,8 @@ class BatchBackend:
         # reads (#507).
         collected, download = self._collect(plan, rundir)
         log_path = collected / LOG_NAME
-        output = log_path.read_text() if log_path.is_file() else ""
+        log_bytes = log_path.read_bytes() if log_path.is_file() else None
+        output = (log_bytes or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         host_path = collected / HOST_NAME
         if host_path.is_file():
             host = host_path.read_text().strip() or host
@@ -1124,6 +1125,7 @@ class BatchBackend:
         if state in ("failed", "interrupted"):
             return DeckRun(
                 output=output,
+                log_bytes=log_bytes,
                 returncode=returncode if returncode else 1,
                 seconds=seconds,
                 host=host,
@@ -1135,6 +1137,7 @@ class BatchBackend:
             )
         return DeckRun(
             output=output,
+            log_bytes=log_bytes,
             returncode=returncode,
             seconds=seconds,
             host=host,

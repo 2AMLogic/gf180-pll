@@ -1,0 +1,267 @@
+{
+  "name": "supply-sensitivity-dynamic",
+  "description": "Supply step and ramp at the three legacy corners, each on all three hold profiles.",
+  "claim": "#14 criterion 3: lock through the supply step and ramp.",
+  "methodology": [
+    "Start from the nominal-rail voltage solved by testbench-vpre. Replay the frozen band codes and apply the rule-selected lock-detector trim.",
+    "Run the default hold and both settling escalations. Grade the longest hold per corner against the residual frequency bound on the low, high and end plateaus."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-13",
+    "vntol=1e-6"
+  ],
+  "netlist": "tb_supply_dyn_batch.sp",
+  "analyses": [
+    "tran {tstep} {tstop} 0 {tmax}",
+    "wrdata supply_transient_full.csv v(vctrl) v(lock) v(vdd) v(fb) v(ref)"
+  ],
+  "raw_measures": {
+    "phi01": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p1'  targ v(fb) val='v_lo/2' rise=1 td='p1'"
+    },
+    "phi02": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p2'  targ v(fb) val='v_lo/2' rise=1 td='p2'"
+    },
+    "phi03": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p3'  targ v(fb) val='v_lo/2' rise=1 td='p3'"
+    },
+    "phi04": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p4'  targ v(fb) val='v_lo/2' rise=1 td='p4'"
+    },
+    "phi05": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p5'  targ v(fb) val='v_lo/2' rise=1 td='p5'"
+    },
+    "phi06": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p6'  targ v(fb) val='v_lo/2' rise=1 td='p6'"
+    },
+    "phi07": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p7'  targ v(fb) val='v_lo/2' rise=1 td='p7'"
+    },
+    "phi08": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p8'  targ v(fb) val='v_lo/2' rise=1 td='p8'"
+    },
+    "phi09": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p9'  targ v(fb) val='v_lo/2' rise=1 td='p9'"
+    },
+    "phi10": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p10' targ v(fb) val='v_lo/2' rise=1 td='p10'"
+    },
+    "phi11": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p11' targ v(fb) val='v_lo/2' rise=1 td='p11'"
+    },
+    "phi12": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='v_lo/2' rise=1 td='p12' targ v(fb) val='v_lo/2' rise=1 td='p12'"
+    },
+    "ferr_lo": {
+      "analysis": "tran",
+      "expr": "param='-(phi02-phi01)/(p2-p1)'"
+    },
+    "ferr_hi": {
+      "analysis": "tran",
+      "expr": "param='-(phi08-phi07)/(p8-p7)'"
+    },
+    "ferr_end": {
+      "analysis": "tran",
+      "expr": "param='-(phi12-phi11)/(p12-p11)'"
+    },
+    "tclk_lo": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_lo/2' rise=1 td='p1'  targ v(clk) val='v_lo/2' rise=101 td='p1'"
+    },
+    "fout_lo": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_lo'"
+    },
+    "tclk_hi": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='p7'  targ v(clk) val='v_hi/2' rise=101 td='p7'"
+    },
+    "fout_hi": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_hi'"
+    },
+    "tclk_end": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_end/2' rise=1 td='p11' targ v(clk) val='v_end/2' rise=101 td='p11'"
+    },
+    "fout_end": {
+      "analysis": "tran",
+      "expr": "param='100/tclk_end'"
+    },
+    "tclk_s": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='t_step+t_edge' targ v(clk) val='v_hi/2' rise=21 td='t_step+t_edge'"
+    },
+    "fout_s": {
+      "analysis": "tran",
+      "expr": "param='20/tclk_s'"
+    },
+    "tclk_r": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='v_hi/2' rise=1 td='p9' targ v(clk) val='v_hi/2' rise=21 td='p9'"
+    },
+    "fout_r": {
+      "analysis": "tran",
+      "expr": "param='20/tclk_r'"
+    },
+    "vc_lo": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p1' to='p2'"
+    },
+    "vc_hi": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p7' to='p8'"
+    },
+    "vc_end": {
+      "analysis": "tran",
+      "expr": "avg v(vctrl) from='p11' to='p12'"
+    },
+    "vc_smax": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='t_step' to='p6'"
+    },
+    "vc_smin": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='t_step' to='p6'"
+    },
+    "vc_rmax": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='t_ramp' to='t_rend'"
+    },
+    "vc_rmin": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='t_ramp' to='t_rend'"
+    },
+    "vc_all_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='p1' to='tstop'"
+    },
+    "vc_all_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='p1' to='tstop'"
+    },
+    "lock_lo": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p1' to='p2'"
+    },
+    "lock_stp": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='t_step' to='p6'"
+    },
+    "lock_hi": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p7' to='p8'"
+    },
+    "lock_rmp": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='t_ramp' to='t_rend'"
+    },
+    "lock_end": {
+      "analysis": "tran",
+      "expr": "avg v(lock) from='p11' to='p12'"
+    },
+    "lock_min": {
+      "analysis": "tran",
+      "expr": "min v(lock) from='p1' to='tstop'"
+    },
+    "i_core_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p1' to='p2'"
+    },
+    "i_vco_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p1' to='p2'"
+    },
+    "i_div_lo": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p1' to='p2'"
+    },
+    "i_core_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p7' to='p8'"
+    },
+    "i_vco_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p7' to='p8'"
+    },
+    "i_div_hi": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p7' to='p8'"
+    },
+    "i_core_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvdd)    from='p11' to='p12'"
+    },
+    "i_vco_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvddvco) from='p11' to='p12'"
+    },
+    "i_div_end": {
+      "analysis": "tran",
+      "expr": "avg i(vvdddiv) from='p11' to='p12'"
+    }
+  },
+  "raw_files": {
+    "supply_transient_full.csv": {
+      "description": "Full transient reduced to the decimated supply waveform and reference-cycle phase trace.",
+      "columns": [
+        "t",
+        "vctrl",
+        "t_lock",
+        "lock",
+        "t_vdd",
+        "vdd",
+        "t_fb",
+        "fb",
+        "t_ref",
+        "ref"
+      ],
+      "retain": false
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "fout_lo_rel",
+      "fout_hi_rel",
+      "fout_end_rel",
+      "lock_last_avg",
+      "phi_last_ns",
+      "lock_reassert_s",
+      "n_trace_cycles"
+    ],
+    "tables": [
+      "supply_dynamic",
+      "supply_transient",
+      "phase_trace"
+    ]
+  }
+}

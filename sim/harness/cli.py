@@ -282,8 +282,9 @@ def build_parser() -> argparse.ArgumentParser:
         "retained raw files) with sim/lib/artifact-put.sh and commit only its "
         "manifest; each completed point's raw logs are also banked in the "
         "store as it finishes (keyed by the grid fingerprint), so a later run "
-        "on any host with an identical grid adopts them instead of "
-        "re-simulating. Fails closed -- before dispatching and before any "
+        "on any host with an identical log-only grid adopts them instead of "
+        "re-simulating. Points declaring raw files run afresh since the per-point "
+        "store lacks those files. Fails closed -- before dispatching and before any "
         "record is published -- when the broker is unreachable (needs "
         "$KLT_ARTIFACT_BROKER; ignored with --no-write)",
     )
@@ -490,27 +491,30 @@ def build_derived_tables(tb, results, join_args: list[str]) -> list:
         if not path.is_absolute():
             path = SIM_DIR / rel
         joins[alias] = derived_mod.read_join_csv(alias, path)
+    points, failed_points = [], []
+    for result in results:
+        point = result.point
+        succeeded = result.status == "ok"
+        measured = succeeded or (
+            result.status == "failed" and result.phases and result.phases[-1].measurement_failure_only
+        )
+        entry = derived_mod.PointView(
+            corner=point.corner.name,
+            corner_id=point.corner_id,
+            temp_c=point.temp_c,
+            vdd=point.vdd,
+            axes=point.axes,
+            params={**{str(k): str(v) for k, v in tb.params.items()}, **point.params},
+            measurements=dict(result.measurements) if measured else {},
+            raw_files=dict(result.raw_files) if succeeded else {},
+        )
+        (points if succeeded else failed_points).append(entry)
     view = derived_mod.RunView(
         experiment=tb.experiment,
         measure_names=tuple(tb.measure_names),
-        points=tuple(
-            derived_mod.PointView(
-                corner=r.point.corner.name,
-                corner_id=r.point.corner_id,
-                temp_c=r.point.temp_c,
-                vdd=r.point.vdd,
-                axes=r.point.axes,
-                params={
-                    **{str(k): str(v) for k, v in tb.params.items()},
-                    **r.point.params,
-                },
-                measurements=dict(r.measurements),
-                raw_files=dict(r.raw_files),
-            )
-            for r in results
-            if r.status == "ok"
-        ),
+        points=tuple(points),
         joins=joins,
+        failed_points=tuple(failed_points),
     )
     return derived_mod.derive_run_tables(spec, view)
 
@@ -793,9 +797,15 @@ def _adopt_stored_points(
     adoption -- a point resumed from local logs keeps that attribution
     rather than being demoted to an unattributed store fetch.
 
+    The per-point store carries logs only. A bench declaring raw files needs
+    the waveform evidence from the same simulation as its logs, which this
+    store cannot supply or authenticate. Dispatch those points afresh.
+
     Returns ``({corner_id: PointResult}, [source record ids])``; a point that
     does not qualify is simply absent from the dict and runs as usual.
     """
+    if tb.raw_files:
+        return {}, []
     stored, sources = artifacts_mod.lookup_stored_points(tb.experiment, fingerprint)
     adopted: dict[str, runner.PointResult] = {}
     if not stored:
