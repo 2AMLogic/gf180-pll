@@ -2,6 +2,53 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-22
+
+- **PR #822**: refactor: drop prose-grading scope/deferral rules from layout status-claims checker
+- **PR #819**: refactor(sim): share the period-jitter run-deck wrapper in legacy_provenance
+- **Issue #817** (closed): Consolidate four period-jitter run_deck() wrappers and duplicated FATAL patterns
+
+### 2026-10-21
+
+- **PR #813**: ci: pin setup-python to 3.13 so klayout installs from a wheel
+- **PR #809**: Bump Repo Skills 0.24.3 -> 0.24.7
+- **Issue #810** (closed): CI: headless checks job fails building klayout on Python 3.15 (python-version 3.x)
+
+### 2026-10-17
+
+- **PR #802**: refactor(sim): derive period-jitter MOS bundles from harness, share full_grid
+- **Issue #801** (closed): Remove duplicated MOS_BUNDLES/full_grid and dead SUPPLY_ALIAS in period-jitter generators
+
+### 2026-10-16
+
+- **PR #795**: Bump Repo Skills 0.24.1 -> 0.24.3
+- **PR #794**: docs(layout): bound pll_top area recovery levers; none reaches 0.30 mm2
+- **Issue #792** (closed): Bounded feasibility study: recover pll_top area toward the 0.30 mm^2 row (divider aspect ratio, planning spacings)
+
+### 2026-10-15
+
+- **PR #793**: docs(spec): hold the Area row at 0.30 mm² and record the assembled pll_top as unmet (DR-041)
+- **PR #787**: docs: state closed measurement issues as unowned, not open owners
+- **PR #784**: feat(sim): stage one shared simulator init file on local and batch backends
+- **Issue #786** (closed): CI red on main: docs cite issues #399/#437/#540 as open after they were closed
+- **Issue #758** (closed): Area row: assembled pll_top measures 0.4078 mm^2 against the 0.30 mm^2 row (x2.217 overhead) -- needs a decision record
+- **PR #783**: Bump Repo Skills 0.19.5 -> 0.24.1
+- **Issue #540** (closed): sim: run the two closed-loop cells DR-025 names against the ratified <= 1 ns Lock criterion
+- **Issue #437** (closed): sim/supply-sensitivity: full 45-point grid at the trimmed lock-detector window
+- **Issue #439** (closed): sim/lock-time: re-take the full 270-run PVT grid against the DR-014-trimmed lock detector
+- **Issue #399** (closed): Settled static phase at the 15 over-bound corners the 12 µs grid sampled on a decaying tail (DR-012 Decision 6)
+
+### 2026-10-14
+
+- **Issue #292** (closed): Layout: draw real per-block transistor-level layout for VCO, PFD/CP, divider-chain, lock-detector (#17's floorplan is planning-only)
+
+### 2026-10-11
+
+- **Issue #774** (closed): Dedupe claim-checker Python helpers copied across check scripts
+- **Issue #776** (closed): Consolidate duplicated h_wire, snap_um, via1_stack, tap_strip helpers into _canvas.py
+- **PR #775**: refactor: dedupe claim-checker Python helpers into lib/checklib
+- **PR #777**: refactor: consolidate h_wire, snap_um, via1_stack and tap_strip into _canvas.py
+
 ### 2026-10-10
 
 - **PR #770**: layout(pll_top): klt erc supply-island run on the assembled top level (Part of #127)
