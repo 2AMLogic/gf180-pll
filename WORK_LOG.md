@@ -9,6 +9,10 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #1203**: Bump Repo Skills 0.29.24 -> 0.29.29
+
 ### 2026-12-21
 
 - **PR #1208**: docs: refresh the roadmap to 2026-12-21
