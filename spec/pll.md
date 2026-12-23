@@ -1187,12 +1187,15 @@ against:
 | C1 | 4 × `cap_nmos_03v3_b` | 87 × 87 µm each | 120.8 pF | 107.1 … 133 pF |
 | C2 | 1 × `cap_mim_2f0_m4m5_noshield` (Metal4/Metal5, option B; DR-042, PR #796 merge `e04f9e84`) | 31.4 × 31.4 µm | 2.02 pF† | 1.81 … 2.22 pF† |
 
-† The C2 capacitance cells are the option-A (`cap_mim_2f0_m2m3_noshield`) baseline from DR-006 /
-`sim/devchar-passives/records/20260731-041345-833292f.md`, kept as the recorded baseline.
-DR-042 Decision 3.1 measured the option-B device against option A at the drawn size
-(`sim/devchar-passives/records/20261204-080655-79cf7a7.md`): `C2_B / C2_A` = 1.0 at all nine
-passive points and three biases, excess voltage coefficient zero. No number has been edited
-for option B; DR-042 stays `proposed` until the operator ratifies it.
+† The C2 capacitance cells are the option-A (`cap_mim_2f0_m2m3_noshield`) baseline from DR-006: the
+three-element loop-dynamics fit of the drawn filter at `Vctrl` = 1.8 V over 27 passive bundles × 3
+temperatures (`sim/loop-dynamics/records/20260731-202550-82af5a9.md`). The device-density baseline is
+`sim/devchar-passives/records/20260731-041345-833292f.md` (30 × 30 µm devices, fF/µm²; not the source
+of these two cells). DR-042 Decision 3.1 measured the option-B device against option A at the drawn
+size (`sim/devchar-passives/records/20261204-080655-79cf7a7.md`): `C2_B / C2_A` = 1.0 at all nine
+passive points and three biases, and no excess voltage coefficient. The latter is an identity of the
+model cards, neither of which applies a bias dependence, not a measured property of either device.
+No number has been edited for option B; DR-042 stays `proposed` until the operator ratifies it.
 
 `C1/C2 ≈ 60`, **not** DR-001's placeholder `C1/C2 = 10`, which does not clear
 45° of phase margin at the top of the reference range (DR-006 Decision 2).

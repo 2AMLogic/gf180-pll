@@ -194,6 +194,13 @@ tolerances fixed above before any option-B result existed.
      result at the drawn size. It says nothing about the Metal4/Metal5
      layout's parasitics, which remain the post-layout open item in
      Consequences.
+   - *No bias dependence is modelled.* In `sm141064_mim.ngspice` both
+     subcircuits instantiate a fixed `cap=c_c0` with temperature coefficients
+     only; the line that would apply the voltage coefficients `c_vcr1` and
+     `c_vcr2` is commented out. The excess voltage coefficient of 0 in item 1
+     is therefore an identity of the two cards, and the near-unity `cv_ratio`
+     behind it says nothing about how either fabricated device varies with
+     bias.
    - *Simulator attribution.* The baseline `20260731-202550-82af5a9` ran on
      ngspice-46. The host that minted the option-B record reported ngspice-47
      but ran no point itself: all 99 points executed off-host on the batch
@@ -246,6 +253,17 @@ gf180mcuD, and no deck was patched.
   (MIMTM.1–11), `DRC RESULT: SUCCESS (0 violations)`. The control
   discriminates — the same deck on the committed option-A GDS
   (`drc-variant-D-control-optionA/`) still reports `MIMTM.3` × 1.
+- **What that DRC verdict does not cover.** The evidence is the raw deck log
+  and report database; there is no rule-coverage report.
+  - *Not run:* the die-level density rules (tag `density`: DCF.1b, DCF.1d,
+    PL.8, M1.4–M5.4, MT30.7, MT.3), which the harness excludes on every run
+    (`layout/harness/drc.py`).
+  - *No geometric rule:* of the drawn marker layers, `mim_l_mk` (117/10) gets
+    only the off-grid and angle checks. The metal1 and metal2 text layers
+    (34/10, 36/10) are labels.
+  - *Not established:* the log lists the rules executed, not whether each had
+    geometry to act on, so a rule whose input layers are empty here passes
+    vacuously.
 - **Stock variant-D LVS: match.** `lvs-variant-D/`:
   `Congratulations! Netlists match.` on the reference as PR #796 wrote it,
   once its MIM card names the class the runset extracts, `cap_mim_2f0fF`.
