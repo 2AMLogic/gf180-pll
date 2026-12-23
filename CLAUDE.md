@@ -40,11 +40,17 @@ Canary block: an integer-N ring-oscillator PLL on gf180mcu. Apache-2.0.
   (Belongs upstream in `rjwalters/loom`'s `curator.md`; it lives here because
   both local copies of that file are installer-managed and get overwritten.)
 
+## Direction
+
+Where this project is going, and what is next, is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Read it before proposing or planning work. `WORK_PLAN.md` is a generated
+snapshot of the tracker, not direction.
+
 <!-- BEGIN LOOM ORCHESTRATION -->
 This repository uses [Loom](https://github.com/rjwalters/loom) for AI-powered development orchestration — see the Loom repository for the full guide (roles, labels, worktrees, configuration). When installed, Loom also writes a locally-substituted copy of that guide to `.loom/CLAUDE.md`.
 <!-- END LOOM ORCHESTRATION -->
 <!-- BEGIN REPO-SKILLS -->
-This repository has [Repo Skills](https://github.com/2AMLogic/repo) v0.27.8 installed —
+This repository has [Repo Skills](https://github.com/2AMLogic/repo) v0.29.29 installed —
 general repository hygiene and environment commands invoked as `/repo:<command>`. Run
 `/repo:help` for the command list, or see `.claude/skills/repo/SKILL.md` for the full
 guide. Hygiene commands apply safe, reversible fixes by default and report each
