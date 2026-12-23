@@ -9,6 +9,12 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-23
+
+- **PR #1033**: ci: move the labeled trigger out of ci.yml so label adds never re-run checks
+- **Issue #1015** (closed): ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone
+- **Issue #1211** (closed): sim: loop-dynamics record 20261204-081022-9193341 misstates the option-A control's executing simulator
+
 ### 2026-12-22
 
 - **PR #1203**: Bump Repo Skills 0.29.24 -> 0.29.29
@@ -449,9 +455,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **PR #840**: ci(signoff): pin klayout-tools 0.8.0 and regenerate ERC and tier reports
 - **Issue #839** (closed): Bump klayout-tools pin 0.6.0 → 0.8.0
 - **PR #837**: layout(vco): join vtoi_core's second VDD_VCO tap band to the supply on metal
-
-### 2026-10-23
-
-- **PR #791**: feat(sim): pin open_pdks and refuse PDK trees at another revision
-- **Issue #789** (closed): Re-pin PDK to open_pdks f6eeac7 via ciel: code, CI, docs, hash-checked search
 
