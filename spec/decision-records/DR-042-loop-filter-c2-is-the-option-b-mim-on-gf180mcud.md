@@ -4,7 +4,7 @@
 - **Date**: 2026-10-17; revised 2026-12-19
 - **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753. The operator's ruling `r5-q43` (2026-11-04, #753) authorized the measurement campaign and its batch-fleet spend; the operator's ruling `d19-w3-f17` (2026-12-19, #753) accepted the off-pin Decision 4 run as recorded and returned this record for ratification. Ratification is the operator's approval of the PR that carries the 2026-12-19 revision.
 - **Supersedes (in part)**: DR-006 Decision 1, **the C2 device only**. DR-006 stays ratified and is not edited; everything in it other than the C2 device row is unchanged (see Decision 2).
-- **Evidence consumed**: `sim/devchar-passives/records/20260731-041345-833292f.md` and `sim/loop-dynamics/records/20260731-202550-82af5a9.md` (the option-A baseline); `layout/evidence/loop-filter-layout/PROOF.md` (#748; the recorded variant-D `MIMTM.3` violation and variant-D LVS mismatch that motivated this record). Added at the 2026-12-19 revision: `sim/devchar-passives/records/20261204-080655-79cf7a7.md` (Decision 3.1, clean tree); `sim/loop-dynamics/records/20261204-081022-9193341.md` (Decision 3.2); `sim/loop-dynamics/records/20261111-092132-343bafa.md` (the option-A harness control on ngspice-46); `layout/evidence/loop-filter-optionB-variantD/PROOF.md` (Decision 4, PR #1157); the rulings `r5-q43` and `d19-w3-f17`, and the campaign's pre-launch estimate and post-run cost record, all on #753.
+- **Evidence consumed**: `sim/devchar-passives/records/20260731-041345-833292f.md` and `sim/loop-dynamics/records/20260731-202550-82af5a9.md` (the option-A baseline); `layout/evidence/loop-filter-layout/PROOF.md` (#748; the recorded variant-D `MIMTM.3` violation and variant-D LVS mismatch that motivated this record). Added at the 2026-12-19 revision: `sim/devchar-passives/records/20261204-080655-79cf7a7.md` (Decision 3.1, clean tree); `sim/loop-dynamics/records/20261204-081022-9193341.md` (Decision 3.2); `sim/loop-dynamics/records/20261111-092132-343bafa.md` (the option-A harness control on ngspice-46, attributed by its `executing-simulator-provenance.csv`); `layout/evidence/loop-filter-optionB-variantD/PROOF.md` (Decision 4, PR #1157); the rulings `r5-q43` and `d19-w3-f17`, and the campaign's pre-launch estimate and post-run cost record, all on #753.
 
 ## Context
 
@@ -203,9 +203,15 @@ tolerances fixed above before any option-B result existed.
      simulator differences, and against the option-A harness control
      `20261111-092132-343bafa`, which ran all 99 jobs on ngspice-46 through
      the same harness — with 0 cells outside under both and the same 0.005°
-     and 0.0004 % maxima. Which simulator executed the option-B points is not
-     established by the record, and no split of the residual between device
-     and simulator is claimed here.
+     and 0.0004 % maxima. The control's attribution does not come from its
+     record, whose provenance block also reads `Executing simulator:
+     unattributed (99)`. It comes from
+     [`executing-simulator-provenance.csv`](../../sim/loop-dynamics/corners/20261111-092132-343bafa/executing-simulator-provenance.csv),
+     recovered afterwards from the archived batch job outputs: ngspice-46 for
+     each of the 99 jobs, each job's log matching the committed log by
+     SHA-256. Which simulator executed the option-B points is not established
+     by the record, and no split of the residual between device and simulator
+     is claimed here.
    - *Small-signal, nominal skew.* Item 2 is a corner-matrix result with the
      statistical switches off; it is not a Monte Carlo, and it carries no
      layout.
