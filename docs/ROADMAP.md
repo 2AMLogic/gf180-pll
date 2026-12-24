@@ -75,10 +75,11 @@ This page says what comes next and why. It does not restate status: the machine 
 
 1. **Close out the option-B C2 (#753).** Stage one (stock variant-D DRC and LVS with the
    opened-link control) and stage two (the `devchar-passives` comparison and the `loop-dynamics`
-   grid, all 140 cells inside DR-042 Decision 3.2) are recorded on `main`. What is left is
-   ratification: PR #1201 carries DR-042's dated evidence revision and was open as of
-   `82990262`. *Done when* DR-042 is ratified or sent back. Everything in layout signoff waits on
-   this.
+   grid, all 140 cells inside DR-042 Decision 3.2) are recorded on `main`. The operator's ruling
+   of 2026-12-19 accepted the off-pin (KLayout 0.30.12) physical-verification run as recorded and
+   returned DR-042 for ratification. What is left is ratification: PR #1201 carries DR-042's
+   dated evidence revision and was open as of `82990262`. *Done when* DR-042 is ratified or sent
+   back. Everything in layout signoff waits on this.
 2. **Finish re-qualification under `f6eeac7` (#826, #828).** Owed per the ledgers: under #826 the
    six `vco-tuning-range` Monte Carlo records and the three `mc-cp-mismatch` records (PR #1074,
    open as of `82990262`); under #828 `supply-sensitivity` (PR #1207, open as of `82990262`,
