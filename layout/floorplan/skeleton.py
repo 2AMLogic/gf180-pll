@@ -522,7 +522,6 @@ DIVIDER_LOCK = Block(
 # it is now failing by less: the divider chain on its own finally fits inside
 # the 0.15 mm^2 whole-chip target, which is necessary but not sufficient for
 # the chip to.
-DIVIDER_LOCK_AREA_UM2 = DIVIDER_LOCK.w * DIVIDER_LOCK.h
 
 #: ``spec/pll.md#area``'s whole-block target, **amended by DR-016 (issue #456)**
 #: from the draft 150,000 um^2 on the measured post-lever total. Every "0.15
@@ -586,7 +585,6 @@ C2_CAP = Block(
 # into its own frame, so the two views cannot drift apart. Exactly one marker
 # pair exists now -- ring.py's own copy is suppressed when it is built as part
 # of the block (``ring.build(draw_decap=False)``).
-DECAP_DEVICE_UM = 50.0
 VCO_DECAP_0, VCO_DECAP_1 = (
     _from_vco_block(f"vco.decap{i}", box) for i, box in enumerate(vco_block.decap_boxes_um())
 )

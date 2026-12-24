@@ -251,7 +251,6 @@ SD_OVERHANG_UM = 1.0  # DF.6_LV=0.24 min; sized so the S/D Metal1 pad clears the
 # gate's own Metal1 contact-tab pad by >= M1.2a's 0.23 min with headroom
 # (also carries CO.7+contact+CO.4 = 0.15+0.22+0.07 = 0.44)
 COMP_GAP_UM = 0.6  # DF.3a_LV=0.28 min, between two separate transistors' comp islands
-POLY_FIELD_GAP_UM = 0.5  # PL.3a/PL.5a/PL.5b=0.1-0.24 min, between unrelated poly shapes
 POLY_ENDCAP_UM = 0.3  # PL.4_LV=0.22 min
 GATE_TAB_W_UM = 0.4
 GATE_TAB_H_UM = 0.4
@@ -262,11 +261,9 @@ CONTACT_ROW_MARGIN_UM = 0.1  # inset from the terminal's outer comp edge
 IMPLANT_MARGIN_UM = 0.3  # NP.5a/PP.5a=0.23, NP.5b/PP.5b=0.16 min
 NWELL_MARGIN_UM = 0.5  # DF.4c_LV=0.43 min (PMOS comp -> nwell edge)
 NWELL_TAP_MARGIN_UM = 0.3  # DF.4d_LV=0.12 min (ntap -> nwell edge)
-NWELL_TO_NWELL_GAP_UM = 1.6  # NW.2b_LV=1.4 min (unconnected); safe regardless of net merge
 NWELL_TO_SUBSTRATE_GAP_UM = 1.0  # DF.16_LV/DF.17_LV=0.43/0.12 min, nwell edge to unrelated comp
 METAL1_PAD_MARGIN_UM = 0.12  # metal1 pad grown around a contact/contact-row
 METAL1_WIRE_WIDTH_UM = 0.32  # > M1.1's 0.23 min
-METAL1_WIRE_GAP_UM = 0.4  # > M1.2a's 0.23 min, between independently-routed tracks
 TAP_STRIP_LEN_UM = 0.6  # >= NP.1/PP.1's 0.4 um implant-width floor after margin removal
 
 

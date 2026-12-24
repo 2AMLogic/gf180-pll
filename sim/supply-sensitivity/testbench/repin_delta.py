@@ -461,13 +461,6 @@ def window_summary(rows: list[dict]) -> dict:
     }
 
 
-def _frozen_headers(record: str = FROZEN) -> dict[str, str]:
-    out = {}
-    for log in sorted(EXP.joinpath("corners", record).glob("f*_*.log")):
-        out[log.stem] = _header_params(log)["vctrl0"]
-    return out
-
-
 def absolute_values(rows: dict[tuple, dict], measure: str) -> list[float]:
     return [abs(value) for row in rows.values() if (value := _num(row.get(measure))) is not None]
 
