@@ -155,7 +155,8 @@ layout/
     loop-filter-layout/      loop_filter GDS, DRC (variants D and A) + LVS attempts, connectivity (issue #748);
                              NOT DRC-clean on variant D (1 x MIMTM.3) and not LVS-matched -- see PROOF.md.
                              Drawn with DR-006's option-A C2 (historical, reproduced with --mim-option A);
-                             DR-042 (proposed) moves C2 to the option-B MIM
+                             DR-042 (ratified 2026-12-24, PR #1201) moves C2 to the option-B MIM;
+                             that ratification is not signoff
     loop-filter-optionB-variantD/
                              the option-B loop filter (the generator's default) on the stock variant-D decks
                              (issue #753, DR-042 Decision 4): DRC clean, 0 violations (the option-A file still

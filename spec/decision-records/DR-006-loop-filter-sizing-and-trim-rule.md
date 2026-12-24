@@ -1,6 +1,7 @@
 # DR-006: Loop filter component values and the Icp-trim-vs-f_ref rule
 
 - **Status**: ratified (2026-09-08, #1; grandfathered by the operator ruling of 2026-10-02 on #446 — see `spec/README.md`)
+- **Superseded in part by**: [DR-042](DR-042-loop-filter-c2-is-the-option-b-mim-on-gf180mcud.md) (ratified 2026-12-24, PR #1201) — Decision 1's C2 device row only: C2 is now `cap_mim_2f0_m4m5_noshield` (MIM option B, Metal4/Metal5) at the same 31.4 × 31.4 µm; nothing else in this record changes and its body is not rewritten.
 - **Date**: 2026-07-31
 - **Decided by**: Builder agent, issue #10
 - **Refines**: DR-001 Decision 1 (loop type / fixed passive filter). This

@@ -1,9 +1,9 @@
 # DR-042: Loop-filter C2 becomes the option-B MIM (`cap_mim_2f0_m4m5_noshield`) on gf180mcuD
 
-- **Status**: proposed — ratified only by operator approval of the PR that carries it (the two-key ceremony in `spec/README.md`). Until then `design/` carries the change as *prepared*, not as ratified spec. **Revised 2026-12-19** with the measured Decision 3 and Decision 4 evidence and submitted for that approval (operator ruling `d19-w3-f17`, recorded on #753); the revision leaves Decision 1, Decision 2 and the Decision 3 tolerances as written.
-- **Date**: 2026-10-17; revised 2026-12-19
-- **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753. The operator's ruling `r5-q43` (2026-11-04, #753) authorized the measurement campaign and its batch-fleet spend; the operator's ruling `d19-w3-f17` (2026-12-19, #753) accepted the off-pin Decision 4 run as recorded and returned this record for ratification. Ratification is the operator's approval of the PR that carries the 2026-12-19 revision.
-- **Supersedes (in part)**: DR-006 Decision 1, **the C2 device only**. DR-006 stays ratified and is not edited; everything in it other than the C2 device row is unchanged (see Decision 2).
+- **Status**: ratified (2026-12-24, PR #1201) — by the two reviewer keys, not by an operator approval: the EE key returned `approve` and the market key `adequate-for-catalog` on head `0f5cb032`, and the PR merged as `dce6541f` with no operator sign-off (Consequences). Design and sim work may rely on Decisions 1–5. **Revised 2026-12-19** with the measured Decision 3 and Decision 4 evidence (operator ruling `d19-w3-f17`, recorded on #753); the revision leaves Decision 1, Decision 2 and the Decision 3 tolerances as written. **Ratified is not signed off**: post-layout equivalence is unmeasured, the assembled `pll_top` still holds the option-A filter, and the Decision 4 DRC/LVS verdicts are still off the KLayout pin (Decision 5).
+- **Date**: 2026-10-17; revised 2026-12-19; ratified 2026-12-24
+- **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753. The operator's ruling `r5-q43` (2026-11-04, #753) authorized the measurement campaign and its batch-fleet spend; the operator's ruling `d19-w3-f17` (2026-12-19, #753) accepted the off-pin Decision 4 run as recorded and returned this record for ratification. The record was ratified on 2026-12-24 by the two reviewer keys on PR #1201, with no operator approval.
+- **Supersedes (in part)**: DR-006 Decision 1, **the C2 device only**. DR-006 stays ratified and its body is not rewritten; everything in it other than the C2 device row is unchanged (see Decision 2). Its header carries a one-line pointer to this record.
 - **Evidence consumed**: `sim/devchar-passives/records/20260731-041345-833292f.md` and `sim/loop-dynamics/records/20260731-202550-82af5a9.md` (the option-A baseline); `layout/evidence/loop-filter-layout/PROOF.md` (#748; the recorded variant-D `MIMTM.3` violation and variant-D LVS mismatch that motivated this record). Added at the 2026-12-19 revision: `sim/devchar-passives/records/20261204-080655-79cf7a7.md` (Decision 3.1, clean tree); `sim/loop-dynamics/records/20261204-081022-9193341.md` (Decision 3.2); `sim/loop-dynamics/records/20261111-092132-343bafa.md` (the option-A harness control on ngspice-46, attributed by its `executing-simulator-provenance.csv`); `layout/evidence/loop-filter-optionB-variantD/PROOF.md` (Decision 4, PR #1157); the rulings `r5-q43` and `d19-w3-f17`, and the campaign's pre-launch estimate and post-run cost record, all on #753.
 
 ## Context
@@ -35,6 +35,14 @@ taken, so no spec row moves. Ruling `d19-w3-f17` accepted the Decision 4 run
 as recorded and returned this record for ratification. The revision is
 written as dated *Measured* blocks under Decisions 3 and 4 and a second dated
 column in Decision 5's table; the original text stays readable beside them.
+
+**Ratification of 2026-12-24.** PR #1201 carried the 2026-12-19 revision. The
+EE and market reviewer keys both passed its head `0f5cb032`, and it merged as
+`dce6541f` with no operator sign-off. Decisions 1–5 are binding from that
+date. Ratification settles the device choice this record makes and nothing
+else: it is not signoff (Decision 5), the assembled `pll_top` still holds the
+option-A filter (Consequences), the Decision 4 verdicts are still off the
+KLayout pin, and post-layout equivalence is still unmeasured.
 
 ## Decision
 
@@ -194,6 +202,15 @@ tolerances fixed above before any option-B result existed.
      result at the drawn size. It says nothing about the Metal4/Metal5
      layout's parasitics, which remain the post-layout open item in
      Consequences.
+   - *Item 2 is a regression check, not loop-level equivalence.* *(Added
+     2026-12-24, on the EE key's review of PR #1201; no decision or tolerance
+     changes.)* Item 2 runs on the same two cards, so renaming the instance
+     cannot move the loop: its 0 of 140 cells and its 0.005° / 0.0004 %
+     maxima carry no device information, any more than item 1's ratio does.
+     What it establishes is that the swap is inert — the committed option-B
+     export, the `loop-dynamics` manifest and the grading chain run clean on
+     the option-B name and reproduce the option-A baseline. It does not
+     establish that the two devices are equivalent in the loop.
    - *No bias dependence is modelled.* In `sm141064_mim.ngspice` both
      subcircuits instantiate a fixed `cap=c_c0` with temperature coefficients
      only; the line that would apply the voltage coefficients `c_vcr1` and
@@ -305,8 +322,11 @@ still does not claim the third:
 | State | Status at the original record (2026-10-17) | Status at the 2026-12-19 revision |
 |---|---|---|
 | **Preparation** — this record, the schematic and regenerated netlist (`design/loop_filter.sch`, `design/netlist/loop_filter.spice`, `design/netlist/pll_top.spice`), the option-B drawing in the layout generator and its connectivity checks | done in the PR carrying this record | done (PR #796); unchanged |
-| **Measured validation** — Decision 3 (model/PVT, loop dynamics) and Decision 4 (unmodified variant-D DRC/LVS) | **pending**; no option-B measurement exists | **measured.** Decision 3.1 and 3.2 met at every point and cell (records `20261204-080655-79cf7a7`, `20261204-081022-9193341`), with the limitations stated under Decision 3. Decision 4: DRC clean, LVS match, every control mismatches (`layout/evidence/loop-filter-optionB-variantD/`), on KLayout 0.30.12 — accepted off the pin by ruling `d19-w3-f17`, **not** reproduced on 0.28.16 |
+| **Measured validation** — Decision 3 (model/PVT, loop dynamics) and Decision 4 (unmodified variant-D DRC/LVS) | **pending**; no option-B measurement exists | **measured.** Decision 3.1 and 3.2 met at every point and cell (records `20261204-080655-79cf7a7`, `20261204-081022-9193341`), with the limitations stated under Decision 3. Decision 4: DRC clean, LVS match, every control mismatches (`layout/evidence/loop-filter-optionB-variantD/`), on KLayout 0.30.12 — accepted off the pin by ruling `d19-w3-f17`, **not** reproduced on 0.28.16 — and so **not citable as DRC-clean or LVS-clean evidence (T1 items 3 and 4) until it is** *(added 2026-12-24, on the EE key's review of PR #1201)* |
 | **Signoff / equivalence claim** — the substitution accepted as electrically and physically equivalent | **pending**; not claimed anywhere | **pending; still not claimed.** Post-layout equivalence is unmeasured, and the assembled `pll_top` still contains the option-A filter (Consequences) |
+
+*Ratification on 2026-12-24 (PR #1201) moved no row of this table.* It made
+Decisions 1–5 binding; the third row is still not claimed.
 
 ## Alternatives considered
 
@@ -345,8 +365,10 @@ still does not claim the third:
   names the option-B device). Re-assembling `pll_top` with the Metal4/Metal5
   loop filter, and the top-level routing and verification that implies, is
   follow-up work; the area row's status (DR-041) is not affected by this record.
-  *(Still open at the 2026-12-19 revision; it is the step before the formal
-  top-level DRC/LVS reports of #149 and the extracted re-run of #18.)*
+  *(Still open at the 2026-12-19 revision and at ratification on 2026-12-24;
+  it is the step before the formal top-level DRC/LVS reports of #149 and the
+  extracted re-run of #18, and it needs its own scoped authorization — #753
+  stays open for it.)*
 - **A Metal4/Metal5 plate pair changes the parasitics on `VCTRL`** (different
   dielectric stack and plate-to-substrate geometry). Like DR-006, this record
   is schematic-level for the filter's own parasitics; post-layout simulation
@@ -360,8 +382,8 @@ still does not claim the third:
   schematic, both committed netlists, the device table and the GDS still say
   `cap_mim_2f0_m4m5_noshield`, and `layout/tests/test_loop_filter_layout.py`
   still pins them to it.
-- If ratified, the DR-006 header gains a one-line pointer to this record; the
-  body of DR-006 is not rewritten.
+- The DR-006 header carries a one-line pointer to this record *(added
+  2026-12-24, on ratification)*; the body of DR-006 is not rewritten.
 - **The `spec/pll.md` as-built filter table C2 row is changed by this record.**
   It names `cap_mim_2f0_m4m5_noshield` (follow-up correction in PR #796, merge
   commit `e04f9e84`); its capacitance cells remain the option-A baseline from
@@ -373,16 +395,31 @@ still does not claim the third:
 - **Open item: post-layout equivalence evidence.** Decision 3.1's schematic-level
   `C2_B / C2_A` is 1.0 by construction (same nominal density, textually identical
   model card) — and measured 1.0 on 2026-12-19 — so it cannot show equivalence.
-  Equivalence needs post-layout evidence, now that the Metal4/Metal5 layout
-  exists standalone; the assembled `pll_top` does not yet contain it. This is
-  open; it does not reopen or relax any ratified tolerance.
+  Decision 3.2's loop-dynamics comparison is the same kind of check: it runs
+  on the same two cards (Decision 3, item 3). Equivalence needs post-layout
+  evidence, now that the Metal4/Metal5 layout exists standalone; the assembled
+  `pll_top` does not yet contain it. This is open; it does not reopen or
+  relax any ratified tolerance.
 - **The Decision 4 verdicts rest on an off-pin engine.** They were taken on
   KLayout 0.30.12 because no 0.28.16 binary exists on the capturing host, and
   ruling `d19-w3-f17` accepts them on that basis. The acceptance is of this
   run as documented; `KNOWN_GOOD_KLAYOUT_VERSION` is unchanged, and the
   verdicts are not reproduced on the pin.
-- **Ratification is the operator's, and it is outstanding.** Ruling `r5-q43`
-  authorized measurements and ruling `d19-w3-f17` returned this record for
-  ratification; neither ratified it. Under `spec/README.md` the operator's
-  approval of the PR that carries the 2026-12-19 revision is the ratifying
-  act. Until it is given, the record is not binding.
+- **Ratification (2026-12-24): by the two reviewer keys, not by the operator.**
+  Ruling `r5-q43` authorized measurements and ruling `d19-w3-f17` returned
+  this record for ratification; neither ratified it. PR #1201 carried the
+  2026-12-19 revision. Its head `0f5cb032` passed the EE key (`approve`) and
+  the market key (`adequate-for-catalog`) on 2026-12-24, the Champion recorded
+  the ratification on that PR, and it merged as `dce6541f` with no operator
+  sign-off. The operator's control is the post-merge veto
+  (`.loom/docs/ratification-lane.md`, "The post-merge veto"): 24 hours from
+  the merge, to 2026-12-25T15:28:39Z. This record was stamped on 2026-12-24,
+  inside that window, with no veto on `main`.
+  - *This is not how `spec/README.md` describes ratification.* That page
+    still names the operator's approval of the PR as the ratifying act. This
+    record states what happened to it and does not change that rule, which is
+    the operator's to amend.
+  - *What ratification did not do.* It decided the C2 device. It did not
+    measure post-layout equivalence, assemble the option-B filter into
+    `pll_top`, reproduce the Decision 4 verdicts on the pinned KLayout, or
+    sign anything off (Decision 5).
