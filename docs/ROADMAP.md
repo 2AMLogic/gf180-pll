@@ -29,12 +29,13 @@ This page says what comes next and why. It does not restate status: the machine 
 ## Where it stands
 
 - **Spec.** `spec/pll.md` is ratified with amendments; Lock time (row 9) and Lock detector (row 16)
-  are carved out and unratified. By their `Status` lines, 38 of the 44 decision records are
-  `proposed`, not ratified. This page names seven of the most recent, a selection and not the
-  full list: DR-037 (supply budget), DR-038 (output-band ceiling), DR-040 (simulator init file),
-  DR-041 (area row held, miss recorded), DR-042 (loop-filter C2 device), DR-043 (LVS `--combine`)
-  and DR-044 (reference-spur bound held, 200 MHz miss recorded). DR-039 and the 30 older
-  `proposed` records wait on ratification too.
+  are carved out and unratified. By their `Status` lines, 37 of the 44 decision records are
+  `proposed`, not ratified; DR-042 (loop-filter C2 device) was ratified on 2026-12-24 (PR #1201,
+  merged as `dce6541f`). This page names six of the most recent still `proposed`, a selection and
+  not the full list: DR-037 (supply budget), DR-038 (output-band ceiling), DR-040 (simulator init
+  file), DR-041 (area row held, miss recorded), DR-043 (LVS `--combine`) and DR-044
+  (reference-spur bound held, 200 MHz miss recorded). DR-039 and the 30 older `proposed` records
+  wait on ratification too.
 - **Simulation.** 144 evidence records across 29 campaigns (`sim/STATUS.md`). Closed-loop lock is
   not shown across PVT: `lock-time` passes 21/135 cold-start rows, `output-range` 0/45. Period
   jitter: deterministic part inside the 1.0 % line at 45/45 corners at both 150 MHz and 200 MHz,
@@ -77,9 +78,14 @@ This page says what comes next and why. It does not restate status: the machine 
    opened-link control) and stage two (the `devchar-passives` comparison and the `loop-dynamics`
    grid, all 140 cells inside DR-042 Decision 3.2) are recorded on `main`. The operator's ruling
    of 2026-12-19 accepted the off-pin (KLayout 0.30.12) physical-verification run as recorded and
-   returned DR-042 for ratification. What is left is ratification: PR #1201 carries DR-042's
-   dated evidence revision and was open as of `82990262`. *Done when* DR-042 is ratified or sent
-   back. Everything in layout signoff waits on this.
+   returned DR-042 for ratification; DR-042 was ratified on 2026-12-24 by the two reviewer keys
+   (PR #1201, merged as `dce6541f`, with no operator sign-off). Ratification decided the device
+   and is not signoff: the assembled `pll_top` still holds the option-A filter, post-layout
+   equivalence is unmeasured, and the DRC/LVS verdicts are still off the KLayout pin. What is
+   left is the option-B `pll_top` reassembly with formal DRC and LVS (#149, #987) and post-layout
+   equivalence (#18), and each needs its own scoped authorization, as #753's hold note asks.
+   *Done when* the formal DRC and LVS reports are committed and post-layout equivalence is
+   recorded. Everything in layout signoff waits on that authorization.
 2. **Finish re-qualification under `f6eeac7` (#826, #828).** Owed per the ledgers: under #826 the
    six `vco-tuning-range` Monte Carlo records and the three `mc-cp-mismatch` records (PR #1074,
    open as of `82990262`); under #828 `supply-sensitivity` (PR #1207, open as of `82990262`,
@@ -100,9 +106,10 @@ This page says what comes next and why. It does not restate status: the machine 
 - **Cite the re-qualified records (#829), then item 8 (#843), then close #790 and #788** — after
   Now 2.
 - **Reassemble `pll_top` on the option-B loop filter, then formal DRC and LVS (#149, #987)** —
-  after DR-042 is ratified, and after the scoped authorization #753's hold note asks for. PR #981
-  holds the first top-level LVS run (a mismatch, fully decomposed); #987 is its successor run on
-  the `f6eeac7` invocation. Done when both reports are committed and items 3 and 4 can be cited.
+  DR-042 was ratified on 2026-12-24, so this waits on the scoped authorization #753's hold note
+  asks for. PR #981 holds the first top-level LVS run (a mismatch, fully decomposed); #987 is
+  its successor run on the `f6eeac7` invocation. Done when both reports are committed and items 3
+  and 4 can be cited.
 - **Post-layout extracted re-run of the verification suite (#18)** — after #149. Done when
   extracted-netlist records sit beside their schematic baselines with deltas stated (item 7).
 - **Item 11 pairing.** A `klt lvs` envelope for `divider_chain` (no issue yet), the block-level
@@ -141,19 +148,19 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Blocked and waiting
 
-- **Ratification pending (operator, two-key process in `spec/README.md`):** 38 of the 44
-  decision records were `proposed` as of `82990262`. The seven named under "Where it stands"
-  (DR-037, DR-038, DR-040, DR-041, DR-042, DR-043 and DR-044) are a selection, not the full
-  list. #986, open as of `82990262`, is the reminder to refresh DR-038's evidence transcript in
-  its ratification commit.
+- **Ratification pending (operator, two-key process in `spec/README.md`):** 37 of the 44
+  decision records are `proposed`; DR-042 left the list when PR #1201 merged as `dce6541f` on
+  2026-12-24. The six named under "Where it stands" (DR-037, DR-038, DR-040, DR-041, DR-043 and
+  DR-044) are a selection, not the full list. #986, open as of `82990262`, is the reminder to
+  refresh DR-038's evidence transcript in its ratification commit.
 - **`mc-cp-mismatch` harness migration (#879):** deferred behind the seeded-validation gate,
   which `output-range`'s NO-GO record did not clear (decision recorded on #879 on 2026-12-09,
   reversible by the operator).
 - **Batch-versus-pinned simulator divergence (#549):** parked `loom:blocked` as of `82990262`;
   the park reason is on the issue.
-- **Held pull requests, open as of `82990262`:** #1201 (DR-042 ratification), #1205 and #1074
-  (operator disposition), #1207 (changes requested), #981 (changes requested; top-level LVS),
-  #1033 (merge-risk hold, listed in #270).
+- **Held pull requests, open as of `82990262`:** #1205 and #1074 (operator disposition), #1207
+  (changes requested), #981 (changes requested; top-level LVS), #1033 (merge-risk hold, listed
+  in #270). #1201 (DR-042 ratification) left the list: it merged as `dce6541f` on 2026-12-24.
 
 ## Not planned
 
@@ -164,9 +171,9 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Open direction questions
 
-1. Once DR-042 is ratified, is the option-B `pll_top` reassembly with formal DRC and LVS (#149,
-   #987) and the post-layout re-run (#18) authorized as the next layout work, as #753's hold note
-   asks?
+1. DR-042 was ratified on 2026-12-24 (PR #1201). Is the option-B `pll_top` reassembly with
+   formal DRC and LVS (#149, #987) and the post-layout re-run (#18) authorized as the next layout
+   work, as #753's hold note asks?
 2. Closed-loop lock is not shown across PVT (`lock-time` 21/135 cold-start rows, `output-range`
    0/45) and no open issue owns the measurements left behind when #399, #437 and #540 closed.
    Should they be refiled, with what scope, and before or after layout signoff?
