@@ -34,11 +34,6 @@ except ImportError:  # "layout/" itself (harness's own package root) is not
 
 TOP_CELL = "lock_detector"
 
-#: DF.13_LV/DF.14_LV cap the distance from any PMOS-in-nwell/NMOS-outside-
-#: nwell to its nearest well/substrate tap at 20 um. A design wider than
-#: that needs more than one tap pair -- see ``_finish()``.
-_TAP_PITCH_UM = 12.0
-
 #: Every "normal" gate row in this package (``inv``/``nand2``/``schmitt`` and
 #: everything built from them) sits at these two Y centers, with PMOS/NMOS
 #: widths never exceeding these maxima (see ``devices.py``). The periodic
