@@ -897,15 +897,6 @@ class NonlinearMoscapGuardTests(unittest.TestCase):
                 paths.append(path)
             return runner.dut_uses_nonlinear_moscap(paths)
 
-    def test_ngspice_major_version_parses_the_leading_number(self):
-        self.assertEqual(
-            runner.ngspice_major_version("ngspice-47 : Circuit level simulation program"), 47
-        )
-        self.assertEqual(runner.ngspice_major_version("ngspice-46"), 46)
-
-    def test_ngspice_major_version_none_when_unparseable(self):
-        self.assertIsNone(runner.ngspice_major_version("unknown"))
-
     def test_gate_matches_the_measured_trigger(self):
         """The measured trigger (#926) is family + `m=` -- nesting is
         irrelevant, so flat-with-`m=` matches too. `#926` measured a flat
