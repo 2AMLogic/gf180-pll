@@ -1,4 +1,4 @@
-# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass, 1 unmeasured; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the gain slice at 3 of 6; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established on the newer build for the six overlap points only
+# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass, 1 unmeasured; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the gain slice records 3 of 6 misses at an unestablished charge resolution; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established on the newer build for the six overlap points only
 
 - **Status**: proposed, drafting for operator ratification via PR review — the
   same route DR-007, DR-009 … DR-044 record (a builder drafts the record on the
@@ -123,7 +123,7 @@ mid-rail, violating the manifest’s `d_ref ≥ 0` guard. The other two corners
 are both at 125 °C. At 2.97 V, `d_ref` is +26.5 ps. At 3.30 V it is
 unmeasured. Every measured shift relative to the ideal drive is within 1 ns.
 
-**Measured miss 2 — a legal slow-edge reference degrades the detector gain.** `reference_input_gain` (6 graded pairs): `kd` is 0.5724 … 1.1650× its value at the ideal reference; 3 of 6 fall outside ±20 %, at ff/-40C/3.63V `edge5ns`, ff/-40C/3.63V `worst`, typical/27C/3.30V `worst`. The answer to the campaign's own question — does a legal reference degrade the gain the loop's bandwidth depends from — is yes at the cold fast corner, and at nominal for the worst waveform.
+**Recorded miss 2 — the detector-gain check, at an unestablished charge resolution (Decision 2).** `reference_input_gain` (6 graded pairs): `kd` is 0.5724 … 1.1650× its value at the ideal reference; 3 of 6 fall outside ±20 %, at ff/-40C/3.63V `edge5ns`, ff/-40C/3.63V `worst`, typical/27C/3.30V `worst`. The campaign's own question — does a legal reference degrade the gain the loop's bandwidth depends on — is not answered by these verdicts.
 
 **The unmeasured corner.** The batch logs for `fs_125c_3.30v` report
 `d_ref` target and `width_up` trigger out of interval for both `wlevel`
@@ -168,10 +168,19 @@ Two local diagnostics support this, neither of them record evidence:
   a fixed index of either value still depends on the startup state, so
   `rise=2` is not a deck fix.
 
+**Pinning is a diagnostic, not the deck fix.** `UP` high with `DN` low is a
+legitimate idle state of this detector: the latch holds it until the next `FB`
+edge raises `DN` and the reset clears both. `.ic v(up)=0 v(dn)=0` removes that
+startup state instead of measuring correctly from it. The fix belongs in the
+measurement: select the `UP` edge relative to the `REF` edge being timed
+(allowing for the negative `d_ref` at `fs`), or add an explicit reset pre-roll
+before the measured cycles, so that the result does not depend on which state
+the DC solution picks.
+
 The committed deck, manifest and record are unchanged, and the record's counts
-and `Overall: ERROR` stand. Turning these into record evidence means pinning
-`UP`/`DN` in the deck and re-running all 288 points, since a two-point run is
-not a record of this campaign; #680 holds that.
+and `Overall: ERROR` stand. Turning these two points into record evidence means
+changing the deck that way and re-running all 288 points, since a two-point run
+is not a record of this campaign; #680 holds that.
 
 The earlier local capture retains the first sample of each 1 ns bin, both
 samples bracketing each mid-rail crossing of either signal, and the final
@@ -180,7 +189,7 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
 ## Decision
 
 **1. The three electrical lines of the Reference input row are measured, and
-read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. The 5 ps floor is the deck's grading, not a change to the row's criterion: every recorded duty shift is zero, so the unfloored form (≤ 1 % of `d_ref`) is met too. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
+read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. The 5 ps floor is the deck's grading, not a change to the row's criterion: every recorded duty shift is zero, so the unfloored form (≤ 1 % of `d_ref`) is met too. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is not established**: the record grades 3 of 6 gain checks as failing ±20 % and 3 as passing, and neither outcome is resolved (Decision 2). The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
 
 **2. The ideal-reference premise is re-argued, and survives for sampling-instant displacement only.** The premise that
 does work in `spec/pll.md` is that *every jitter and spur number in the file is
@@ -209,28 +218,36 @@ point (`vth_off` -0.140 … +0.188 V), and the sweep runs with
 `sw_stat_mismatch = 0`. It carries no mismatch allowance. #15's Monte Carlo
 covers the charge pump, not the `REF` input path, so wherever this file or
 another document cites the bound, it says nothing about a mismatched part.
-**The bound does not cover detector gain, and the gain numbers that follow
-have no established charge resolution.** Each `kd` is the difference of two
-`qnet` integrals over 400 ps (2.6 fC for the `typical`/27 °C/3.30 V ideal
+**The bound does not cover detector gain, and no gain result in this record
+is established, failing or passing.** Each `kd` is the difference of two
+`qnet` values over 400 ps (2.6 fC for the `typical`/27 °C/3.30 V ideal
 drive), and each ratio uses four. The 90 duty-versus-ideal lock-point pairs
-have the same rising-edge timing (the detector is rising-edge only, and their
-`d_ref` shifts are zero), yet their `qnet` differs by up to 0.7313 fC, 28 % of
-that signal. At the three gain corners themselves the largest such difference
-is 0.107 fC, but that is at `p0` and does not establish the resolution of the
-near pair. The three passing ratios (1.028 … 1.165×) are therefore not
-distinguishable from 1.0, and no stability argument rests on any of these
-ratios or on the spreads derived from them. The record's verdicts stand as
-recorded; a tighter-tolerance near-pair run is owed with #499. As recorded,
-`kd` falls to 0.5724× at
-`ff`/−40 °C/3.63 V; with ωn ~ √(Kd·Kvco/N) that is about 0.76× on ωn and ζ,
-which would move spur rejection on a row that already misses at some corners.
-The worst corner is not the whole exposure: one fixed filter has to
-stabilise the gain across corners. Over the declared three-corner slice the
-ideal-reference `kd` spans 6.33 to 9.62 µA, a 1.52× spread (ζ 1.23×). Adding
-the legal slow-edge references widens it to 4.14 to 9.62 µA, a 2.32× spread
-(ζ 1.52×); the low end is `typical`/27 °C/3.30 V with the worst waveform.
-No record bounds that exposure; #499 holds it. `spec/pll.md`'s period-jitter
-and reference-spur rows are marked accordingly.
+have the same printed `d_ref`, `d_fb`, `width_up` and `width_dn`, yet their
+`qnet` differs by up to 0.7313 fC, 28 % of that signal. The term behind that
+difference is **not identified**. A one-corner local probe
+(`ff`/−40 °C/3.30 V, lock point, 20 ps step ceiling;
+[values](../../sim/reference-input-contract/diagnostics/20261225-qnet-per-cycle-probe.csv);
+not record evidence) split the window into its two reference cycles. It found
+that the charge of two nominally identical cycles of one run differs by up to
+0.62 fC, and that which cycle carries the larger value changes with duty. That
+is not a steady per-cycle charge set by duty. It is consistent with
+integration-step dependence, but the step ceiling was not successfully varied,
+so this is not shown. The probe ran three waveforms in one local
+ngspice-47 process on the frozen DUT netlist, altering the `REF` pulse between
+transients; the repeat at a 5 ps ceiling ran out of time on a loaded host.
+Half of its two-cycle integral, which is the record's `qnet`, matches the
+record to six digits for the 30 % and 70 % duty points (−0.670 and
+−0.604 fC) but not for the ideal pulse (−0.317 fC against +0.062 fC), at an
+identical printed `d_ref`. Nothing therefore establishes that the scatter cancels
+inside a near pair, whose two runs place their FB edges, and so their time
+steps, differently. The 3 failing and the 3 passing verdicts stand on the
+record as recorded, and neither set is carried here as a statement about the
+detector: whether a legal slow-edge reference changes `kd`, in which direction
+and by how much, is open. This record draws no loop-bandwidth, damping,
+stability or spur consequence from these ratios. Owed with #499: a near-pair
+run with `qnet` measured per cycle and the step ceiling and tolerances varied
+until the charge is resolved. #499 holds the exposure, and `spec/pll.md`'s
+period-jitter and reference-spur rows are marked accordingly.
 
 **3. DR-039 Decision 3's relaxation is re-established on this executor for the
 six pilot points only.** `d_ref` of `sim/reference-input-contract` at the six
@@ -310,5 +327,5 @@ disposition with #499 and the operator. [Market review and datasheet references]
 - #680 retains its 288-point measurement acceptance criterion (286 completed,
   six coverage checks failed) pending operator disposition. #499 owns the
   closed-loop contract decision, and #549 owns the separate overlap question.
-- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (measured only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks fail. The contract remains open. The evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
+- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (measured only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks are recorded as failing at an unestablished charge resolution. The contract remains open. The evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
 - No schematic, netlist, layout or `sim/` evidence record changes.
