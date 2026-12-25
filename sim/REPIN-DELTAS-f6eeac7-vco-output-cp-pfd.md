@@ -43,7 +43,7 @@ stays open** for the remainder. Dispositions so far:
 | `vco-bias-current` | `20260911-172350-da0bb1e` | **re-qualified here** (`20261117-150323-f3b3e7f`) |
 | `output-range` | `20260801-061907-67d7127`, `20260819-190341-70a4128` | **re-qualified here** (`20261117-174557-327ee00` and `20261117-174951-33cbd72`) — two single-point re-runs, one per predecessor; the 90-row grid under the re-pinned PDK is the already-landed `20261111-184929-73837b9` |
 | `cp-compliance` | `20260801-190821-734f483`, `20260802-033728-c24ee3a`, `20260802-061841-c24ee3a` | **re-qualified here** — `20261115-025500-8da7900` (DC bench) and `20261116-180719-930fb6e` (switching bench); the third id, `20260802-033728-c24ee3a`, is the near-duplicate twin of the re-run `20260802-061841-c24ee3a`, dispositioned in the cp-compliance section below rather than silently dropped |
-| `mc-cp-mismatch` | `20260731-212614-640560e`, `20260927-093235-b994116`, `20260927-102154-d004d5b` | **re-qualified here** — `20261120-031550-b12c30d` (nominal-only), `20261120-022856-2985e2e` (negative control) and `20261120-024846-61c1dc6` (corner-combined); see the mc-cp-mismatch section for the deck-list fleet transport this campaign needed and the draw-stream attribution its delta tables rest on |
+| `mc-cp-mismatch` | `20260731-212614-640560e`, `20260927-093235-b994116`, `20260927-102154-d004d5b` | **still owed under #826** — `20261120-031550-b12c30d`, `20261120-022856-2985e2e` and `20261120-024846-61c1dc6` are **unattested replicates** (fleet receipts not recovered) and supersede nothing; see the mc-cp-mismatch section |
 | `pfd-deadzone` | `20260801-234626-5b333d0`, `20260916-051356-8cedbba` | **re-qualified here** (`20261116-195826-16f19a5`, `20261116-183811-1379f1f`) |
 
 Re-derive the supersession side of that table with
@@ -57,18 +57,18 @@ and both `pfd-deadzone` manifests, the third (2026-11-17, same branch)
 re-qualified `vco-bias-current`, the fourth (2026-11-17, same branch)
 re-qualified both `output-range` single-point records, the fifth
 (2026-11-18, same branch) re-qualified the `vco-tuning-range` tuning grid
-and supply bench, and the sixth (2026-11-20, same branch) re-qualified all
-three `mc-cp-mismatch` records. The live scope the issue's own derivation
-script returns is therefore **7 listed records** — the six
-`vco-tuning-range` Monte Carlo family records plus its one `cp-compliance`
-residual. The script counts supersession from
+and supply bench, and the sixth (2026-11-20, same branch) ran replicates of all three
+`mc-cp-mismatch` records whose fleet receipts were not recovered, so none of
+them is re-qualified. The live scope the issue's own derivation
+script returns is therefore **10 listed records** — the six
+`vco-tuning-range` Monte Carlo family records, the three `mc-cp-mismatch`
+records and its one `cp-compliance` residual. The script counts supersession from
 records' own `Supersedes` fields, so its one `cp-compliance` residual,
 `20260802-033728-c24ee3a`, is dispositioned in the cp-compliance section
 below as fully superseded by the second increment's re-run of its
 near-duplicate twin — in prose, not by any record's `Supersedes` field —
-and the script will keep returning it until a record names it. Records
-needing a re-run: **6** — the `vco-tuning-range` Monte Carlo family, all
-still owed under #826.
+and the script will keep returning it until a record names it. Records needing a re-run: **9** — the `vco-tuning-range` Monte Carlo family and
+the three `mc-cp-mismatch` records, all still owed under #826.
 
 ## What was re-run
 
@@ -84,9 +84,9 @@ still owed under #826.
 | `output-range` CAPPED `hi` row | `20260819-190341-70a4128` | `20261117-174951-33cbd72` | 1 pt (ff / 27 °C / 3.30 V, `hi` edge, band 7, N=32, seed 1.454 V) |
 | `vco-tuning-range` tuning grid | `20260804-162735-72883fb` | `20261118-021803-deb4ec0` | 504 pts (7 bundles × 3 temps × 3 supplies × 8 band codes) |
 | `vco-tuning-range` supply bench | `20260804-211600-f599a65` | `20261118-023753-1b6f7c2` | 144 pts (one shared grid — 63 static-pushing + 63 mandated-PVT transient + 12 band-sweep + 6 ripple-frequency-check points; both decks run at every point, 288 graded rows) |
-| `mc-cp-mismatch` negative control | `20260927-093235-b994116` | `20261120-022856-2985e2e` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport) |
-| `mc-cp-mismatch` corner-combined budget | `20260927-102154-d004d5b` | `20261120-024846-61c1dc6` | 3864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); one fleet job per corner) |
-| `mc-cp-mismatch` nominal-only budget | `20260731-212614-640560e` | `20261120-031550-b12c30d` | 410 units (typical/27 °C/3.30 V × 200/40/40/50; 226 fresh + 184 shared with the corner-combined record's typical-corner job, disclosed on the record) |
+| `mc-cp-mismatch` negative control (**unattested replicate**) | `20260927-093235-b994116` | `20261120-022856-2985e2e` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport) |
+| `mc-cp-mismatch` corner-combined budget (**unattested replicate**) | `20260927-102154-d004d5b` | `20261120-024846-61c1dc6` | 3864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); one fleet job per corner) |
+| `mc-cp-mismatch` nominal-only budget (**unattested replicate**) | `20260731-212614-640560e` | `20261120-031550-b12c30d` | 410 units (typical/27 °C/3.30 V × 200/40/40/50; 226 fresh + 184 shared with the corner-combined record's typical-corner job, disclosed on the record) |
 
 open_pdks `f6eeac7`, **every point executed on the batch fleet** — the host
 that minted the record ran no ngspice of its own (24 concurrent off-host
@@ -1143,6 +1143,15 @@ python3 sim/lib/record_delta.py \
 
 ## `mc-cp-mismatch`
 
+**Not a re-qualification: the three 2026-11-20 records are unattested
+replicates.** Their fleet job-to-unit mapping and worker environment stamps
+were not recovered and no artifact manifest was published. Everything below
+that says these logs came from the batch fleet, ran under open_pdks `f6eeac7`
+or ran on ngspice-47 is the recording session's report, not independently
+verifiable. The comparisons between committed files can be re-run; reading
+them as a measurement of the re-pin depends on that report. The three
+predecessors remain current.
+
 The one campaign in this group the corner-manifest harness cannot express:
 `run.sh` composes one deck per (stage, corner, seed) itself, because the
 `sw_stat_mismatch` override must land after `design.ngspice`'s defaults and
@@ -1155,7 +1164,7 @@ mirror `simenv_run_deck`'s composition, submitted with
 stdout is replayed through the campaign's own reduction, statistics and
 record minting on the recording host (`SIM_FLEET_REPLAY=1`), with a
 missing log a hard error rather than a local ngspice run. Three records
-were re-qualified this way, sequentially, each committed before the next
+were replicated this way, sequentially, each committed before the next
 started (clean-tree provenance reads on all three — this campaign's own
 records had always stamped `DIRTY` because `simenv_env_block` sampled the
 tree at mint time, after the run's own artifacts existed; it now samples
@@ -1165,8 +1174,8 @@ The predecessors' simulator provenance, read per record: both sample
 records (`20260731-212614-640560e`, `20260927-102154-d004d5b`) ran
 ngspice-46 on **Darwin/arm64**; the control record (`20260927-093235`)
 ran ngspice-46 on **Linux/x86_64**. The fleet is ngspice-47 on
-Linux/x86_64, and the batch image's executed open_pdks stamp is `f6eeac7`
-(`worker_environment.pdk`, `stamp_scope: executed`, comparison `match`).
+Linux/x86_64, and the recording session reported
+an executed open_pdks stamp of `f6eeac7`; that stamp was not recovered.
 
 ### Controls for the `mc-cp-mismatch` increment (2026-11-20)
 
@@ -1194,7 +1203,7 @@ The two local builds agree with each other on every stage and reproduce
 the DC currents exactly, so nothing scales like a device-model change —
 the femtocoulomb/picosecond residue on the transient integrals is the
 same platform-numerics class the `cp-compliance`/`pfd-deadzone` controls
-above already documented. The fleet itself needs no such allowance
+above already documented. The reported fleet logs need no such allowance
 against the Linux control predecessor: the **entire 3-corner overlap of
 the negative-control grid reproduces bit-for-bit** — 240 metric rows, as
 text, across the re-pin, the 46→47 bump and the local→fleet move:
@@ -1233,8 +1242,8 @@ three corners shared with the Linux-lineage record
 `20260923-095854-1655e11` reproduce that record's committed per-corner
 figures on every column (folded term 1, `wskew`, `qnet`, `t_offset`,
 `tcq`) — the draws and numerics of the Linux lineage are stable across
-the pin, the version and the backend, which is what pins the PDK
-contribution at zero.
+the pin, the version and the backend, which, if the reported provenance
+holds, puts the PDK contribution at zero.
 
 `sim/lib/record_delta.py` reports "0 graded rows" on all three pairs by
 design: it diffs per-corner result rows of manifest-form records, and this
@@ -1308,7 +1317,7 @@ Same decks, same five-run legs; the successor runs the control in the
 testbench's current 21-corner form (the predecessor control predated
 #597's widening by an hour and ran the 3-point diagonal). Verdict: **PASS
 on all 84 (stage, corner) rows** of the new grid, and the predecessor's
-3-corner overlap is byte-identical (the diff command above) — the
-strongest single piece of PDK-no-op evidence in this increment, since it
+3-corner overlap is byte-identical (the diff command above) — which would be the strongest PDK-no-op evidence in this increment, were its
+provenance attested, since it
 covers all four stages' deterministic readouts at three corners across
 every variable that changed.
