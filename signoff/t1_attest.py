@@ -46,6 +46,15 @@ from pathlib import Path
 ATTEST = "signoff/attest"
 MANIFEST = "signoff/block-manifest.json"
 CI = ".github/workflows/ci.yml"
+# The PDK-dependent tier lives in its own workflow (#1015): CI carries the
+# required headless `checks` job and the klt pin; PDK carries design-changed,
+# pdk-checks, the xschem/PDK pins and the netlist freshness gate. Neither
+# workflow carries `labeled` in its pull_request types: GitHub re-runs a
+# whole workflow on every label add, and a label-add run re-reports the same
+# job names for the same tree -- a skipped re-report supersedes the same job
+# name's earlier verdict and counts as green everywhere, so a label add could
+# un-mask a red head (measured on #1033's review).
+PDK = ".github/workflows/pdk-checks.yml"
 PARTITIONS = ("analog", "digital")
 
 # --- item 1: which schematic belongs to which partition ----------------------
@@ -123,6 +132,10 @@ def ci_text(root: Path) -> str:
     return read(root, CI).decode()
 
 
+def pdk_text(root: Path) -> str:
+    return read(root, PDK).decode()
+
+
 def pinned_pdk(root: Path) -> str:
     # The single source of the open_pdks revision is sim/pdk.json (CI reads it
     # from there too); it is no longer a literal in ci.yml.
@@ -157,9 +170,9 @@ def design_sources(root: Path, part: str) -> dict:
         if len(re.findall(r"(?m)^[xXmM]", text)) < 3:
             raise AttestError(f"{rel}: fewer than 3 device instances (empty export?)")
         files.append(entry(root, rel, "derived-netlist"))
-    ci = ci_text(root)
+    ci = pdk_text(root)
     if not re.search(r"(?m)^\s+run: \./design/netlist\.sh --check\s*$", ci):
-        raise AttestError(f"{CI} no longer runs './design/netlist.sh --check'")
+        raise AttestError(f"{PDK} no longer runs './design/netlist.sh --check'")
     nl = read(root, "design/netlist.sh").decode()
     for n in NETLISTS[part]:
         if n not in re.search(r"(?m)^BLOCKS=\(([^)]*)\)", nl).group(1).split():
@@ -179,7 +192,7 @@ def design_sources(root: Path, part: str) -> dict:
         "regenerate": "./design/netlist.sh",
         "freshness_gate": {
             "command": "./design/netlist.sh --check",
-            "run_by": f"{CI} (pdk-checks job, pinned xschem 3.4.7)",
+            "run_by": f"{PDK} (pdk-checks job, pinned xschem 3.4.7)",
             "what": "re-exports every committed top and diffs against design/netlist/*.spice",
         },
         **({"uncommitted_export": note} if note else {}),
@@ -215,13 +228,13 @@ def testbench_inventory(root: Path, part: str) -> dict:
             raise AttestError(f"sim/{e}: no committed tb_*.sp/.spice under testbench*/")
         if not list((root / "sim" / e / "records").glob("*.md")):
             raise AttestError(f"sim/{e}/records: no committed record")
-        has_manifest = any(f.name == "tb.json" for f in files)
+        runnable = [f.parent for f in files if f.name == "tb.json"]
         # Pin each manifest's declared reduction module (derived.module)
         # alongside the tb* files: it produces reported columns of the record,
         # including graded ones, so an edit to it must fail --check exactly
         # like a testbench edit does (issue #1021).  Resolution mirrors
         # sim/harness/testbench.py -- relative to the manifest's directory.
-        for f in [f for f in files if f.name == "tb.json"]:
+        for f in [f for f in files if f.name in ("tb.json", "tb_manifest.json")]:
             declared = (json.loads(f.read_bytes()).get("derived") or {}).get("module")
             if not declared:
                 continue
@@ -235,17 +248,22 @@ def testbench_inventory(root: Path, part: str) -> dict:
             if not mod.resolve().is_file():
                 raise AttestError(f"sim/{e}: derived.module {declared!r} does not exist")
             files.append(mod)
-        files = sorted(set(files))
+        if e == "supply-sensitivity":
+            # All three reduction modules import the shared grading criteria.
+            files.append(root / "sim" / e / "testbench" / "campaign.py")
+        paths = [str(f.relative_to(root)) for f in sorted(set(files))]
         runners = sorted(str(f.relative_to(root)) for d in tbdirs for f in d.glob("run*.sh"))
-        if has_manifest:
-            cold = f"python3 sim/run_corners.py {e}"
+        if runnable:
+            primary = root / "sim" / e / "testbench"
+            target = e if primary in runnable else str(runnable[0].relative_to(root / "sim"))
+            cold = f"python3 sim/run_corners.py {target}"
         elif runners:
             cold = runners[0]
         else:
             raise AttestError(f"sim/{e}: no tb.json manifest and no run*.sh driver")
         entries.append({
             "experiment": e,
-            "testbenches": [{"path": str(f.relative_to(root)), "content_hash": sha(f.read_bytes())} for f in files],
+            "testbenches": [{"path": rel, "content_hash": sha(read(root, rel))} for rel in paths],
             "cold_start": cold,
             "disclosed_in": "sim/CHARACTERIZATION.md",
         })
@@ -254,9 +272,10 @@ def testbench_inventory(root: Path, part: str) -> dict:
     if rev not in simreadme:
         raise AttestError("sim/README.md does not cite the PDK revision CI pins")
     ci = ci_text(root)
-    xs = re.search(r"XSCHEM_COMMIT: ([0-9a-f]{40})", ci)
-    if not xs or "3.4.7" not in ci:
-        raise AttestError(f"{CI}: xschem 3.4.7 / XSCHEM_COMMIT pin missing")
+    pdk = pdk_text(root)
+    xs = re.search(r"XSCHEM_COMMIT: ([0-9a-f]{40})", pdk)
+    if not xs or "3.4.7" not in pdk:
+        raise AttestError(f"{PDK}: xschem 3.4.7 / XSCHEM_COMMIT pin missing")
     klt = re.search(r"klayout-tools==([0-9][^'\"\s]*)", ci)
     if not klt:
         raise AttestError(f"{CI}: no klayout-tools pin")
@@ -275,10 +294,10 @@ def testbench_inventory(root: Path, part: str) -> dict:
         "pinned_pdk": {
             "open_pdks_revision": rev,
             "variant": json.loads(read(root, "sim/pdk.json"))["variant"],
-            "pinned_in": ["sim/pdk.json", f"{CI} (reads it)"],
+            "pinned_in": ["sim/pdk.json", f"{PDK} (reads it)"],
         },
         "tool_versions": {
-            "xschem": {"version": "3.4.7", "commit": xs.group(1), "pinned_in": CI},
+            "xschem": {"version": "3.4.7", "commit": xs.group(1), "pinned_in": PDK},
             "klt": {"version": klt.group(1), "pinned_in": CI},
             "ngspice": {"pinned": False,
                         "note": "CI installs apt's ngspice; each evidence record states the version it ran on"},
@@ -315,13 +334,24 @@ def repo_hygiene(root: Path, part: str | None) -> dict:
         raise AttestError("LICENSE is not the Apache License text")
     read(root, "spec/pll.md")
     ci = ci_text(root)
-    cmds = ["bash sim/selftest.sh", "./design/netlist.sh --check", "bash signoff/run-signoff.sh --check",
-            "python3 signoff/t1_attest.py --check"]
-    for c in cmds:
+    pdk = pdk_text(root)
+    # The netlist freshness gate runs in the PDK workflow (#1015); everything
+    # else runs in the required headless workflow.
+    ci_cmds = ["bash sim/selftest.sh", "bash signoff/run-signoff.sh --check",
+               "python3 signoff/t1_attest.py --check"]
+    required = [{"command": c, "workflow": CI} for c in ci_cmds]
+    for c in ci_cmds:
         if c not in ci:
             raise AttestError(f"{CI} no longer runs '{c}'")
+    if "./design/netlist.sh --check" not in pdk:
+        raise AttestError(f"{PDK} no longer runs './design/netlist.sh --check'")
+    required.append({"command": "./design/netlist.sh --check", "workflow": PDK})
     return {
-        "schema_version": 1,
+        # 2: required_commands grew a workflow field ({command, workflow}) and
+        # the ci record renamed workflow -> workflows when the CI split landed
+        # (#1015). No consumer outside this generator and its --check
+        # round-trip, but the version exists to signal exactly this.
+        "schema_version": 2,
         "t1_item": 10,
         "subject": "repo-hygiene audit record",
         "readme": {
@@ -334,15 +364,15 @@ def repo_hygiene(root: Path, part: str | None) -> dict:
         "spec": {"path": "spec/pll.md"},
         "license": {"path": "LICENSE", "kind": "Apache-2.0", "content_hash": sha(lic)},
         "ci": {
-            "workflow": CI,
+            "workflows": [CI, PDK],
             "hash_note": "edited often; not hash-pinned. The commands below are re-audited by --check.",
-            "required_commands": cmds,
+            "required_commands": required,
         },
         "checks": [
             "README opens with a block description and has a License section",
             "CONTRIBUTING.md carries the clone-to-green-self-test section",
             "LICENSE is the Apache License text and spec/pll.md exists",
-            "the CI workflow still runs each required command",
+            "both CI workflows still run each required command, in the workflow named beside it",
         ],
     }
 

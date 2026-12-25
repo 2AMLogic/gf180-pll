@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .corners import PvtPoint
 from .derived import DerivedError, PointView, RawFile, derive_point_measures
-from .execution import DeckRun, LocalBackend, simulator_of, solver_of
+from .execution import LocalBackend, simulator_of, solver_of
 from .siminit import init_of
 from .omp import omp_env_overrides
 from .pdk import Pdk
@@ -92,13 +92,6 @@ def ngspice_executable() -> str | None:
     report) can compare it against ``sim/lib/simenv.sh``'s pinned-binary
     discipline (#259) without re-running ``ngspice --version``."""
     return shutil.which(NGSPICE)
-
-
-def ngspice_major_version(version: str) -> int | None:
-    """Parse the leading ``ngspice-<N>`` major version, or ``None`` if it
-    cannot be found (e.g. a HEAD/dev build with no such token)."""
-    match = re.search(r"ngspice-(\d+)", version)
-    return int(match.group(1)) if match else None
 
 
 def dut_uses_nonlinear_moscap(sources) -> str | None:
@@ -412,6 +405,9 @@ class PhaseRun:
     #: that do not agree on it are not comparable however well their decks
     #: match (#755).
     solver: str = ""
+    #: The deck completed and its evidence was saved, but a required measurement
+    #: was missing. Other scalar measurements can still support a reduction.
+    measurement_failure_only: bool = False
 
     @classmethod
     def from_output(cls, output: str, **fields) -> PhaseRun:
@@ -642,7 +638,7 @@ def _replayable_phase_log(
     back so the caller does not parse the same text a second time.
     """
     try:
-        text = log_path.read_text()
+        text = log_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     if not text.strip() or text.lstrip().startswith(_TIMEOUT_MARKER):
@@ -889,20 +885,22 @@ def run_point(
     )
 
 
-def _write_log(log_path: Path, text: str) -> str | None:
+def _write_log(log_path: Path, output: str | bytes) -> str | None:
     """Write raw ngspice output (or a timeout banner) to ``log_path``.
 
     Returns ``None`` on success, or a short message describing the failure if
     the write raised ``OSError`` -- e.g. the untracked ``corners/<record-id>/``
     directory getting removed mid-run by a concurrent worktree-hygiene pass or
     a ``git clean`` (#271). The point has already produced whatever
-    measurements it produced (they were parsed from ``text``, already in
-    memory) by the time this is called, so losing the log write must degrade
+    measurements it produced in memory, so losing the log write must degrade
     that one point rather than raising out of :func:`run_grid` and discarding
     every other point the grid already completed.
     """
     try:
-        log_path.write_text(text)
+        if isinstance(output, bytes):
+            log_path.write_bytes(output)
+        else:
+            log_path.write_text(output)
     except OSError as exc:
         return f"log not written: {exc}"
     return None
@@ -1002,7 +1000,7 @@ def _run_phase(
     output = deck_run.output
     returncode = deck_run.returncode
     elapsed = deck_run.seconds
-    log_write_error = _write_log(log_path, output)
+    log_write_error = _write_log(log_path, deck_run.log_bytes if deck_run.log_bytes is not None else output)
 
     # Capture what the deck wrote BEFORE anything else looks at this point: a
     # retained raw file is evidence, and it has to be banked whether the point
@@ -1073,6 +1071,11 @@ def _run_phase(
         message = ""
         status = "ok"
 
+    measurement_failure_only = bool(
+        missing and returncode == 0 and not deck_run.execution_failed
+        and not log_write_error and not capture_failures
+        and "simulation(s) aborted" not in output.lower()
+    )
     return _PhaseOutcome(
         run=PhaseRun.from_output(
             output,
@@ -1083,6 +1086,7 @@ def _run_phase(
             seconds=elapsed,
             message=message,
             host=deck_run.host,
+            measurement_failure_only=measurement_failure_only,
         ),
         measurements=measurements,
         missing=missing,

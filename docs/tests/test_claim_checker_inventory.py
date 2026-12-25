@@ -31,13 +31,13 @@ counts as a reader too.  Every expected count below includes it.
 
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
-from _fixtures import TreeWriter
+from _fixtures import TreeTestCase, TreeWriter
 
 DOCS_DIR = Path(__file__).resolve().parents[1]
 CHECK = DOCS_DIR / "lib" / "check-claim-checker-inventory.sh"
@@ -130,27 +130,14 @@ class _Tree(TreeWriter):
         )
 
 
-class _TreeTest(unittest.TestCase):
+class _TreeTest(TreeTestCase):
     AT = SELF
     INIT_GIT = True
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tree = _Tree(Path(self._tmp.name), at=self.AT,
-                          init_git=self.INIT_GIT)
-        self.addCleanup(self._tmp.cleanup)
-
-    def assertPasses(self) -> subprocess.CompletedProcess:
-        result = self.tree.run()
-        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
-        return result
-
-    def assertFails(self, *needles: str) -> subprocess.CompletedProcess:
-        result = self.tree.run()
-        self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
-        for needle in needles:
-            self.assertIn(needle, result.stderr)
-        return result
+        self.tree_cls = functools.partial(_Tree, at=self.AT,
+                                          init_git=self.INIT_GIT)
+        super().setUp()
 
 
 class TestFamilyDiscovery(_TreeTest):

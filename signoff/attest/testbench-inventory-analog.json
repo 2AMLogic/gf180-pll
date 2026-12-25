@@ -412,10 +412,22 @@
       ]
     },
     {
-      "cold_start": "sim/supply-sensitivity/testbench/run.sh",
+      "cold_start": "python3 sim/run_corners.py supply-sensitivity/testbench-vpre",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "supply-sensitivity",
       "testbenches": [
+        {
+          "content_hash": "sha256:671ee339e6659758b56e659126876e56d098308f0c88b2da1b49d98f9913c4bf",
+          "path": "sim/supply-sensitivity/testbench/campaign.py"
+        },
+        {
+          "content_hash": "sha256:60e91eb627555b2610363ce3dec13158dedfd89d69836c23d7828f94c6afd294",
+          "path": "sim/supply-sensitivity/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:21eac18078b3cc85e8031626c5248b9784b8ae2a45189df0a760bcc013a467e3",
+          "path": "sim/supply-sensitivity/testbench/tb_manifest.json"
+        },
         {
           "content_hash": "sha256:624a8bb21052ebfe92027d4ed8a6fc8f9e964c88d36c40cf344fd7c88e210086",
           "path": "sim/supply-sensitivity/testbench/tb_supply_dyn.sp"
@@ -423,6 +435,30 @@
         {
           "content_hash": "sha256:eaa5b4dadea75b9403c291acfd16d9cfad9855ffa733852860cda866615cdc06",
           "path": "sim/supply-sensitivity/testbench/tb_supply_lock.sp"
+        },
+        {
+          "content_hash": "sha256:28d2dd0e7087277b9f198b421f236b39ee31dc32438c1cb9b9d0816414f3cc43",
+          "path": "sim/supply-sensitivity/testbench/tb_supply_lock_batch.sp"
+        },
+        {
+          "content_hash": "sha256:4f673a0c3054ef16a380d4f0a4f2410c80b506bb1ef67b60b41e67c7566a3222",
+          "path": "sim/supply-sensitivity/testbench-dyn/derive.py"
+        },
+        {
+          "content_hash": "sha256:09ec6bf687bc7600a5e361bff2aef228b4ba8ce186916e82e5efb4db14f2abed",
+          "path": "sim/supply-sensitivity/testbench-dyn/tb_manifest.json"
+        },
+        {
+          "content_hash": "sha256:f91147ba84bb0567fc72646972f171727a9ed2bdfe7ccf0e447dd5b1a4f8c9bb",
+          "path": "sim/supply-sensitivity/testbench-dyn/tb_supply_dyn_batch.sp"
+        },
+        {
+          "content_hash": "sha256:a54cfff710ec1a7772925f6c85815a5997060d1f905d6b84b02f8463a165a66e",
+          "path": "sim/supply-sensitivity/testbench-vpre/derive.py"
+        },
+        {
+          "content_hash": "sha256:41c767c24a39eec55b4e62e952cdd3cb337a2b1022d346088dac5251908f1a94",
+          "path": "sim/supply-sensitivity/testbench-vpre/tb.json"
         }
       ]
     },
@@ -530,7 +566,7 @@
     "open_pdks_revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "pinned_in": [
       "sim/pdk.json",
-      ".github/workflows/ci.yml (reads it)"
+      ".github/workflows/pdk-checks.yml (reads it)"
     ],
     "variant": "gf180mcuD"
   },
@@ -549,7 +585,7 @@
     },
     "xschem": {
       "commit": "92dd8fe5f4d5c1057489710d8a22f18fdc9d7ed0",
-      "pinned_in": ".github/workflows/ci.yml",
+      "pinned_in": ".github/workflows/pdk-checks.yml",
       "version": "3.4.7"
     }
   }

@@ -1,4 +1,4 @@
-# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass, 1 unmeasured; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the gain slice at 3 of 6; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established on the newer build from its own overlap
+# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass, 1 unmeasured; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the gain slice at 3 of 6; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established on the newer build for the six overlap points only
 
 - **Status**: proposed, drafting for operator ratification via PR review — the
   same route DR-007, DR-009 … DR-044 record (a builder drafts the record on the
@@ -9,7 +9,7 @@
 - **Revises**: DR-019 (the status of the Reference input row's three electrical
   lines, and the ideal-reference premise its Amendment A2 narrowed), DR-035
   (Decisions 2, 4 and 6: all 288 points were executed and the record reports
-  `Overall: ERROR` with 286 completed points), DR-039 (Decision 3's relaxation, re-established
+  `Overall: ERROR` with 286 completed points), DR-039 (Decision 3's relaxation, re-established for six points only
   on a newer executor build; Decisions 4 and 5, advanced by this record).
   #680 remains open for the unmet 288-point measurement criterion. Each earlier
   decision record gains a pointer here.
@@ -93,15 +93,19 @@ python3 sim/run_corners.py reference-input-contract --backend batch \
 ```
 
 - **All 288 declared points were executed on the fleet. 286 carry `d_ref`;
-  2 do not**, for an electrical reason stated under Result — not a
-  simulator, fleet or transport failure. The harness assigns `Overall: ERROR` because these two measurements
+  2 do not**, because of the deck's fixed `rise=3` measure index (see
+  Result) — not a simulator, fleet or transport failure. The harness assigns `Overall: ERROR` because these two measurements
   are missing. Six minimum-coverage checks fail at 286 of 288 points.
 - Composition: the 45-point mandated PVT grid (5 MOS bundles × 3 temperatures × 3 supplies) at the lock point for all six `REF` waveform variants (270 points), plus the 18-point detector-gain near pair (±200 ps at `wideal`, `wedge`, `wworst`; `ss`/125 °C/2.97 V, `typical`/27 °C/3.30 V, `ff`/−40 °C/3.63 V). 31 points were replayed from earlier attempts on this host and executor (15 from before the pilot, 16 from after it), and 257 were simulated by the minting attempt; the record discloses the split. The two unmeasured points are `fs_125c_3.30v_wlevel_p0` and `fs_125c_3.30v_wworst_p0`.
-- **One executor for every recorded point**: the 288 jobs represented in the record (31 replayed and 257 freshly simulated) supplied collected `ngspice.env` files naming `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`; every one exited 0 with no timestep diagnostic; 283 distinct execution hosts.
+- **Executor identity, as observed at minting and not verifiable from this tree** (the per-job `ngspice.env` files are not committed): the 288 jobs represented in the record (31 replayed and 257 freshly simulated) supplied collected `ngspice.env` files naming `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`; every one exited 0 with no timestep diagnostic. Only the six pilot jobs are tabulated with their identity in the executor note.
 - The 288 log copies and three derived tables are under
   `sim/reference-input-contract/corners/20261221-053627-de47ed5/`.
   The [executor note](../../sim/BATCH-EXECUTOR-IDENTITY-2026-12-21.md#the-grid-record-20261221-053627-de47ed5)
-  records the mint-time hash comparison and identifies the missing store manifests.
+  records the mint-time hash comparison. **Both store manifests are lost**
+  (searched again 2026-12-25; not in this repository's history or any
+  accessible workspace). The committed log copies therefore cannot be
+  verified against the stored run, and `raw_measures.csv` cannot be
+  located in the artifact store.
 
 **Erratum on edge duration.** The [run record’s methodology](../../sim/reference-input-contract/records/20261221-053627-de47ed5.md#L47)
 gives the full linear ramp’s percentages for the 10–90 % edge. The 5 ns
@@ -138,16 +142,29 @@ through the first REF rising edge. REF rises through mid-rail at 20.1, 60.1
 and 100.1 ns. UP rises through it only twice, at 60.4883 and 100.4883 ns
 for `wlevel` and at 60.1045 and 100.1045 ns for `wworst`. The deck asks
 for UP’s third rise. The batch record therefore still has two missing
-delays. The local capture retains the first sample of each 1 ns bin, both
+delays.
+
+**Re-time at `rise=2` (2026-12-25).** The missing third rise is an artefact
+of the measure index: `UP` powers up high, so its second rise is the one that
+answers REF's third. The two points were re-run locally (ngspice-47, SPARSE
+1.3, staged init `d6efd5b2…`) with only the `d_ref` target changed to
+`rise=2`; the committed deck and manifest are unchanged. `d_ref` is +388.3 ps
+(`wlevel`) and +4.5 ps (`wworst`), shifts of +0.0062 ns and -0.3777 ns from
+the recorded ideal value, both inside the 1 ns bound and both positive.
+`d_fb` reproduces the recorded-run values. These are [local diagnostic
+values](../../sim/reference-input-contract/diagnostics/20261225-fs-retimed.csv),
+not record evidence: the record's counts and `Overall: ERROR` stand.
+
+The earlier local capture retains the first sample of each 1 ns bin, both
 samples bracketing each mid-rail crossing of either signal, and the final
 sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20261221-fs-startup.csv)
 
 ## Decision
 
 **1. The three electrical lines of the Reference input row are measured, and
-read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured at `fs_125c_3.30v`**. **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass.
+read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local `rise=2` re-time gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass.
 
-**2. The ideal-reference premise is re-argued, and survives.** The premise that
+**2. The ideal-reference premise is re-argued, and survives for sampling-instant displacement only.** The premise that
 does work in `spec/pll.md` is that *every jitter and spur number in the file is
 the block's own contribution, measured or derived against an ideal reference*
 (DR-019; narrowed by DR-027 Decision 3 and DR-019 Amendment A2 to "no record
@@ -169,25 +186,32 @@ this record adds to the premise is a bound rather than a new exemption: a
 reference inside the contract displaces the sampled instant by at most
 **0.5198 ns** across the points with a measured shift at 25 MHz, which is the quantity every
 jitter and spur row's "ideal reference" was implicitly assuming to be zero.
+**The bound does not cover detector gain.** `kd` falls to 0.5724× at
+`ff`/−40 °C/3.63 V; with ωn ~ √(Kd·Kvco/N) that is about 0.76× on ωn and ζ,
+which would move spur rejection on a row that already misses at some corners.
+No record bounds that exposure; #499 holds it.
 
-**3. DR-039 Decision 3's relaxation is re-established on this executor, to the
-same extent and no further.** `sim/reference-input-contract`'s `d_ref`, as
-measured on the ngspice-47 executor of record 20261221-053627-de47ed5, is **not**
-quarantined from pinned-local `d_ref` taken on ngspice-46, on the six-point
-overlap above. Everything else DR-039 left in force stands: no other campaign
-gains anything; the charge quantities (`qnet`, `qnet2`) are covered only by
-**one** point — the anchor `typical_-40c_3.30v_wideal_p0`, where this executor
-returns `d_ref` 2.77907e-10 s, `d_fb` 2.55367e-10 s, `width_up` 1.40627e-09 s, `width_dn` 1.42716e-09 s, `qnet2` −3.13061e-15 C, `qnet` −1.56530e-15 C against the six values DR-035 recorded on the pin,
-agreeing to the six significant digits in the raw anchor log — an observation
-for #549. DR-028 Decision 3 applies unchanged everywhere else. A matching
-banner remains necessary and not sufficient (DR-039 §"What this does not
-show").
+**3. DR-039 Decision 3's relaxation is re-established on this executor for the
+six pilot points only.** `d_ref` of `sim/reference-input-contract` at the six
+`typical`/`ff`, −40 °C, three-supply `wedge`/`p0` points, as measured on the
+ngspice-47 executor tabulated for the pilot, is **not** quarantined from
+pinned-local `d_ref` taken on ngspice-46. It does not extend to the other
+points of record 20261221-053627-de47ed5, whose executor identity is not
+committed. Everything else DR-039 left in force stands: no other campaign
+gains anything; the charge quantities (`qnet`, `qnet2`) are covered by no
+relaxation. At the one anchor point `typical_-40c_3.30v_wideal_p0` this
+executor returns `d_ref` 2.77907e-10 s, `d_fb` 2.55367e-10 s, `width_up`
+1.40627e-09 s, `width_dn` 1.42716e-09 s, `qnet2` −3.13061e-15 C, `qnet`
+−1.56530e-15 C against the six values DR-035 recorded on the pin, agreeing to
+the six significant digits in the raw anchor log — an observation for #549.
+DR-028 Decision 3 applies unchanged everywhere else. A matching banner remains
+necessary and not sufficient (DR-039 §"What this does not show").
 
 **4. The record's comparability limits, stated on its face.** It was executed
 on ngspice-47 (build of 2026-12-07), not on the build `sim/README.md`'s pin
 text names, and on `f6eeac7`. It may be cited as evidence on its own terms. It
-may be compared with ngspice-46-era `d_ref` of this campaign only through the
-overlap above. It may not be composed point-for-point with another campaign's
+may be compared with ngspice-46-era `d_ref` of this campaign only at the six
+overlap points above. It may not be composed point-for-point with another campaign's
 batch numbers, and it is not a statement about any other deck.
 
 **5. Process disclosure.** The grid's first submission on 2026-12-21 was premature: a command meant only to print the plan carried `--batch-apply`, and spent 18 single-core jobs before it was stopped. Nothing was minted from it. The pilot then passed 6 of 6, ending at 05:54:57 UTC. The second grid attempt began at 05:56:35 UTC under the same reservation. The minting attempt replayed 31 points through the harness's parser and qualification gate: 15 collected from the premature first attempt and 16 collected from the second, post-pilot attempt. The remaining 257 points were simulated by the minting attempt. The 15 replayed points from attempt 1 preceded the required pilot; 18 jobs in total launched before it. The record gives the attempt timestamps, and the accounting is in `sim/BATCH-EXECUTOR-IDENTITY-2026-12-21.md`.
@@ -242,5 +266,5 @@ disposition with #499 and the operator. [Market review and datasheet references]
 - #680 retains its 288-point measurement acceptance criterion (286 completed,
   six coverage checks failed) pending operator disposition. #499 owns the
   closed-loop contract decision, and #549 owns the separate overlap question.
-- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured at one** (`fs_125c_3.30v`), because the third UP rise required by the measure is absent; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks fail. The contract remains open. The evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
+- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (re-timed only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks fail. The contract remains open. The evidence was taken on one executor build (ngspice-47, 2026-12-07) that `sim/README.md`'s pin text does not name; 15 of its 31 replayed points were collected before the pilot passed; and the campaign is open loop and at 25 MHz only, so it bounds a *shift of the sampling instant*, not a closed-loop error and not behaviour at slower references.
 - No schematic, netlist, layout or `sim/` evidence record changes.

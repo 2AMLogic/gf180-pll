@@ -34,7 +34,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:a277137ca04fb1f4d5aede254efa4d4d4fd05e94850c4a8a21664a5b61993fab",
+        "content_hash": "sha256:18e1ce79e498d572337cfb50d26fc5efb391eac74bf17e984ffc6ef668a05820",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -43,7 +43,7 @@
             "path": "signoff/attest/design-sources-analog.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:a277137ca04fb1f4d5aede254efa4d4d4fd05e94850c4a8a21664a5b61993fab",
+          "content_hash": "sha256:18e1ce79e498d572337cfb50d26fc5efb391eac74bf17e984ffc6ef668a05820",
           "input_verified": true,
           "summary": "analog partition: every design source and derived netlist inventoried; netlists regenerated and checked in CI",
           "source": "signoff/attest/design-sources-analog.json"
@@ -65,7 +65,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:71af18a1ea9d23df30b6167c332b0c2e5af022139d1516fd57e312e8093cdc7d",
+        "content_hash": "sha256:199c31791f2542f70a73044dfc0c42d5b3d66347ee756a7e32d922ee6dcd426a",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -74,7 +74,7 @@
             "path": "signoff/attest/design-sources-digital.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:71af18a1ea9d23df30b6167c332b0c2e5af022139d1516fd57e312e8093cdc7d",
+          "content_hash": "sha256:199c31791f2542f70a73044dfc0c42d5b3d66347ee756a7e32d922ee6dcd426a",
           "input_verified": true,
           "summary": "digital partition: every design source and derived netlist inventoried; netlists regenerated and checked in CI",
           "source": "signoff/attest/design-sources-digital.json"
@@ -606,7 +606,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:b271ebfafc5c75f207bff7b81be8affdb875b59f95ea6401e3f7d644f5671d84",
+        "content_hash": "sha256:18773736e822a231caa1666b9a398afd749fc602e16d1aefa24f83517d57ae0a",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -615,7 +615,7 @@
             "path": "signoff/attest/testbench-inventory-analog.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:b271ebfafc5c75f207bff7b81be8affdb875b59f95ea6401e3f7d644f5671d84",
+          "content_hash": "sha256:18773736e822a231caa1666b9a398afd749fc602e16d1aefa24f83517d57ae0a",
           "input_verified": true,
           "summary": "analog partition: every claimed measurement's testbench and declared reduction module committed with a cold-start command; PDK revision and tool pins recorded",
           "source": "signoff/attest/testbench-inventory-analog.json"
@@ -637,7 +637,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:c9f7a0f6c27b0896fc2190096fb7f5de69b3efa82d9cc7dd3af39bad2b670d40",
+        "content_hash": "sha256:b315dbe6dd23a3f48d58882fea51864c21d9224537576d738fce6d903650bbd6",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -646,7 +646,7 @@
             "path": "signoff/attest/testbench-inventory-digital.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:c9f7a0f6c27b0896fc2190096fb7f5de69b3efa82d9cc7dd3af39bad2b670d40",
+          "content_hash": "sha256:b315dbe6dd23a3f48d58882fea51864c21d9224537576d738fce6d903650bbd6",
           "input_verified": true,
           "summary": "digital partition: every claimed measurement's testbench and declared reduction module committed with a cold-start command; PDK revision and tool pins recorded",
           "source": "signoff/attest/testbench-inventory-digital.json"
@@ -668,7 +668,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:5ca04ba9df57cd0351fe0ce6ac980471f3d5665090d107fe3e1e0228868d63a0",
+        "content_hash": "sha256:1d5dc72f3d640127e269d3179e78609a0483970a862d0c8018c166e61fd53b8b",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -677,7 +677,7 @@
             "path": "signoff/attest/repo-hygiene.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:5ca04ba9df57cd0351fe0ce6ac980471f3d5665090d107fe3e1e0228868d63a0",
+          "content_hash": "sha256:1d5dc72f3d640127e269d3179e78609a0483970a862d0c8018c166e61fd53b8b",
           "input_verified": true,
           "summary": "README, contributing guide, license, spec and the CI commands audited",
           "source": "signoff/attest/repo-hygiene.json"
@@ -699,7 +699,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:5ca04ba9df57cd0351fe0ce6ac980471f3d5665090d107fe3e1e0228868d63a0",
+        "content_hash": "sha256:1d5dc72f3d640127e269d3179e78609a0483970a862d0c8018c166e61fd53b8b",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -708,7 +708,7 @@
             "path": "signoff/attest/repo-hygiene.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:5ca04ba9df57cd0351fe0ce6ac980471f3d5665090d107fe3e1e0228868d63a0",
+          "content_hash": "sha256:1d5dc72f3d640127e269d3179e78609a0483970a862d0c8018c166e61fd53b8b",
           "input_verified": true,
           "summary": "README, contributing guide, license, spec and the CI commands audited",
           "source": "signoff/attest/repo-hygiene.json"

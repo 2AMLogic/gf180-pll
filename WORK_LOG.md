@@ -9,6 +9,48 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-25
+
+- **PR #1227**: sim: remove the uncalled crossing_verdict helper from the trim MSB audit
+- **Issue #1222** (closed): Remove the uncalled crossing_verdict helper in the trim MSB audit and its tests
+- **PR #1225**: Remove a few never-read definitions and unused imports in layout, sim and signoff scripts
+- **PR #1226**: layout: curated-deck klt lvs report for divider_chain
+- **PR #1223**: sim: remove the unused ngspice major-version parser
+- **Issue #1218** (closed): Remove a few remaining never-read definitions and unused imports in layout, sim and signoff scripts
+- **Issue #1217** (closed): Commit a curated-deck klt lvs report for divider_chain
+- **Issue #1221** (closed): Remove the ngspice version parser left unused after the moscap advisory moved to a capability probe
+
+### 2026-12-24
+
+- **PR #1216**: docs(spec): stamp DR-042 as ratified by the two reviewer keys (PR #1201)
+- **PR #1201**: docs: record DR-042's measured evidence; ratification outstanding
+- **PR #1215**: refactor: remove eight never-read definitions from the layout generators and repin_delta.py
+- **Issue #1213** (closed): Remove eight never-read definitions from the layout generators and repin_delta.py
+
+### 2026-12-23
+
+- **PR #1033**: ci: move the labeled trigger out of ci.yml so label adds never re-run checks
+- **Issue #1015** (closed): ci: every label add re-runs the whole CI workflow, because 'labeled' is in the pull_request types for the ci:full opt-in alone
+- **Issue #1211** (closed): sim: loop-dynamics record 20261204-081022-9193341 misstates the option-A control's executing simulator
+
+### 2026-12-22
+
+- **PR #1203**: Bump Repo Skills 0.29.24 -> 0.29.29
+
+### 2026-12-21
+
+- **PR #1208**: docs: refresh the roadmap to 2026-12-21
+- **PR #1204**: sim: port the supply-sensitivity campaign to batch manifests
+
+### 2026-12-20
+
+- **PR #1200**: Bump Repo Skills 0.27.8 -> 0.29.24
+
+### 2026-12-19
+
+- **Issue #1047** (closed): fleet: ci-gate-only PR deadlocks after a clean-merge verdict re-anchor (doctor-handback RACED; ci_gate_recovery silent)
+- **Issue #861** (closed): CI flake: CodeQL Analyze legs fail in 3s with no log on PR #849
+
 ### 2026-12-10
 
 - **PR #1197**: fix(output-range): grade vctrl_final only on PASS/PASS pairs
@@ -431,56 +473,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **PR #840**: ci(signoff): pin klayout-tools 0.8.0 and regenerate ERC and tier reports
 - **Issue #839** (closed): Bump klayout-tools pin 0.6.0 → 0.8.0
 - **PR #837**: layout(vco): join vtoi_core's second VDD_VCO tap band to the supply on metal
-
-### 2026-10-23
-
-- **PR #791**: feat(sim): pin open_pdks and refuse PDK trees at another revision
-- **Issue #789** (closed): Re-pin PDK to open_pdks f6eeac7 via ciel: code, CI, docs, hash-checked search
-
-### 2026-10-22
-
-- **PR #822**: refactor: drop prose-grading scope/deferral rules from layout status-claims checker
-- **PR #819**: refactor(sim): share the period-jitter run-deck wrapper in legacy_provenance
-- **Issue #817** (closed): Consolidate four period-jitter run_deck() wrappers and duplicated FATAL patterns
-
-### 2026-10-21
-
-- **PR #813**: ci: pin setup-python to 3.13 so klayout installs from a wheel
-- **PR #809**: Bump Repo Skills 0.24.3 -> 0.24.7
-- **Issue #810** (closed): CI: headless checks job fails building klayout on Python 3.15 (python-version 3.x)
-
-### 2026-10-17
-
-- **PR #802**: refactor(sim): derive period-jitter MOS bundles from harness, share full_grid
-- **Issue #801** (closed): Remove duplicated MOS_BUNDLES/full_grid and dead SUPPLY_ALIAS in period-jitter generators
-
-### 2026-10-16
-
-- **PR #795**: Bump Repo Skills 0.24.1 -> 0.24.3
-- **PR #794**: docs(layout): bound pll_top area recovery levers; none reaches 0.30 mm2
-- **Issue #792** (closed): Bounded feasibility study: recover pll_top area toward the 0.30 mm^2 row (divider aspect ratio, planning spacings)
-
-### 2026-10-15
-
-- **PR #793**: docs(spec): hold the Area row at 0.30 mm² and record the assembled pll_top as unmet (DR-041)
-- **PR #787**: docs: state closed measurement issues as unowned, not open owners
-- **PR #784**: feat(sim): stage one shared simulator init file on local and batch backends
-- **Issue #786** (closed): CI red on main: docs cite issues #399/#437/#540 as open after they were closed
-- **Issue #758** (closed): Area row: assembled pll_top measures 0.4078 mm^2 against the 0.30 mm^2 row (x2.217 overhead) -- needs a decision record
-- **PR #783**: Bump Repo Skills 0.19.5 -> 0.24.1
-- **Issue #540** (closed): sim: run the two closed-loop cells DR-025 names against the ratified <= 1 ns Lock criterion
-- **Issue #437** (closed): sim/supply-sensitivity: full 45-point grid at the trimmed lock-detector window
-- **Issue #439** (closed): sim/lock-time: re-take the full 270-run PVT grid against the DR-014-trimmed lock detector
-- **Issue #399** (closed): Settled static phase at the 15 over-bound corners the 12 µs grid sampled on a decaying tail (DR-012 Decision 6)
-
-### 2026-10-14
-
-- **Issue #292** (closed): Layout: draw real per-block transistor-level layout for VCO, PFD/CP, divider-chain, lock-detector (#17's floorplan is planning-only)
-
-### 2026-10-11
-
-- **Issue #774** (closed): Dedupe claim-checker Python helpers copied across check scripts
-- **Issue #776** (closed): Consolidate duplicated h_wire, snap_um, via1_stack, tap_strip helpers into _canvas.py
-- **PR #775**: refactor: dedupe claim-checker Python helpers into lib/checklib
-- **PR #777**: refactor: consolidate h_wire, snap_um, via1_stack and tap_strip into _canvas.py
 

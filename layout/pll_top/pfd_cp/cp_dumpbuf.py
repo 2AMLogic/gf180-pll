@@ -333,41 +333,20 @@ failures this exact algorithm already fixed there.
 """
 
 
-def _verify_riser_plan(planned: Sequence[tuple[str, float, float]], min_pitch: float) -> None:
-    """Raise unless ``planned`` (an already-decluttered ``(net, x, y)`` riser
-    plan) puts exactly one net on every Metal3 riser column, with every two
-    distinct columns at least ``min_pitch`` apart. Thin wrapper around
-    ``cp_array.py``'s own ``_verify_riser_plan()`` (issue #359/#391,
-    consolidated here in issue #413), passing this module's own name so the
-    raised ``ValueError`` messages still say ``cp_dumpbuf`` rather than
-    ``cp_array`` -- split out from :func:`check_riser_columns` for the
-    identical reason ``cp_array.py``'s own version is: a test can prove this
-    half raises on a synthetic two-nets-one-column plan without needing an
-    input that also survives :func:`declutter_riser_x`'s own (already
-    correct) net-aware decluttering to reach it.
-    """
-    cp_array._verify_riser_plan(planned, min_pitch, module="cp_dumpbuf")
+_verify_riser_plan = partial(cp_array._verify_riser_plan, module="cp_dumpbuf")
+"""``cp_array.py``'s own ``_verify_riser_plan()`` (issue #359/#391,
+consolidated here in issue #413), bound to this module's own name so the
+raised ``ValueError`` messages say ``cp_dumpbuf`` rather than ``cp_array``.
+"""
 
 
-def check_riser_columns(
-    points: Sequence[tuple[str, float, float]], min_pitch: float = RISER_MIN_PITCH_UM
-) -> list[tuple[str, float, float]]:
-    """Run :func:`declutter_riser_x` over ``points`` and raise (via
-    :func:`_verify_riser_plan`) unless the result puts exactly one net on
-    every Metal3 riser column, with every two distinct columns at least
-    ``min_pitch`` apart.
-
-    This is the build-time proof issue #391 (following #359's own precedent
-    in ``cp_array.py``) asks for: a two-nets-on-one-column allocation (the
-    exact defect issue #391 found -- this module's entire standalone GDS
-    collapsing onto one electrical net) is asserted against, not left as a
-    comment, on *every* call to :func:`_route_nets`, i.e. on every
-    :func:`build`. Returns the decluttered plan so a caller that already
-    needs it does not have to run :func:`declutter_riser_x` twice.
-    """
-    planned = declutter_riser_x(list(points), min_pitch)
-    _verify_riser_plan(planned, min_pitch)
-    return planned
+check_riser_columns = partial(cp_array.check_riser_columns, module="cp_dumpbuf")
+"""``cp_array.py``'s own ``check_riser_columns()``, bound to this module's own
+name for the same reason. This is the build-time proof issue #391 asks for: a
+two-nets-on-one-column allocation (this module's entire standalone GDS
+collapsing onto one electrical net) is asserted against on every
+:func:`build`, via :func:`_route_nets`.
+"""
 
 
 def _merge_riser_points(pad_centers: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:

@@ -2,8 +2,17 @@
 
 gf180-pll is an integer-N ring-oscillator PLL for the `gf180mcuD` open PDK, built by agents in the
 open flow (xschem, ngspice, klayout-tools) with every claim backed by a committed evidence record.
+It is a canary: its second job is to file every tooling gap it hits against klayout-tools
+([`README.md`](../README.md), "Why this is public"). The deliverable it is driving toward is T1
+(sim-validated) on the klayout-tools design-evidence ladder, meaning every applicable T1 row of
+[`signoff/tier-report.json`](../signoff/tier-report.json) graded `met` (tracker #127). Of the 22
+T1 rows today, 8 are `met`, 13 are `unmet` and one is `not_applicable`: digital item 6, exempt
+because none of that partition's ratified spec rows is statistical
+([`signoff/README.md`](../signoff/README.md), "Item 6 today"). The report's three other rows, one
+each for T2 to T4, are later rungs and not part of this goal. T1 is on the way up the README's
+ladder: simulation-complete, then layout DRC/LVS-clean, then a shuttle seat, then measured silicon.
 
-Status as of 2026-11-13, `main` @ `658a7fdf`.
+Status as of 2026-12-21, `main` @ `82990262`.
 
 Every `#N` open/closed annotation on this page is as of that pin, not the forge today — re-check
 the forge before acting on one. State claims on this page are written one of two ways and no
@@ -20,128 +29,138 @@ This page says what comes next and why. It does not restate status: the machine 
 ## Where it stands
 
 - **Spec.** `spec/pll.md` is ratified with amendments; Lock time (row 9) and Lock detector (row 16)
-  are carved out and unratified. DR-037 (supply budget), DR-038 (output-band ceiling) and DR-042
-  (loop-filter C2 device) are `proposed`, not ratified.
-- **Simulation.** 108 evidence records across 27 campaigns (`sim/STATUS.md`). Closed-loop lock is
+  are carved out and unratified. By their `Status` lines, 37 of the 44 decision records are
+  `proposed`, not ratified; DR-042 (loop-filter C2 device) was ratified on 2026-12-24 (PR #1201,
+  merged as `dce6541f`). This page names six of the most recent still `proposed`, a selection and
+  not the full list: DR-037 (supply budget), DR-038 (output-band ceiling), DR-040 (simulator init
+  file), DR-041 (area row held, miss recorded), DR-043 (LVS `--combine`) and DR-044
+  (reference-spur bound held, 200 MHz miss recorded). DR-039 and the 30 older `proposed` records
+  wait on ratification too.
+- **Simulation.** 144 evidence records across 29 campaigns (`sim/STATUS.md`). Closed-loop lock is
   not shown across PVT: `lock-time` passes 21/135 cold-start rows, `output-range` 0/45. Period
-  jitter: deterministic part at 45/45 corners, random part bounded (DR-032, DR-033). Reference spur:
-  5/45 corners at 150 MHz; neither 200 MHz band-top campaign has a measured record.
-- **Harness migration.** `loop-dynamics` reproduces its baseline on the batch backend (PR #903,
-  pilot GO). `output-range` ran its full 90-row grid there (PR #909): 83/90 measured, NO-GO against
-  the proposed tolerances.
+  jitter: deterministic part inside the 1.0 % line at 45/45 corners at both 150 MHz and 200 MHz,
+  random part bounded (DR-032, DR-033). Reference spur at the 200 MHz binding point: all 45 points
+  measured, 34 pass and 11 miss −55 dBc (#533 closed on 2026-11-23; DR-044).
+- **Harness migration.** `loop-dynamics`, `lock-time` (PR #1118) and `supply-sensitivity`
+  (PR #1204) run from batch manifests. `output-range` ran its full 90-row grid there: 83/90
+  measured, NO-GO against the proposed tolerances (#878 closed on 2026-12-06).
 - **Layout.** All four sub-blocks are drawn, DRC-clean and LVS-matched on the foundry decks
   (generated table in `layout/STATUS.md`). The assembled `pll_top` GDS is committed with one
-  inherited DRC violation (`MIMTM.3` on the loop filter's C2), no top-level LVS, and 0.4078 mm²
-  against the ratified 0.30 mm² area row (DR-041 holds the row and records the miss).
-- **PDK pin.** The repo is on open_pdks `f6eeac7` (#789). The records the reader-facing documents
-  cite were measured under the previous pin and are being re-qualified (#790).
-- **T1 evidence ladder** (`klt signoff`, klayout-tools 0.9.2): **8 of 22 rows met** — items 1, 2, 9 and
-  10 on both partitions.
+  inherited DRC violation (`MIMTM.3` on the option-A C2), no top-level LVS on `main`, and
+  0.4078 mm² against the ratified 0.30 mm² area row (DR-041). The option-B loop filter that
+  removes `MIMTM.3` is drawn and checked on its own
+  ([`PROOF.md`](../layout/evidence/loop-filter-optionB-variantD/PROOF.md): DRC-clean,
+  LVS-matched, on a KLayout newer than the repository pin) but is not yet assembled into `pll_top`.
+- **PDK pin.** The repo is on open_pdks `f6eeac7` (#789). Re-qualifying the cited records (#790)
+  is done for device characterization (#825) and lock-detector/divider (#827); the ledgers
+  `sim/REPIN-DELTAS-f6eeac7-*.md` list what is still owed under #826 and #828.
+- **T1 evidence ladder** (`klt signoff`, klayout-tools 0.9.2): **8 of 22 rows met** — items 1, 2,
+  9 and 10 on both partitions. Of the other 14, 13 are unmet and one (digital item 6) is
+  `not_applicable`.
 
 | T1 item | Verdict | What is missing |
 |---|---|---|
 | 1 Design sources | met | — |
-| 2 Layout | met | envelope pins the committed GDS by content hash plus the assembly generator and its geometry digest; the inherited `MIMTM.3` on C2 and the missing top-level LVS are items 3/4 (#753, #149), and a GDS change re-stales this row until re-attested |
-| 3 DRC clean | unmet | block-level clean report; `MIMTM.3` (#753, then #149) |
-| 4 LVS clean | unmet | top-level LVS has not run (#149) |
-| 5 Corner verification vs ratified spec | unmet | digital partition cites one `klt sim` envelope (divider-ratio-chain f200n33, 45/45, #1083) — row 3 covered at one divisor; still owed: the N=64 retiming margins (`timing_margin_missing`, #1090), the other campaigns' envelopes, and rows 9/16 unratified |
-| 6 Monte Carlo evidence | unmet (digital: N/A) | see `signoff/README.md`, "Item 6" — `klt yield` envelopes derived and cited from both MC campaigns (#1081, `signoff/yield/`); analog `unmet` / `undersized_sample` (n < 183/corner on the four budget terms — #1092 owns the draw-count raise; the VCO coverage citation grades `met`), digital `not_applicable` granted |
+| 2 Layout | met | pins the committed GDS by content hash; a GDS change (the option-B reassembly) re-stales this row until re-attested |
+| 3 DRC clean | unmet | block-level clean report on the foundry deck; `MIMTM.3` (#753, then #149) |
+| 4 LVS clean | unmet | no `pll_top` LVS record on `main` (PR #981, #987, #149) |
+| 5 Corner verification vs ratified spec | unmet | digital: `partial_coverage` — three cited `klt sim` artifacts grade met (#1083, #1090); the lock-detector row is unratified. Analog: `no_evidence`, no campaign cited as a `klt sim` envelope |
+| 6 Monte Carlo evidence | unmet (digital: N/A) | analog `undersized_sample`: n < 183 per corner on the four budget terms (#1092) |
 | 7 Post-layout verification | unmet | needs a clean block layout to extract (#18) |
-| 8 Characterization report | unmet | `sim/CHARACTERIZATION.md` exists but is uncited (#843) |
+| 8 Characterization report | unmet | `sim/CHARACTERIZATION.md` exists but is uncited (#843, after #829) |
 | 9 Testbenches shipped | met | — |
 | 10 Repo hygiene | met | — |
-| 11 Power delivery | unmet | `klt erc` on `pll_top` is clean; the paired block-level `klt lvs` envelope does not exist |
+| 11 Power delivery | unmet | ERC envelopes exist for every cell (#1082, #1085); `klt lvs` envelopes exist for `vco_block`, `lock_detector` (#930), `pfd_cp` (#945) and `divider_chain` (#1217), none for `pll_top`; nothing is cited |
 
 ## Now
 
-1. **Option-B C2: physical checks first (#753).** Run the unmodified variant-D DRC and LVS on the
-   option-B loop filter, with the opened-link control, before any grid is launched (DR-042 Decision
-   4; the ruling on #753 sets this order). *Done when* the DRC and LVS logs and an updated
-   `PROOF.md` are committed under `layout/evidence/loop-filter-layout/`, stating clean or naming
-   each violation. This is the item everything in layout signoff waits on.
-2. **Re-qualify the remaining record groups under `f6eeac7` (#826, #827, #828).** This item began
-   as the device-characterization group (#825), which closed completed on 2026-11-14; what is
-   live is the rest of #790's children — the VCO/output/charge-pump/PFD records (#826) first.
-   *Done when* every cited record has a successor record naming what it supersedes, with an
-   old-versus-new delta table.
-3. **Correct the "no `klt drc` / `klt lvs` envelope exists" statements.** `signoff/README.md` and
-   `layout/README.md` predate the envelopes committed under
-   `layout/evidence/vco-layout/klt-curated-836*/` and
-   `layout/evidence/pll-top-layout/klt-curated-836/`. *Done when* both files describe what is
-   committed and why it is still uncited (#929).
-4. **`klt lvs` envelope for `lock_detector`.** Only `vco_block` has one (`klt-curated-836-recheck/`,
-   `status: match`). *Done when* a request, report and `RECORD.md` are committed under
-   `layout/evidence/lock-detector-layout/`, whatever the verdict, with any tool gap filed on
-   klayout-tools. No issue yet.
+1. **Close out the option-B C2 (#753).** Stage one (stock variant-D DRC and LVS with the
+   opened-link control) and stage two (the `devchar-passives` comparison and the `loop-dynamics`
+   grid, all 140 cells inside DR-042 Decision 3.2) are recorded on `main`. The operator's ruling
+   of 2026-12-19 accepted the off-pin (KLayout 0.30.12) physical-verification run as recorded and
+   returned DR-042 for ratification; DR-042 was ratified on 2026-12-24 by the two reviewer keys
+   (PR #1201, merged as `dce6541f`, with no operator sign-off). Ratification decided the device
+   and is not signoff: the assembled `pll_top` still holds the option-A filter, post-layout
+   equivalence is unmeasured, and the DRC/LVS verdicts are still off the KLayout pin. What is
+   left is the option-B `pll_top` reassembly with formal DRC and LVS (#149, #987) and post-layout
+   equivalence (#18), and each needs its own scoped authorization, as #753's hold note asks.
+   *Done when* the formal DRC and LVS reports are committed and post-layout equivalence is
+   recorded. Everything in layout signoff waits on that authorization.
+2. **Finish re-qualification under `f6eeac7` (#826, #828).** Owed per the ledgers: under #826 the
+   six `vco-tuning-range` Monte Carlo records and the three `mc-cp-mismatch` records (PR #1074,
+   open as of `82990262`); under #828 `supply-sensitivity` (PR #1207, open as of `82990262`,
+   with its verdict movements filed as #1206) and the 270-point `lock-time` grid. *Done when*
+   every cited record has a successor record naming what it supersedes, with an old-versus-new
+   delta table.
+3. **Reference input contract (#680, then #499).** The full 288-point batch grid ran: 286
+   points measured, 44 of 45 corners inside both bounds (PR #1205, open as of `82990262`, with
+   a draft DR-045). As recorded on #680 on 2026-12-21, two of its criteria are unmet as run:
+   all 288 points measured (two points lack a delay measurement), and the six-point pilot
+   ahead of the grid (18 grid jobs were launched before the pilot, and 15 of those points were
+   reused in the record). *Done when* the record lands and the operator has disposed of both
+   the 286/288 measurement result and the pilot ordering. #499 may proceed only after both.
+4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
 
-- **Formal block-level DRC and LVS reports for `pll_top` (#149)** — after #753 clears `MIMTM.3`.
-  Done when both reports are committed and items 3 and 4 can be cited.
+- **Cite the re-qualified records (#829), then item 8 (#843), then close #790 and #788** — after
+  Now 2.
+- **Reassemble `pll_top` on the option-B loop filter, then formal DRC and LVS (#149, #987)** —
+  DR-042 was ratified on 2026-12-24, so this waits on the scoped authorization #753's hold note
+  asks for. PR #981 holds the first top-level LVS run (a mismatch, fully decomposed); #987 is
+  its successor run on the `f6eeac7` invocation. Done when both reports are committed and items 3
+  and 4 can be cited.
 - **Post-layout extracted re-run of the verification suite (#18)** — after #149. Done when
   extracted-netlist records sit beside their schematic baselines with deltas stated (item 7).
-- **Remaining re-qualification groups (#826, #827, #828)** — in motion as Now item 2; when they
-  land, #829 cites the new records and regenerates the sign-off; then #843 cites
-  `sim/CHARACTERIZATION.md` for item 8; then #790 and #788 close.
-- **`klt lvs` envelopes for `pfd_cp` and `divider_chain`** — after Now 4 shows the recipe carries
-  over. With all four, item 11's pairing has its sub-block half. The ERC half of that pairing is
-  done since 2026-11-20 (#1082): every cell has an antenna-graded ERC envelope in its dated
-  `erc-antenna-20261120/` record (`divider_chain` clean end to end; the `violate` verdicts
-  elsewhere are corroborated false positives of the no-diode-credit area model,
-  2AMLogic/klayout-tools#6975), and the pinned grader resolves the ERC half of `vco_block`,
-  `divider_chain` and `lock_detector` with no reason — what remains for the pairing is the LVS
-  envelopes and the citation decision (#149 / #987), plus the measured `supply_not_continuous`
-  reasons on `pll_top`/`pfd_cp` (`erc.missing_tie` on the `PSRC` dump-buffer tub; #1085 declared
-  their `ties[]` on the klt 0.9.2 box selectors and graded them, closed 2026-11-24 by PR #1095 —
-  records in each cell's `erc-ties-20261121/`).
-- **`mc-cp-mismatch` harness migration (#879)** — after #878 is closed out.
-- **C2 electrical validation (#753, second stage)** — `devchar-passives` for the option-B MIM and
-  the 140-cell `loop-dynamics` grid, after stage one is clean and the simulator on the workers can
-  load this repo's decks.
-- **200 MHz band-top campaigns (#503, #533)** — after #755 gives matching pilots on both backends.
-  Done when each has a 45-point record.
-- **Reference input contract (#499)** — after #680.
-- **Post-supply-step re-lock campaign (#405, #395)** — after the simulator blocker below.
+- **Item 11 pairing.** The block-level
+  `pll_top` envelope (#149 / #987), then the citation decision.
+- **Item 6 sample size (#1092)** — raise the per-corner draw count to at least 183 on the four
+  budget terms, on the record PR #1074 lands.
+- **Supply-sensitivity movements under the new pin (#1206)** — two 3.63 V cells cross the
+  static-phase bound and the lock flag moves at six cells; no limit is changed. Needs a
+  disposition once PR #1207 lands.
+- **Post-supply-step re-lock campaign (#405, #395)** — instrumentation is on `main`; the campaign
+  and DR-011 Decision 4's replacement record are owed.
 
 ## Later
 
 - **Sustained lock across PVT.** Is the `lock-time` shortfall a test window that is too short, or
   the loop? Rows 9 and 16 stay unratified until measured. `sim/STATUS.md` also lists measurements
   left unowned when #399, #437 and #540 closed; they need refiling with a scope.
-- **Area.** Which levers from `layout/evidence/pll-top-layout/area-feasibility/` are worth drawing
-  to move 0.4078 mm² toward the 0.30 mm² row?
+- **Reference spur at 200 MHz.** DR-044 proposes holding the −55 dBc bound and recording the miss.
+  All 45 corners were measured and 11 of them are limit violations, not unmeasured points;
+  `sim/STATUS.md` names the disposition of those 11 misses as the open item.
+- **Area.** DR-041 holds the 0.30 mm² row, records 0.4078 mm² as unmet and authorized a bounded
+  feasibility study (Decision 3), not a layout change. The study ran (#792 closed on
+  2026-10-16): neither lever it tested, nor the two combined, reaches the row, and its best
+  assembled result is 0.3513 mm², 17.1 % over
+  ([`PROOF.md`](../layout/evidence/pll-top-layout/area-feasibility/PROOF.md)). It leaves two
+  routes it did not take: a re-floorplan outside those levers, or the separate decision record
+  DR-041 Decision 4 requires for any upward amendment. Either one needs a new authorization.
 - **Lock-detector trim on silicon.** DR-022 finds the trim rule executable only in simulation on
   this die; what observable would make it executable at test?
-- **Items 5 and 6 as `klt` envelopes — answered for item 5 (2026-11-21, #1083): migrate.** The
-  `f200n33` slice of `divider-ratio-chain` ran through `klt sim --backend batch` (45/45 corners
-  PASS, every measurement identical to the committed f6eeac7 record, staged models pinning the
-  PDK on the worker) and `klt signoff` grades the citation: item 5's digital reason moved off
-  `no_evidence` to `timing_margin_missing` with row 3 covered by derived `spec_row` coverage.
-  Migrating campaigns does yield gradeable envelopes; DR-028 quarantine was not needed here
-  because the values agree at the record's printed precision (both report ngspice-47; the
-  envelope records no binary hash, and the committed request stages no simulator init (DR-040 decision 1 unmet
-  here) and no init marker was retained (decision 2 unmet; 2AMLogic/klayout-tools#7368),
-  so the comparison is `unattributed` under DR-040 until the request stages the init and
-  the runner retains evidence of it). Recommendation: migrate the remaining campaigns to `klt sim` and retire
-  `sim/harness/batch.py` once the last grid it owns has a successor envelope — follow-ups:
-  #1090 (the rest of `divider-ratio-chain`, including the N=64 retiming margins that clear
-  `timing_margin_missing`), #1081 (item 6 `klt yield` sample sets). Upstream gaps that bound
-  what the envelopes can say: 2AMLogic/klayout-tools#7006 (row coverage is row-binary — no
-  way to declare a slice of a row's sweep), #7007 (`chgtol` cannot live in the request's
-  `ngspice_options`); a failing envelope still credits nothing (#6027).
-- **5.0 V analog rail.** The Chipalooza proposal records that the design is 3.3 V-only; is a 5.0 V
-  variant in scope at all?
+- **Remaining campaigns as `klt sim` envelopes.** Item 5's pilot answered "migrate" (#1083,
+  #1090): migrated campaigns yield gradeable envelopes. The analog partition's campaigns are
+  still in the repository's own record format, and `sim/harness/batch.py` retires once the last
+  grid it owns has a successor envelope. Upstream gaps that bound what an envelope can say:
+  2AMLogic/klayout-tools#7006, #7007, #7368.
+- **5.0 V analog rail.** The Chipalooza proposal records that the design is 3.3 V-only (#237).
 
 ## Blocked and waiting
 
-- **Simulator version.** #680, #755 and #405 are parked because the simulator now on the workers and
-  the batch image fails at netlist load on this repo's MOS-capacitor instances (recorded on #755 and
-  #680). Every grid campaign above waits on a matched simulator pair across both backends.
-- **Operator decisions pending:** how #878 closes out given the NO-GO record; where the simulator
-  init file is supplied (#755, DR-040); how the two band-top campaigns proceed after their pilots
-  disagreed with the local run (#533, #503); the README chart source (#479).
-- **Ratification pending:** DR-037, DR-038 and DR-042 are `proposed`.
-- **Held:** PR #739 (partial reference-input-contract record), PR #911, #861 (CodeQL flake).
+- **Ratification pending (operator, two-key process in `spec/README.md`):** 37 of the 44
+  decision records are `proposed`; DR-042 left the list when PR #1201 merged as `dce6541f` on
+  2026-12-24. The six named under "Where it stands" (DR-037, DR-038, DR-040, DR-041, DR-043 and
+  DR-044) are a selection, not the full list. #986, open as of `82990262`, is the reminder to
+  refresh DR-038's evidence transcript in its ratification commit.
+- **`mc-cp-mismatch` harness migration (#879):** deferred behind the seeded-validation gate,
+  which `output-range`'s NO-GO record did not clear (decision recorded on #879 on 2026-12-09,
+  reversible by the operator).
+- **Batch-versus-pinned simulator divergence (#549):** parked `loom:blocked` as of `82990262`;
+  the park reason is on the issue.
+- **Held pull requests, open as of `82990262`:** #1205 and #1074 (operator disposition), #1207
+  (changes requested), #981 (changes requested; top-level LVS), #1033 (merge-risk hold, listed
+  in #270). #1201 (DR-042 ratification) left the list: it merged as `dce6541f` on 2026-12-24.
 
 ## Not planned
 
@@ -149,3 +168,21 @@ This page says what comes next and why. It does not restate status: the machine 
 - Relaxing a ratified spec row to make a result pass; a miss is recorded and a decision record is
   written.
 - Silicon measurement: `measurements/` stays empty until there is silicon.
+
+## Open direction questions
+
+1. DR-042 was ratified on 2026-12-24 (PR #1201). Is the option-B `pll_top` reassembly with
+   formal DRC and LVS (#149, #987) and the post-layout re-run (#18) authorized as the next layout
+   work, as #753's hold note asks?
+2. Closed-loop lock is not shown across PVT (`lock-time` 21/135 cold-start rows, `output-range`
+   0/45) and no open issue owns the measurements left behind when #399, #437 and #540 closed.
+   Should they be refiled, with what scope, and before or after layout signoff?
+3. Eleven of 45 corners miss the −55 dBc reference-spur line at 200 MHz. After DR-044 records the
+   miss, is the follow-up a design change, a change to the ratified band, or neither for v1?
+4. The assembled block measures 0.4078 mm² against the 0.30 mm² row. DR-041 authorized a bounded
+   feasibility study, not a layout change; that study (#792 closed on 2026-10-16) found that
+   neither tested lever, nor the two combined, reaches 0.30 mm². Is new layout work on area
+   authorized (the re-floorplan the study did not evaluate), and if so before or after the
+   option-B reassembly?
+5. Is a 5.0 V analog-rail variant in scope at all, or does the block stay 3.3 V-only against the
+   Challenge #5 brief (#237)?
