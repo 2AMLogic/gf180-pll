@@ -278,12 +278,20 @@ cloop_window_trim_params() {
 # tb.json manifest's static configuration params, and a testbench fragment's
 # DUT instance line, are exactly what this file's own encoding produces.
 # Originally duplicated byte-for-byte between sim/reference-spur and
-# sim/period-jitter-band-top (#276); consolidated here so both campaigns
-# check against one copy of this logic rather than two.
+# sim/period-jitter-band-top (#276); the per-field helpers were consolidated
+# here so both campaigns check against one copy of that logic rather than two.
+# The whole-manifest checks followed in two steps, each taken when a second
+# campaign turned up needing the same body: cloop_check_band_top_config for
+# the per-point-band campaigns (#881), and cloop_check_static_config for the
+# fixed-band ones (#1123), so that a change to what pll_top's static bits mean
+# -- the 4-bit lock-detector window trim, for instance -- is made once.
 #
-# Every function below sets the caller's `fail` variable to 1 on mismatch and
-# leaves it alone on a match -- callers declare `fail=0` before the first call
-# and `exit "${fail}"` after the last, same as before extraction.
+# The per-field functions (`cloop_check_field`, `cloop_check_codes`,
+# `cloop_check_instance_line`) set the caller's `fail` variable to 1 on
+# mismatch and leave it alone on a match.  The two whole-manifest checks are
+# the only thing a check_config.sh needs to call: each sets `fail=0`, prints
+# its sections, prints the PASS/FAIL verdict and returns that status, so a
+# wrapper is one call under `set -e` and exits with it.
 
 # cloop_check_field <tb.json> <field> <want>
 #
@@ -340,6 +348,80 @@ cloop_check_instance_line() {
   fi
 }
 
+# cloop_check_setup <tb.json>
+#
+# What both whole-manifest checks open with, set in the CALLER's scope -- the
+# same dynamic-scoping contract as `fail`: `campaign`, the name of the
+# directory holding tb.json; `N`, the operating point tb.json declares, read
+# back out of the manifest itself so the check cannot drift from it; `wintrim`,
+# the lock detector's 4-bit window trim (DR-014, #411) at the CENTRE code,
+# because neither kind of campaign is about the lock window -- they run the
+# cell at the middle of its range, and sim/lock-window-trim owns the per-part
+# code; and `fail=0`.
+cloop_check_setup() {
+  campaign="$(basename "$(dirname "$(cd "$(dirname "$1")" && pwd)")")"
+  N="$(python3 -c 'import json,sys; print(int(float(json.load(open(sys.argv[1]))["params"]["nratio"])))' "$1")"
+  wintrim=${CLOOP_WINDOW_TRIM_NOMINAL:-8}
+  fail=0
+}
+
+# cloop_check_dut_instance <deck.sp>
+#
+# The closing section both whole-manifest checks share: the DUT instance line
+# in the deck must be `cloop_instance`'s output verbatim, folded onto
+# continuation lines -- same ports, same ORDER, since the instance line is
+# positional and a swapped pair simulates happily without erroring.
+cloop_check_dut_instance() {
+  echo "DUT instance line (cloop_instance xdut):"
+  cloop_check_instance_line "$1" xdut
+}
+
+# cloop_check_verdict
+#
+# The one PASS/FAIL line every check_config.sh ends with -- PASS on stdout,
+# FAIL on stderr -- stated once so the wording cannot drift between campaigns.
+# Deliberately does NOT return the status: the caller follows it with
+# `return "${fail}"`, exactly as before this was factored out.
+cloop_check_verdict() {
+  if [ "${fail}" -eq 0 ]; then
+    echo "PASS -- tb.json's configuration bits are sim/lib/pll_top_dut.sh's own encoding"
+  else
+    echo "FAIL -- fix tb.json (or the deck) to match sim/lib/pll_top_dut.sh" >&2
+  fi
+}
+
+# cloop_check_static_config <tb.json> <deck.sp> [<band> [<trim>]]
+#
+# The whole check_config.sh body shared by the fixed-band campaigns, whose VCO
+# band code is one static setting (in tb.json's `params`) rather than per
+# point.  Reads N from tb.json, then asserts: the divider codes are
+# cloop_divider_params' output for that N; the band bits are
+# cloop_band_params' output for <band>; the Icp-trim bits are
+# cloop_trim_params' output for <trim>; the window-trim bits are the centre
+# code's; and the deck's DUT instance line is cloop_instance's output.  <band>
+# and <trim> default to 6 and 0: the 150 MHz operating point both campaigns
+# that call this run at (f_ref = 25 MHz, N = 6, band 6, one unit leg).  The
+# campaign name in the banner is the campaign directory's name.  Returns 0 if
+# every bit matches, 1 otherwise.
+cloop_check_static_config() {
+  local tb="$1" deck="$2" band="${3:-6}" trim="${4:-0}" campaign N wintrim
+  cloop_check_setup "${tb}"
+
+  echo "${campaign} config check -- N=${N}, band=${band}, Icp trim code=${trim}"
+  echo "divider (cloop_divider_params ${N}):"
+  cloop_check_codes "${tb}" "$(cloop_divider_params "${N}")"
+  echo "VCO band (cloop_band_params ${band}):"
+  cloop_check_codes "${tb}" "$(cloop_band_params "${band}")"
+  echo "Icp trim (cloop_trim_params ${trim}):"
+  cloop_check_codes "${tb}" "$(cloop_trim_params "${trim}")"
+  echo "window trim (cloop_window_trim_params ${wintrim}):"
+  cloop_check_codes "${tb}" "$(cloop_window_trim_params "${wintrim}")"
+
+  cloop_check_dut_instance "${deck}"
+  cloop_check_verdict
+  return "${fail}"
+}
+
 # cloop_check_band_top_config <tb.json> <deck.sp>
 #
 # The whole check_config.sh body shared by the band-top campaigns, whose VCO
@@ -352,16 +434,7 @@ cloop_check_instance_line() {
 # every bit matches, 1 otherwise.
 cloop_check_band_top_config() {
   local tb="$1" deck="$2" campaign N trim=0 wintrim bit pid band b0 b1 b2 want got
-  campaign="$(basename "$(dirname "$(cd "$(dirname "${tb}")" && pwd)")")"
-  # The operating point tb.json declares, read back out of the manifest itself
-  # so this check cannot drift from it.
-  N="$(python3 -c 'import json,sys; print(int(float(json.load(open(sys.argv[1]))["params"]["nratio"])))' "${tb}")"
-  # The lock detector's 4-bit window trim (DR-014, #411): the CENTRE code.
-  # These campaigns are not about the lock window, so they run the cell at the
-  # middle of its range; sim/lock-window-trim owns the per-part code.
-  wintrim=${CLOOP_WINDOW_TRIM_NOMINAL:-8}
-
-  fail=0
+  cloop_check_setup "${tb}"
 
   echo "${campaign} config check -- N=${N}, Icp trim code=${trim}, band per point"
   echo "divider (cloop_divider_params ${N}):"
@@ -409,15 +482,7 @@ for pid, spec in sorted(points.items()):
 PY
 )
 
-  # The DUT instance line in the fragment must be `cloop_instance`'s output
-  # verbatim, folded onto continuation lines: same ports, same ORDER.
-  echo "DUT instance line (cloop_instance xdut):"
-  cloop_check_instance_line "${deck}" xdut
-
-  if [ "${fail}" -eq 0 ]; then
-    echo "PASS -- tb.json's configuration bits are sim/lib/pll_top_dut.sh's own encoding"
-  else
-    echo "FAIL -- fix tb.json (or the deck) to match sim/lib/pll_top_dut.sh" >&2
-  fi
+  cloop_check_dut_instance "${deck}"
+  cloop_check_verdict
   return "${fail}"
 }

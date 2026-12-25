@@ -245,12 +245,15 @@ exceeds one agent step can hand its completed points from host to host
   scans the manifests in `manifests/artifacts/` for per-point entries under
   its own grid fingerprint, fetches them (`klt artifact get`), re-verifies
   each fetched object's sha256, and replays each point through the same
-  parser and qualification gate `--resume` uses. Only the points that were
-  never stored — or whose stored log fails to qualify, e.g. a stored
-  killed-deck log with the timeout banner, or an object that fails its
-  sha256 check — are simulated. A grid that does not match the fingerprint
+  parser and qualification gate `--resume` uses. For a log-only bench, only
+  the points that were never stored or whose stored log fails to qualify
+  (e.g. a stored killed-deck log with the timeout banner, or an object that
+  fails its sha256 check) are simulated. A grid that does not match the fingerprint
   adopts nothing: adoption is keyed on a proven-identical grid, never a
-  best-effort one. The progress output states the adopted vs. fresh split.
+  best-effort one. Benches declaring `raw_files` simulate afresh when using
+  cross-host adoption, since the per-point store carries only logs and
+  cannot establish that a waveform came from the same simulation. The
+  progress output states the adopted vs. fresh split when points are adopted.
 - **Disclosure.** The minted record carries an **Artifact-adopted points**
   bullet naming the adopted/fresh split, the fingerprint, and the earlier
   attempt(s) whose manifests supplied the points. Adopted points carry
@@ -593,10 +596,12 @@ key: a measurement not declared in `measure`, `raw_measures`, a phase or
 `derived.measures`; a limit key other than the six above; an entry that is not
 an object; an entry with no limit (empty or all `null`); a non-numeric,
 boolean or non-finite threshold; a coverage limit that is not a non-negative
-integer; and contradictory bounds (`min` > `max`, and likewise for the
-coverage and spread pairs). Negative `min`/`max` are allowed. An `optional`
-measurement is an ordinary check target; its absence at run time and the
-singleton-grid `min_spread_pct` exemption are unchanged.
+integer; contradictory bounds (`min` > `max`, and likewise for the
+coverage and spread pairs); a `min_measured_points` larger than the manifest's
+own declared grid (see the coverage note under `optional`). Negative
+`min`/`max` are allowed. An `optional` measurement is an ordinary check target;
+its absence at run time and the singleton-grid `min_spread_pct` exemption are
+unchanged.
 
 `min_spread_pct` is a harness-integrity check: if `.temp` or a `.lib` section
 silently failed to apply, a strongly PVT-sensitive measurement would come back
@@ -990,6 +995,23 @@ Mark those measurements `optional` and an absent result becomes data:
 | `max_measured_points` | at most N points may produce this measurement — `0` is "this must never assert" |
 | `min_measured_points` | at least N points must produce it — "this must always assert" |
 
+`min_measured_points` is not applicable to an executed grid with fewer than N
+points, which cannot meet it even when every point measures — a
+`--corners typical --temps 27 --supply-tol 0` debugging run against a 205-point
+claim reads `PASS`, not `CHECK FAIL`. It is still enforced on any grid with N
+or more points, and `max_measured_points` applies to every grid.
+
+Because that exemption keys on the *executed* grid, a minimum larger than the
+grid the manifest itself declares would be inapplicable to every run — the
+complete campaign included — and could publish `PASS` with the coverage check
+never applied. The loader therefore refuses it, with the same status as any
+other malformed `checks` entry: each `min_measured_points` is compared against
+the full declared grid (the manifest's `corners`, `temperatures_c`, supplies,
+`sweeps` and `grid` blocks, with an overlapping block's shared points counted
+once), and a larger limit is rejected naming the measurement, the limit and the
+grid size. A limit at or below the declared grid can then only be inapplicable
+to a narrowed run, which is what the exemption is for.
+
 ### The deck's own waveform: `raw_files` (optional)
 
 Both measurement mechanisms above report **scalars**. A whole class of claim
@@ -1157,7 +1179,11 @@ def derive_tables(run):
   not-measured, for the same reason an `optional` `.measure` is.
 - Derived **tables** are written to `corners/<record-id>/<name>.csv` (append-only,
   like every other artefact there) and rendered into the record's **Result**
-  field ahead of the raw per-point table, with a link.
+  field ahead of the raw per-point table, with a link. A table can grade a
+  whole-run criterion through its optional `verdict`. Use `pass` when the
+  criterion holds, `fail` for a measured violation, and `incomplete` when the
+  required data are missing. A failure makes the record FAIL and an incomplete
+  comparison makes it ERROR. The runner returns the corresponding exit code.
 - Returning an **undeclared** name, or failing to return a **declared** table,
   is an error — a record that silently omits a declared derived quantity is
   weaker than the record it replaces, and a name the record has no column for

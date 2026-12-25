@@ -4,9 +4,7 @@
 # The ONE place the campaign's settings are declared: the operating point,
 # the transient and step/ramp profiles and their escalation budgets, the
 # in-loop calibration constants, the acceptance thresholds, the cited
-# records, and the two window-trim helpers (window_trim_code_of /
-# window_trim_tag_suffix) that turn the trim setting into a code and a
-# work-directory tag suffix.
+# records, and the helpers for selecting the window trim and naming runs.
 #
 # Sourcing contract: every consumer -- run.sh, report.sh, reexamine.sh --
 # sources this file AFTER it has established ROOT and loaded
@@ -102,6 +100,17 @@ KWINTRIM=${SIM_WINTRIM:-rule}
 # this same function up from this file -- so the two cannot drift.
 window_trim_tag_suffix() {
   if [ "${KWINTRIM}" = "rule" ]; then printf ''; else printf '_W%s' "${KWINTRIM}"; fi
+}
+
+# Work directory for one steady-state row. Keep the original spelling so
+# cached runs and their decks/logs remain addressable by the reporter.
+steady_work_tag() {
+  local bundle="$1" temp="$2" vdd="$3" fout="$4" tstop="$5" tmax="$6" kind tag
+  kind="$(awk -v f="${fout}" 'BEGIN { printf "f%03d", f/1e6 }')"
+  tag="${kind}_${bundle}_T${temp}_V${vdd}"
+  [ "${tstop}" = "${KTSTOP_BASE}" ] || tag="${tag}_X${tstop}"
+  [ "${tmax}" = "${KTMAX_BASE}" ] || tag="${tag}_M${tmax}"
+  simenv_mktag "${tag}$(window_trim_tag_suffix)"
 }
 
 # DR-013's window-vs-offset crossing, and the corners it is asked at (#417).

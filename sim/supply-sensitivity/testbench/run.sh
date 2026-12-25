@@ -300,20 +300,7 @@ derive_op_points() {
 if [ "${1:-}" = "--one-lock" ]; then
   shift
   bundle="$1"; temp="$2"; vdd="$3"; band="$4"; vc0="$5"; fout="$6"; fref="$7"; sum="$8"
-  kind="f$(awk -v f="${fout}" 'BEGIN{printf "%03d", f/1e6}')"
-  tag="${kind}_${bundle}_T${temp}_V${vdd}"
-  # A non-default transient length, or a non-default timestep ceiling, gets its
-  # own work directory -- so a settling re-run or a timestep-ceiling cross-check
-  # ADDS evidence rather than overwriting the run it is compared with.
-  [ "${KTSTOP}" = "${KTSTOP_BASE}" ] || tag="${tag}_X${KTSTOP}"
-  [ "${KTMAX}" = "${KTMAX_BASE}" ]   || tag="${tag}_M${KTMAX}"
-  # ... and so does a non-default lock-detector window trim code, on the same
-  # rule and for the same reason (#425).  The suffix names the KWINTRIM SETTING,
-  # not the per-corner resolved code -- see window_trim_tag_suffix() for why
-  # (`rule` has to stay unsuffixed, and the two agree wherever a suffix is
-  # emitted at all).
-  tag="${tag}$(window_trim_tag_suffix)"
-  tag=$(simenv_mktag "${tag}")
+  tag="$(steady_work_tag "${bundle}" "${temp}" "${vdd}" "${fout}" "${KTSTOP}" "${KTMAX}")"
   rundir="${WORK}/${tag}"; log="${rundir}/ngspice.log"
   libs="$(libs_for "${bundle}")"
 

@@ -73,9 +73,9 @@ class BackendError(RuntimeError):
 class DeckRun:
     """One deck's execution, as the runner needs to see it.
 
-    ``output`` is the combined stdout/stderr text the measurement parser reads
-    and the per-corner ``.log`` file is written from -- the same bytes
-    whichever backend produced them.
+    ``output`` is the combined stdout/stderr text the measurement parser reads.
+    For a completed batch deck, ``log_bytes`` retains the worker's exact
+    output for the per-corner record, including carriage returns.
 
     ``host`` names the machine that ran *this* deck. It is never inferred by
     the caller: a backend that cannot determine it reports the empty string,
@@ -109,6 +109,7 @@ class DeckRun:
     #: The execution layer reported a terminal failure for this deck. See the
     #: class docstring for how this differs from ``returncode``.
     execution_failed: bool = False
+    log_bytes: bytes | None = None
 
 
 def deck_dependencies(deck_text: str) -> list[str]:

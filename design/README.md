@@ -1175,13 +1175,24 @@ data (#4 → #10), not DR-001's hand-calc placeholders:
   top plate on `VSS`). MIM is ideally linear (`cv_ratio` = 1.0000) and sits
   directly on `VCTRL`, where a voltage-dependent cap would modulate the ripple
   pole itself. DR-006 originally ratified the option-A device
-  (`cap_mim_2f0_m2m3_noshield`, same size and density); DR-042 (**proposed** —
-  ratified by operator approval of its PR) moves C2 to option B so the device
-  agrees with the repository's process target. The schematic and netlist are
-  *prepared* for it; equivalence of the option-B device (model/PVT and loop
-  dynamics) and variant-D DRC/LVS of the Metal4/Metal5 drawing are **pending**
-  — see DR-042 Decisions 3–5. The pre-DR-042 `sim/` records measured the
-  option-A device and are not relabelled.
+  (`cap_mim_2f0_m2m3_noshield`, same size and density); DR-042 (ratified
+  2026-12-24, PR #1201 — by the two reviewer keys, not by an operator
+  approval) moves C2 to option B so the device agrees with the repository's
+  process target. The schematic and netlist name it, and its two comparison
+  gates are **measured**: the option-B device against option A
+  (`C2_B / C2_A` = 1.0 at all nine passive points and three biases,
+  `sim/devchar-passives/records/20261204-080655-79cf7a7.md`) and the
+  140-cell loop-dynamics grid on the option-B netlist (all 140 cells inside
+  DR-042's tolerances,
+  `sim/loop-dynamics/records/20261204-081022-9193341.md`). The standalone
+  Metal4/Metal5 drawing is DRC-clean and LVS-matched on the stock variant-D
+  decks, on KLayout 0.30.12 — off the 0.28.16 pin, accepted as recorded by the
+  operator's ruling of 2026-12-19 and not reproduced on the pin
+  (`layout/evidence/loop-filter-optionB-variantD/PROOF.md`). **Still
+  pending:** post-layout equivalence and re-assembling `pll_top` with this
+  filter — the assembled layout still holds the option-A C2. Ratification is
+  not signoff; see DR-042 Decision 5 and Consequences. The pre-DR-042 `sim/`
+  records measured the option-A device and are not relabelled.
 
 C1 is the area-dominant element (§ acceptance criteria in #10): at the real
 device density from `sim/devchar-passives`, four 87×87 µm devices consume
@@ -1190,11 +1201,15 @@ for the exact figure at every corner, not a single nominal number.
 
 ## Regenerating and editing
 
-Same convention as every other block: edit `loop_filter.sch` in xschem, save,
-then `design/netlist.sh --top loop_filter` to refresh the committed
-`design/netlist/loop_filter.spice`, and re-run `sim/loop-dynamics/testbench/run.sh`
-to mint a fresh evidence record (records are append-only; the old one
-stands).
+Edit `loop_filter.sch` in xschem and save it. From the repository root, run
+`design/netlist.sh --top loop_filter` to refresh the committed
+`design/netlist/loop_filter.spice`. Follow the shared harness’s
+[batch instructions](../sim/harness/README.md#--backend-where-each-points-ngspice-runs)
+for `python3 sim/run_corners.py loop-dynamics` to append a record with the
+DR-042 per-cell comparison of options A and B. Include
+`--subset-reason 'The passive filter has no active MOS devices or supply node'`
+for the passive-corner and temperature grid specified in the
+[campaign manifest](../sim/loop-dynamics/testbench/tb.json).
 
 ---
 

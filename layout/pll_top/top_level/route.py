@@ -27,6 +27,13 @@ from dataclasses import dataclass, field
 
 from .extract import db
 
+try:
+    from .. import _drc
+except ImportError:  # layout/tests's flat-import convention (see
+    # layout/tests/_env.py's sys.path.insert of ".../pll_top") resolves this
+    # package as a top-level "top_level", one level short of "..".
+    import _drc
+
 DBU = 0.001  # um per database unit -- every block generator writes 1 nm
 
 
@@ -36,7 +43,7 @@ def um(v: float) -> int:
 
 
 # --- rule constants (um) ----------------------------------------------------
-VIA_UM = 0.26
+VIA_UM = _drc.VIA_SIZE_UM  # V1.1/V2.1/V3.1/V4.1: min *and* max
 VIA_PITCH_UM = 0.62  # 0.36 um space: legal even inside a 4x4 array
 VIA_CLEAR_UM = 0.40  # a new via to any existing via on the same layer
 LAND_ENC_UM = 0.06  # the port net's own shape must enclose the via this much (EOL 0.06)

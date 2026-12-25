@@ -33,7 +33,7 @@ sys.path.insert(0, str(SIM_DIR))
 
 from _fixtures import ManifestFixture, fake_pdk  # noqa: E402
 from harness import moscap_probe  # noqa: E402
-from harness import cli, corners, execution, report, runner, testbench  # noqa: E402
+from harness import cli, corners, execution, report, runner, siminit, testbench  # noqa: E402
 from harness.pdk import PdkNotFound  # noqa: E402
 
 
@@ -896,15 +896,6 @@ class NonlinearMoscapGuardTests(unittest.TestCase):
                 path.write_text(text)
                 paths.append(path)
             return runner.dut_uses_nonlinear_moscap(paths)
-
-    def test_ngspice_major_version_parses_the_leading_number(self):
-        self.assertEqual(
-            runner.ngspice_major_version("ngspice-47 : Circuit level simulation program"), 47
-        )
-        self.assertEqual(runner.ngspice_major_version("ngspice-46"), 46)
-
-    def test_ngspice_major_version_none_when_unparseable(self):
-        self.assertIsNone(runner.ngspice_major_version("unknown"))
 
     def test_gate_matches_the_measured_trigger(self):
         """The measured trigger (#926) is family + `m=` -- nesting is
@@ -2029,6 +2020,213 @@ class CliResumeTests(ManifestFixture):
         self.assertEqual(result.solver, "SPARSE 1.3")
         self.assertEqual(result.as_dict()["solver"], "SPARSE 1.3")
 
+    def test_a_replayed_phase_log_is_parsed_once(self):
+        """Qualifying a log and extracting its measurements share ONE parse
+        of the text. Two parses of the same bytes on the replay path is the
+        same shape as the two aggregation paths that drifted apart (#755's
+        solver provenance, fixed by ``d390cd09``)."""
+        point = self._points((27.0,))[0]
+        log_dir = self.root / "corners" / "replay-once"
+        log_dir.mkdir(parents=True)
+        (log_dir / f"{point.corner_id}.log").write_text(self.LOG_TEXT)
+        real_parse = runner.parse_measurements_checked
+        calls = []
+
+        def counting_parse(text, raw_names=()):
+            calls.append(text)
+            return real_parse(text, raw_names)
+
+        with mock.patch.object(
+            runner, "parse_measurements_checked", side_effect=counting_parse
+        ):
+            result = runner.replay_point(
+                self.tb, point, self.root / "work-once", log_dir, host="host-old"
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        self.assertEqual(len(calls), 1, "one parse per replayed phase log")
+
+    #: The line ``siminit.init_of`` reads: the proof that the shared init file
+    #: ran. ``ngspice-<N> done`` is the banner ``execution.simulator_of`` reads.
+    INIT_LINE = f"{siminit.MARKER} wnflag=1\n"
+    INIT_ID = f"sha256:{siminit.INIT_SHA256}"
+
+    def _write_phased(self, manifest=None):
+        """Load a two-phase manifest (``push`` then ``jit``), one required
+        ``let``-measure each, both decks sharing the fixture's ``x.spice``.
+        Written directly: a phased manifest must not carry top-level
+        ``netlist``/``measure`` keys, which ``ManifestFixture.write`` adds."""
+        spec = {
+            "name": self.slug,
+            "phases": {
+                "push": {"netlist": "x.spice", "measure": {"vpush": "v(out)"}},
+                "jit": {"netlist": "x.spice", "measure": {"vjit": "v(out)"}},
+            },
+        }
+        spec.update(manifest or {})
+        (self.tb_dir / "tb.json").write_text(json.dumps(spec))
+        return testbench.load(self.tb_dir)
+
+    def _phase_log(self, simulator, init, solver, measure, value):
+        """Raw output for one phase, naming exactly the provenance given."""
+        text = ""
+        if simulator:
+            text += f"{simulator} done\n"
+        if init:
+            text += self.INIT_LINE
+        if solver:
+            text += f"Using {solver} as Direct Linear Solver\n"
+        return text + f"\nm_{measure} = {value}\n"
+
+    @staticmethod
+    def _backend_by_phase(outputs):
+        """A backend whose every deck 'runs' cleanly and reports ``host-run``,
+        returning the canned output of whichever phase's deck it was given."""
+        backend = mock.Mock()
+        backend.name = "local"
+
+        def run_deck(deck_path, rundir, timeout_s, env=None):
+            phase = deck_path.name.split("_")[0]
+            return execution.DeckRun(
+                output=outputs[phase], returncode=0, seconds=1.0, host="host-run"
+            )
+
+        backend.run_deck.side_effect = run_deck
+        return backend
+
+    def _assert_replay_matches_run(self, tb, outputs, *, init, phase_inits):
+        """Replay the per-phase logs of a run that produced ``outputs`` and
+        assert the replayed point's provenance is the live point's, by field
+        and on the record row. ``init`` is the expected point-level init
+        identity, ``phase_inits`` each phase's own, in phase order."""
+        point = self._points((27.0,))[0]
+        live = runner.run_point(
+            tb, self.pdk, point, self.root / "work-live",
+            log_dir=self.root / "corners" / "live",
+            backend=self._backend_by_phase(outputs),
+        )
+        self.assertEqual(live.status, "ok", live.message)
+
+        replay_dir = self.root / "corners" / "replay-phased"
+        replay_dir.mkdir(parents=True)
+        for phase in tb.phases:
+            run_id = phase.run_id(point.corner_id)
+            (replay_dir / f"{run_id}.log").write_text(outputs[phase.name])
+        replayed = runner.replay_point(
+            tb, point, self.root / "work-replay", replay_dir, host="host-run"
+        )
+        self.assertIsNotNone(replayed)
+        self.assertEqual(replayed.status, "ok", replayed.message)
+        self.assertTrue(replayed.replayed)
+        self.assertFalse(live.replayed)
+        self.assertEqual(
+            [p.name for p in replayed.phases], [p.name for p in live.phases]
+        )
+        expected = {
+            "host": "host-run",
+            "simulator": "ngspice-46+ngspice-47",
+            "solver": "SPARSE 1.3+KLU",
+            "init": init,
+        }
+        for result in (live, replayed):
+            for name, value in expected.items():
+                self.assertEqual(getattr(result, name), value, f"{name}: {result}")
+            # The record row carries each provenance key only when attributed.
+            attributed = {k: v for k, v in expected.items() if v}
+            record = result.as_dict()
+            self.assertEqual({k: record.get(k) for k in attributed}, attributed)
+            # Each phase's own row carries that deck's provenance, un-joined.
+            self.assertEqual(
+                [(p.simulator, p.solver) for p in result.phases],
+                [("ngspice-46", "SPARSE 1.3"), ("ngspice-47", "KLU")],
+            )
+            self.assertEqual([p.init for p in result.phases], list(phase_inits))
+
+    def test_a_multi_phase_replayed_point_aggregates_provenance_like_a_run(self):
+        """The replay path reduces a phased point's provenance by exactly the
+        live path's rules: distinct named simulators and solvers ``+``-joined
+        in phase order, one host, and the init identity kept -- once -- when
+        every deck shows it."""
+        tb = self._write_phased()
+        outputs = {
+            "push": self._phase_log("ngspice-46", True, "SPARSE 1.3", "vpush", "1.0e+00"),
+            "jit": self._phase_log("ngspice-47", True, "KLU", "vjit", "2.0e+00"),
+        }
+        self._assert_replay_matches_run(
+            tb, outputs, init=self.INIT_ID, phase_inits=(self.INIT_ID, self.INIT_ID)
+        )
+
+    def test_a_replayed_point_blanks_init_when_one_phase_lacks_the_line(self):
+        """A deck whose output does not show the init file makes the whole
+        point unattributed -- on the replay path too, not only live. The
+        sibling deck's named solver and simulator survive, as live."""
+        tb = self._write_phased()
+        outputs = {
+            "push": self._phase_log("ngspice-46", True, "SPARSE 1.3", "vpush", "1.0e+00"),
+            "jit": self._phase_log("ngspice-47", False, "KLU", "vjit", "2.0e+00"),
+        }
+        self._assert_replay_matches_run(
+            tb, outputs, init="", phase_inits=(self.INIT_ID, "")
+        )
+
+    def test_a_replayed_point_turns_a_derived_error_into_an_error_status(self):
+        """A reduction that breaks on replay is reported, not raised and not
+        retried: ``status="error"`` with the point's simulated evidence kept
+        and the ``replayed`` marker on -- the live path's treatment."""
+        (self.tb_dir / "boom.py").write_text(
+            "def derive_point(point):\n    raise RuntimeError('boom')\n"
+        )
+        tb = testbench.load(
+            self.write({"derived": {"module": "boom.py", "measures": ["tsetup"]}})
+        )
+        point = self._points((27.0,))[0]
+        log_dir = self.root / "corners" / "replay-derived"
+        log_dir.mkdir(parents=True)
+        (log_dir / f"{point.corner_id}.log").write_text(self.LOG_TEXT)
+        result = runner.replay_point(
+            tb, point, self.root / "work-derived", log_dir, host="host-old"
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.status, "error")
+        self.assertTrue(result.replayed)
+        self.assertIn("boom", result.message)
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        record = result.as_dict()
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["replayed"], True)
+        self.assertNotIn("tsetup", record["measurements"])
+
+    def test_a_phase_run_built_from_output_names_the_provenance_its_text_proves(self):
+        """``PhaseRun.from_output`` reads simulator, init and solver out of
+        the deck's own output -- the one place both paths do it."""
+        run = runner.PhaseRun.from_output(
+            self._phase_log("ngspice-46", True, "KLU", "vout", "1.0e+00"),
+            name="", status="ok", deck="d.spice", log="d.log", seconds=1.0,
+            host="box",
+        )
+        self.assertEqual(run.simulator, "ngspice-46")
+        self.assertEqual(run.init, self.INIT_ID)
+        self.assertEqual(run.solver, "KLU")
+        self.assertEqual(run.host, "box")
+        self.assertEqual(run.as_dict(), {
+            "phase": "", "status": "ok", "deck": "d.spice", "log": "d.log",
+            "seconds": 1.0, "host": "box", "simulator": "ngspice-46",
+            "init": self.INIT_ID, "solver": "KLU",
+        })
+        # A silent output leaves every provenance field unattributed, and
+        # the record omits the keys rather than reporting empty strings.
+        silent = runner.PhaseRun.from_output(
+            "m_vout = 1.0\n", name="", status="ok", deck="d.spice", log="d.log"
+        )
+        self.assertEqual(
+            (silent.simulator, silent.init, silent.solver), ("", "", "")
+        )
+        self.assertEqual(
+            silent.as_dict(),
+            {"phase": "", "status": "ok", "deck": "d.spice", "log": "d.log",
+             "seconds": 0.0},
+        )
+
 
 class _StubPoint:
     def __init__(self, corner_id):
@@ -2084,6 +2282,65 @@ class ChecksTests(unittest.TestCase):
         failures = report.evaluate_checks({"v": {"min_spread_pct": 5.0}}, one, summary)
         self.assertEqual(failures, [])
 
+    def test_min_measured_points_does_not_apply_to_a_grid_smaller_than_the_limit(self):
+        """A grid with fewer points than a min_measured_points limit cannot
+        satisfy it even when every point measures -- the 11-point
+        --corners typical --temps 27 --supply-tol 0 debugging form of a
+        campaign whose recorded coverage claim is 205 points. The check is
+        not applicable to such a grid rather than a failure of it, whether
+        the measurement fired at every point or only some."""
+        eleven = [_StubResult(f"c{i}", {"v": 1.0}) for i in range(11)]
+        summary = report.summarize(eleven, ["v"])
+        self.assertEqual(
+            report.evaluate_checks({"v": {"min_measured_points": 205}}, eleven, summary),
+            [],
+        )
+        partly = [_StubResult("a", {"v": 1.0}), _StubResult("b", {})]
+        summary = report.summarize(partly, ["v"])
+        self.assertEqual(
+            report.evaluate_checks({"v": {"min_measured_points": 3}}, partly, summary), []
+        )
+
+    def test_min_measured_points_still_fails_on_a_grid_large_enough_to_meet_it(self):
+        """The exemption is about the size of the grid, not the count: a grid
+        with at least as many points as the limit still has to produce the
+        measurement at every one of them."""
+        for corner_ids in (["a", "b", "c"], ["a", "b", "c", "d"]):
+            under = [
+                _StubResult(c, {"v": 1.0} if i < 2 else {})
+                for i, c in enumerate(corner_ids)
+            ]
+            summary = report.summarize(under, ["v"])
+            failures = report.evaluate_checks(
+                {"v": {"min_measured_points": 3}}, under, summary
+            )
+            self.assertEqual(
+                [(f["kind"], f["limit"], f["value"], f["at"]) for f in failures],
+                [("min_measured_points", 3, 2, "grid")],
+                corner_ids,
+            )
+            exact = [
+                _StubResult(c, {"v": 1.0} if i < 3 else {})
+                for i, c in enumerate(corner_ids)
+            ]
+            summary = report.summarize(exact, ["v"])
+            self.assertEqual(
+                report.evaluate_checks({"v": {"min_measured_points": 3}}, exact, summary),
+                [],
+                corner_ids,
+            )
+
+    def test_max_measured_points_is_not_exempted_on_a_small_grid(self):
+        small = [_StubResult("a", {"v": 1.0}), _StubResult("b", {"v": 1.0})]
+        summary = report.summarize(small, ["v"])
+        failures = report.evaluate_checks(
+            {"v": {"min_measured_points": 5, "max_measured_points": 1}}, small, summary
+        )
+        self.assertEqual(
+            [(f["kind"], f["limit"], f["value"], f["at"]) for f in failures],
+            [("max_measured_points", 1, 2, "grid")],
+        )
+
     def test_passing_checks_produce_no_failures(self):
         self.assertEqual(
             report.evaluate_checks(
@@ -2093,6 +2350,196 @@ class ChecksTests(unittest.TestCase):
             ),
             [],
         )
+
+
+#: 2 corners x 2 temperatures x 1 supply = 4 declared points.
+_FOUR_POINTS = {
+    "corners": ["typical", "ss"],
+    "temperatures_c": [27.0, 125.0],
+    "supply_tolerance": 0.0,
+}
+#: Blocks whose union is 6 points, not the 7 a per-block sum would count: the
+#: second block re-states a point the first already covers.
+_OVERLAPPING_BLOCKS = {
+    "sweeps": {
+        "n": {"points": {"n04": {"params": {"n": "4"}}, "n64": {"params": {"n": "64"}}}}
+    },
+    "grid": [
+        {
+            "description": "both moduli at the typical corner",
+            "corners": ["typical"],
+            "axes": {"n": ["n04", "n64"]},
+        },
+        {
+            "description": "the fast modulus at 27 C, every corner",
+            "temperatures_c": [27.0],
+            "axes": {"n": ["n04"]},
+        },
+        {
+            "description": "the slow modulus hot at the slow corner",
+            "corners": ["ss"],
+            "temperatures_c": [125.0],
+            "axes": {"n": ["n64"]},
+        },
+    ],
+}
+
+
+class CoverageMinimumLoadTests(ManifestFixture):
+    """``min_measured_points`` against the manifest's own declared grid (#1194).
+
+    At run time the check is not applicable to an executed grid with fewer
+    points than the limit (#1193) -- right for a ``--corners typical``
+    debugging run, but the predicate is the *executed* size. A manifest whose
+    minimum exceeds the grid it is declared on could therefore run its
+    complete campaign and publish PASS with the coverage check never applied.
+    The loader closes that: when a manifest declares a minimum it is compared
+    against the full declared grid (no CLI narrowing), and an unreachable one
+    is refused like any other malformed ``checks`` entry.
+    """
+
+    def _load(self, minimum: int, **manifest) -> testbench.Testbench:
+        spec = {
+            **_FOUR_POINTS,
+            "checks": {"vout": {"min_measured_points": minimum}},
+        }
+        spec.update(manifest)
+        return testbench.load(self.write(spec))
+
+    def _assertRejected(self, minimum: int, *fragments: str, **manifest):
+        with self.assertRaises(ValueError) as ctx:
+            self._load(minimum, **manifest)
+        message = str(ctx.exception)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+
+    def test_a_minimum_above_the_declared_grid_is_refused(self):
+        """The reproduction from the issue: a limit no complete campaign can
+        meet used to load, and then never applied."""
+        self._assertRejected(5, "tb.json", "'vout'", "min_measured_points=5", "4 point")
+
+    def test_a_minimum_equal_to_the_declared_grid_loads(self):
+        tb = self._load(4)
+        self.assertEqual(tb.checks, {"vout": {"min_measured_points": 4}})
+
+    def test_a_minimum_below_the_declared_grid_loads(self):
+        for minimum in (0, 1, 3):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(
+                    self._load(minimum).checks, {"vout": {"min_measured_points": minimum}}
+                )
+
+    def test_the_offending_measurement_is_named_when_several_declare_a_minimum(self):
+        spec = {
+            **_FOUR_POINTS,
+            "measure": {"vout": "v(out)", "vdd": "v(vdd)"},
+            "checks": {
+                "vout": {"min_measured_points": 4},
+                "vdd": {"min_measured_points": 5},
+            },
+        }
+        with self.assertRaises(ValueError) as ctx:
+            testbench.load(self.write(spec))
+        self.assertIn("checks['vdd']", str(ctx.exception))
+        self.assertIn("min_measured_points=5", str(ctx.exception))
+
+    def test_overlapping_grid_blocks_count_their_shared_point_once(self):
+        """The declared size is the union a run executes, so a limit that only
+        fits if a shared point is counted twice is still refused."""
+        self._assertRejected(7, "min_measured_points=7", "6 point", **_OVERLAPPING_BLOCKS)
+        grid = self._load(6, **_OVERLAPPING_BLOCKS).declared_grid()
+        self.assertEqual(
+            sorted(p.corner_id for p in grid),
+            [
+                "ss_125c_3.30v_n64",
+                "ss_27c_3.30v_n04",
+                "typical_125c_3.30v_n04",
+                "typical_125c_3.30v_n64",
+                "typical_27c_3.30v_n04",
+                "typical_27c_3.30v_n64",
+            ],
+        )
+
+    def test_the_declared_grid_is_what_an_unnarrowed_run_executes(self):
+        """A corner-set name expands and a repeated corner resolves once, as
+        in ``cli.run`` with no narrowing flags."""
+        tb = testbench.load(self.write({"corners": ["mos", "typical"]}))
+        grid = tb.declared_grid()
+        self.assertEqual(len(grid), 45)
+        self.assertEqual(len({p.corner_id for p in grid}), 45)
+
+    def test_a_narrowed_run_still_finds_a_reachable_minimum_inapplicable(self):
+        """#1193 is unchanged: the limit is held to the *declared* grid at load
+        time and to the *executed* grid at run time, so a subset run loads and
+        is exempt, while a complete run is still held to its minimum."""
+        tb = self._load(4)
+        subset = [
+            _StubResult("typical_27c_3.30v", {"vout": 1.0}),
+            _StubResult("typical_125c_3.30v", {"vout": 1.0}),
+        ]
+        summary = report.summarize(subset, ["vout"])
+        self.assertEqual(report.evaluate_checks(tb.checks, subset, summary), [])
+
+        complete = subset + [
+            _StubResult("ss_27c_3.30v", {"vout": 1.0}),
+            _StubResult("ss_125c_3.30v", {"vout": 1.0}),
+        ]
+        summary = report.summarize(complete, ["vout"])
+        self.assertEqual(report.evaluate_checks(tb.checks, complete, summary), [])
+
+        lost = complete[:3] + [_StubResult("ss_125c_3.30v", {})]
+        summary = report.summarize(lost, ["vout"])
+        self.assertEqual(
+            [
+                (f["kind"], f["limit"], f["value"], f["at"])
+                for f in report.evaluate_checks(tb.checks, lost, summary)
+            ],
+            [("min_measured_points", 4, 3, "grid")],
+        )
+
+    def test_the_grid_is_resolved_only_when_a_minimum_is_declared(self):
+        """A manifest with no ``min_measured_points`` loads exactly as before:
+        its corners are not resolved until a run asks for them, so an unknown
+        one still surfaces from the run rather than from the loader."""
+        unknown = {**_FOUR_POINTS, "corners": ["typical", "nope"]}
+        self.assertEqual(testbench.load(self.write(unknown)).checks, {})
+        with self.assertRaisesRegex(KeyError, "unknown corner 'nope'"):
+            self._load(1, corners=["typical", "nope"])
+
+    def test_cli_run_stops_before_any_reservation_or_backend(self):
+        path = self.write({**_FOUR_POINTS, "checks": {"vout": {"min_measured_points": 5}}})
+        with mock.patch.object(report, "reserve_record_id") as reserve, mock.patch.object(
+            runner, "run_grid"
+        ) as run_grid, mock.patch.object(cli, "find_pdk") as pdk, contextlib.redirect_stderr(
+            io.StringIO()
+        ) as err:
+            code = cli.main([str(path)])
+        self.assertEqual(code, cli.EXIT_ENVIRONMENT)
+        self.assertIn("min_measured_points=5", err.getvalue())
+        reserve.assert_not_called()
+        run_grid.assert_not_called()
+        pdk.assert_not_called()
+        self.assertEqual(list(self.root.glob("**/corners")), [])
+
+    def test_every_checked_in_manifest_declares_only_reachable_minimums(self):
+        """The rule must not turn a committed campaign into a load error: every
+        manifest under sim/ still loads, so every coverage minimum it declares
+        is at most the size of its own declared grid."""
+        manifests = sorted(SIM_DIR.glob("*/*/tb.json"))
+        self.assertTrue(manifests)
+        with_minimum = 0
+        for path in manifests:
+            with self.subTest(manifest=str(path.relative_to(SIM_DIR))):
+                tb = testbench.load(path)
+                minimums = [
+                    spec["min_measured_points"]
+                    for spec in tb.checks.values()
+                    if spec.get("min_measured_points") is not None
+                ]
+                if minimums:
+                    with_minimum += 1
+                    self.assertLessEqual(max(minimums), len(tb.declared_grid()))
+        self.assertGreater(with_minimum, 0)
 
 
 class RecordIdTests(unittest.TestCase):

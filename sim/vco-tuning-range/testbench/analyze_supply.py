@@ -5,317 +5,358 @@ Reads the two CSVs `run_supply.sh` writes (static pushing, transient jitter) and
 emits the Markdown **Result** section of the supply record on stdout. Every
 number is computed here from the CSVs, never hand-typed.
 
+The reductions are `testbench-supply/derive_supply.py`'s -- the `sim/harness`
+campaign's `derived` module, which the migrated record runs and which carries
+this script's arithmetic. `run_view_from_csvs()` replays the two CSVs into the
+`RunView` that module consumes (the replay `sim/tests/test_vco_supply_derive.py`
+pins the superseded record's numbers with); the rendering below adds only the
+Markdown. A reduction with nothing to reduce says so under its heading.
+
 Usage:  analyze_supply.py <supply_pushing.csv> <supply_jitter.csv>
 """
 
+import re
 import sys
-from collections import defaultdict
+import textwrap
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from harness.derived import load_module  # noqa: E402
+from harness.derived import PointView, RawFile, RunView, load_module  # noqa: E402
 
 _numeric = load_module(Path(__file__).resolve().parent / "_numeric.py")
-linfit = _numeric.linfit
-ts = _numeric.ts
 read_csv_rows = _numeric.read_csv_rows
-cname = _numeric.corner_temp_name
+_derive = load_module(Path(__file__).resolve().parents[1] / "testbench-supply" / "derive_supply.py")
+
+#: The pushing deck runs at the nominal PVT supply (its seven-supply axis is
+#: internal) and a CSV replay of it has no ripple divisor: those rows carry the
+#: reference one, so they land on the jitter grid's own points where they overlap.
+NOMINAL_VDD = 3.30
+
+#: Process bundles in run_supply.sh's all-band sweep.
+SPOT_BUNDLES = ("typical", "all-slow", "all-fast")
+
+#: Manifest params a CSV may not spell out, used when the column is absent.
+DEFAULT_PARAMS = {"vctrl": "1.8", "astep": "0.1", "arip": "0.05", "tedge": "1n"}
+
+#: `supply_jitter.csv` columns that locate a point. Every other column is a
+#: measurement and is carried across under its own name; `frip_hz` is the one
+#: the migrated run names differently (`jfrip`, its raw measure).
+JIT_KEYS = frozenset(
+    ("bundle", "temp_c", "vdd_v", "band", "vctrl_v", "ripple_div",
+     "arip_v", "astep_v", "frip_hz")
+)
 
 
-def min_med_max(xs):
-    xs = sorted(xs)
-    n = len(xs)
-    return xs[0], xs[n // 2], xs[-1]
+# ------------------------------------------------------------ CSV -> RunView
+def _absent_raw():
+    """A declared-but-unwritten `jit.dat`, as a point with no waveform has."""
+    return {
+        "jit.dat": RawFile(
+            name="jit.dat",
+            path=Path("/nonexistent/jit.dat"),
+            columns=("t", "clkq", "clks", "clkr"),
+        )
+    }
+
+
+def run_view_from_csvs(push_csv, jit_csv, *, derive=None, joins=None):
+    """A RunView holding every point of the two CSVs, both grids merged.
+
+    The pushing rows become one point per (bundle, temperature, band) carrying
+    `f1..fN`/`i1..iN` over the deck's internal supply axis; the transient rows
+    become one point per (bundle, temperature, supply, band, ripple divisor)
+    carrying the jitter metrics. They share a point where the two grids overlap
+    -- which is how a real run's points carry both phases' measurements in one
+    row, so the replay exercises the reduction the way the runner does. Each
+    point is then enriched through `derive.derive_point()`, as the harness does,
+    so every figure the tables cite comes from the reduction and not from here.
+    """
+    derive = _derive if derive is None else derive
+    push, jit = read_csv_rows(push_csv), read_csv_rows(jit_csv)
+
+    params = dict(DEFAULT_PARAMS)
+    for column, name in (("vctrl_v", "vctrl"), ("astep_v", "astep"), ("arip_v", "arip")):
+        value = next((r[column] for r in push + jit if r.get(column)), None)
+        if value is not None:
+            params[name] = value
+    supplies = sorted({float(r["vdd_v"]) for r in push})
+    for k, v in enumerate(supplies, start=1):
+        params["vs%d" % k] = str(v)
+
+    merged = {}
+
+    def slot(corner, temp, vdd, band, rdiv):
+        """The measurements of the point `(corner, T, V, band, ripple divisor)`."""
+        key = (corner, temp, vdd, band, rdiv)
+        if key not in merged:
+            merged[key] = PointView(
+                corner=corner,
+                corner_id="%s_%gc_%.2fv_band%d_r%d" % key,
+                temp_c=temp,
+                vdd=vdd,
+                axes={"band": "band%d" % band, "rdiv": "r%d" % rdiv},
+                params=dict(params, band=str(band), w_rdiv=str(rdiv)),
+                measurements={},
+                raw_files=_absent_raw(),
+            )
+        return merged[key].measurements
+
+    for row in push:
+        measurements = slot(
+            row["bundle"], float(row["temp_c"]), NOMINAL_VDD, int(row["band"]),
+            derive.MAIN_RDIV,
+        )
+        k = supplies.index(float(row["vdd_v"])) + 1
+        measurements["f%d" % k] = float(row["fosc_hz"])
+        # The deck's ammeter reads the supply current negative; the CSV
+        # committed its magnitude, so put the sign back before handing it to a
+        # reduction that takes the magnitude itself.
+        measurements["i%d" % k] = -float(row["isupply_a"])
+
+    for row in jit:
+        measurements = slot(
+            row["bundle"], float(row["temp_c"]), float(row["vdd_v"]),
+            int(row["band"]), int(row["ripple_div"]),
+        )
+        measurements.update({c: float(row[c]) for c in row if c and c not in JIT_KEYS})
+        measurements["jfrip"] = float(row["frip_hz"])
+        # Two derived measures the pre-migration CSV did not carry as columns,
+        # computed exactly as derive_point computes them from the same inputs --
+        # the record cites both.
+        measurements["rip_tj_rms_pct"] = (
+            100.0 * measurements["rip_tj_rms_s"] * measurements["rip_f_hz"]
+        )
+        measurements["floor_margin_x"] = (
+            measurements["rip_tie_rms_s"] / max(measurements["quiet_tie_rms_s"], 1e-18)
+        )
+
+    points = []
+    for key in sorted(merged):
+        view = merged[key]
+        produced = derive.derive_point(view) or {}
+        points.append(
+            replace(
+                view,
+                measurements={**view.measurements,
+                              **{k: v for k, v in produced.items() if v is not None}},
+            )
+        )
+    return RunView(
+        experiment="vco-tuning-range",
+        measure_names=(),
+        points=tuple(points),
+        joins=joins or {},
+    )
+
+
+# --------------------------------------------------------------- rendering
+_WIDTH = 74  # the record indents this section by two spaces
+
+_PUSHING_HEADER = (
+    "  | Band | pushing, most negative | median | least negative | "
+    "worst-case frequency shift over a +/-10 % rail |",
+    "  |---|---|---|---|---|",
+)
+_STEP_HEADER = (
+    "  | | df for the step | df/f | transient pushing | "
+    "open-loop timing error per us |",
+    "  |---|---|---|---|---|",
+)
+_RIPPLE_HEADER = (
+    "  | | period jitter pp | period jitter RMS | TIE pp | TIE RMS |",
+    "  |---|---|---|---|---|",
+)
+_BAND_HEADER = (
+    "  | Band | f_osc (MHz) | TIE pp (ps) | period jitter RMS (% of period) |",
+    "  |---|---|---|---|",
+)
+_FREQUENCY_HEADER = (
+    "  | Ripple freq | TIE pp measured | TIE pp predicted from the step | "
+    "measured/predicted |",
+    # Four rules under five cells, as the committed records carry it: the table
+    # lines are pinned byte-for-byte against them.
+    "  |---|---|---|---|",
+)
+
+
+def _cap(text):
+    """Upper-case the first letter, past any leading Markdown emphasis marks."""
+    return re.sub("[a-z]", lambda m: m.group(0).upper(), text, count=1)
+
+
+def _sentence(text):
+    text = _cap(text)
+    return text if text.endswith((".", "?", "!")) else text + "."
+
+
+def _para(out, text):
+    out.append(textwrap.fill(text, _WIDTH, initial_indent="  ", subsequent_indent="  ",
+                             break_on_hyphens=False))
+    out.append("")
+
+
+def _bullet(out, text):
+    out.append(textwrap.fill(text, _WIDTH, initial_indent="  - ", subsequent_indent="    ",
+                             break_on_hyphens=False))
+
+
+def _has_data(table):
+    """A reduction with nothing to reduce returns one placeholder row."""
+    return bool(table.rows) and table.rows[0][0] != "—"
+
+
+def _open(out, heading, table):
+    """Emit the heading; `True` when the table has rows to render."""
+    out.append("  " + heading)
+    out.append("")
+    if _has_data(table):
+        return True
+    _para(out, _sentence(table.rows[0][-1]))
+    return False
+
+
+def _table(out, header, rows):
+    out.extend(header)
+    out.extend("  " + row for row in rows)
+    out.append("")
+
+
+def _pushing(out, t):
+    if not _open(out, "### 1. Static supply pushing (`tb_vco_pushing.sp`)", t):
+        return
+    intro, *rest = t.notes
+    _para(out, intro)
+    _table(out, _PUSHING_HEADER, (
+        "| %s | %s %%/V | %s %%/V | %s %%/V | %s %% |"
+        % (band, most, median, least, shift)
+        for band, _curves, most, _most_at, median, least, _least_at, shift in t.rows
+    ))
+    for bullet in rest[:3]:  # the worst, best and curvature citations
+        _bullet(out, bullet)
+    out.append("")
+    for paragraph in rest[3:]:
+        _para(out, paragraph)
+
+
+def _step(out, t):
+    if not _open(out, "### 2. Supply-step response (`tb_vco_supply_jitter.sp`)", t):
+        return
+    _para(out, _sentence(t.description))
+    _table(out, _STEP_HEADER, (
+        "| %s (%s) | %s MHz | %s %% | %s MHz/V | %s ns |"
+        % (_cap(case), corner, df, frac, kvdd, tie)
+        for case, corner, df, frac, kvdd, tie in t.rows
+    ))
+    for note in t.notes:
+        _para(out, note)
+
+
+def _ripple(out, t):
+    if not _open(out, "### 3. Supply-ripple jitter, and the numerical floor", t):
+        return
+    _para(out, _sentence(t.description))
+
+    def rows():
+        for case, corner, *cells in t.rows:
+            label = _cap(case)
+            if case.startswith("rippled"):
+                label += " (%s)" % corner
+            yield "| %s | %s |" % (label, " | ".join(cells))
+
+    _table(out, _RIPPLE_HEADER, rows())
+    for note in t.notes:
+        _para(out, note)
+
+
+def _band(out, t):
+    if not _open(out, "### 4. Band dependence", t):
+        return
+    _para(out, _sentence(t.description))
+    _table(out, _BAND_HEADER, (
+        "| %s | %s .. %s | %s | %s |" % (band, fmin, fmax, tie, pct)
+        for band, _points, fmin, fmax, tie, pct, _at in t.rows
+    ))
+
+
+def _frequency(out, t):
+    if not _open(out, "### 5. Ripple-frequency dependence, and whether these numbers project", t):
+        return
+    _para(out, _sentence(t.description))
+    _table(out, _FREQUENCY_HEADER, (
+        "| %s (%s MHz) | %s | %s | %s |" % (freq, fmhz, measured, predicted, ratio)
+        for freq, _points, fmhz, measured, predicted, ratio in t.rows
+    ))
+    for note in t.notes:
+        _para(out, note)
+
+
+def _verdict(out, t):
+    if not _open(out, "### 6. Conclusion", t):
+        return
+    for quantity, value, where, reading in t.rows:
+        _bullet(out, "**%s**: %s (%s) -- %s." % (_cap(quantity), value, where, reading))
+    out.append("")
+    for note in t.notes:
+        _para(out, note)
+
+
+def render(tables):
+    """The Result section: the six headings over `derive_tables()`'s output."""
+    out = []
+    for name, section in (
+        ("supply_pushing_summary", _pushing),
+        ("supply_step_response", _step),
+        ("supply_ripple_jitter", _ripple),
+        ("ripple_band_dependence", _band),
+        ("ripple_frequency_check", _frequency),
+        ("supply_verdict", _verdict),
+    ):
+        section(out, tables[name])
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _derive_tables(run):
+    """`derive_tables(run)`, tolerating a ripple sweep with no common bundle.
+
+    Section 5 averages only the process bundles that ran at every ripple
+    divisor. A partial sweep can leave no such bundle, which the attested
+    module does not handle; say so under that heading and keep every other
+    section's full-grid result.
+    """
+    reduce_frequency = _derive._ripple_frequency
+
+    def guarded(points, *args, **kwargs):
+        try:
+            return reduce_frequency(points, *args, **kwargs)
+        except ZeroDivisionError:
+            return _derive.DerivedTable(
+                name="ripple_frequency_check",
+                columns=("ripple_frequency", "note"),
+                rows=(("—", (
+                    "the completed ripple frequencies have no common "
+                    "process bundle for a like-for-like comparison"
+                )),),
+                description="quasi-static model check -- no data",
+            )
+
+    _derive._ripple_frequency = guarded
+    try:
+        return _derive.derive_tables(run)
+    finally:
+        _derive._ripple_frequency = reduce_frequency
 
 
 def main():
-    push = read_csv_rows(sys.argv[1])
-    jit = read_csv_rows(sys.argv[2])
-    o = []
-    a = o.append
-
-    # ------------------------------------------------------- static pushing
-    # group by (bundle, temp, band, vctrl) -> [(vdd, f, i)]
-    g = defaultdict(list)
-    for r in push:
-        g[(r["bundle"], r["temp_c"], r["band"], r["vctrl_v"])].append(
-            (float(r["vdd_v"]), float(r["fosc_hz"]), float(r["isupply_a"]))
-        )
-    rows = []
-    for k, pts in g.items():
-        pts.sort()
-        vs = [p[0] for p in pts]
-        fs = [p[1] for p in pts]
-        m, c, _ = linfit(vs, fs)
-        f_nom = [f for v, f in zip(vs, fs) if abs(v - 3.30) < 1e-9][0]
-        # worst deviation of the measured curve from its own straight line,
-        # as a fraction of the nominal frequency: how non-linear pushing is
-        nl = max(abs(f - (m * v + c)) for v, f in zip(vs, fs)) / f_nom
-        rows.append(
-            {
-                "key": k, "slope": m, "norm": m / f_nom, "f_nom": f_nom,
-                "nl": nl, "i_nom": [i for v, _f, i in pts if abs(v - 3.30) < 1e-9][0],
-            }
-        )
-    rows.sort(key=lambda r: r["norm"])
-
-    a("  ### 1. Static supply pushing (`tb_vco_pushing.sp`)")
-    a("")
-    a("  Local slope of f_osc against `vdd_vco`, least-squares over the seven")
-    a("  supply points spanning 2.97-3.63 V, at every (bundle, temperature,")
-    a("  band) combination -- %d curves of 7 points each." % len(rows))
-    a("")
-    a("  | Band | pushing, most negative | median | least negative | worst-case frequency shift over a +/-10 % rail |")
-    a("  |---|---|---|---|---|")
-    for band in sorted({r["key"][2] for r in rows}, key=int):
-        sel = [r for r in rows if r["key"][2] == band]
-        lo, md, hi = min_med_max([r["norm"] for r in sel])
-        worst = max(abs(r["norm"]) for r in sel)
-        a(
-            "  | B%s | %.1f %%/V | %.1f %%/V | %.1f %%/V | %.0f %% |"
-            % (band, 100 * lo, 100 * md, 100 * hi, 100 * worst * 0.33)
-        )
-    a("")
-    wr = min(rows, key=lambda r: r["norm"])
-    br = max(rows, key=lambda r: r["norm"])
-    a(
-        "  - Worst (most supply-sensitive) point: **%.1f %%/V** (%s MHz/V at"
-        % (100 * wr["norm"], "%.4g" % (wr["slope"] / 1e6))
-    )
-    a(
-        "    %s MHz) at %s, band %s, Vctrl %s V."
-        % ("%.4g" % (wr["f_nom"] / 1e6), cname(wr["key"][0], wr["key"][1]),
-           wr["key"][2], wr["key"][3])
-    )
-    a(
-        "  - Best: **%.1f %%/V** at %s, band %s."
-        % (100 * br["norm"], cname(br["key"][0], br["key"][1]), br["key"][2])
-    )
-    a(
-        "  - Curvature: the largest departure of any measured f(vdd) curve from"
-    )
-    a(
-        "    its own straight-line fit is %.2f %% of f_nom, so pushing is"
-        % (100 * max(r["nl"] for r in rows))
-    )
-    a("    effectively linear across the whole +/-10 % rail and a single")
-    a("    coefficient per corner is a fair summary.")
-    a("")
-    a("  **Where the sensitivity comes from, and why it is not a sizing error.**")
-    a("  A current-starved ring runs at f ~ I_stage / (N * C_stage * V_swing),")
-    a("  and V_swing *is* the supply. Even with a perfectly supply-independent")
-    a("  starving current, f therefore carries a -1/vdd term = **-30.3 %/V** at")
-    a("  3.3 V. The measured median of %.1f %%/V is %.2fx that floor, i.e. the"
-      % (100 * min_med_max([r["norm"] for r in rows])[1],
-         abs(min_med_max([r["norm"] for r in rows])[1]) / 0.303))
-    a("  bias generator contributes only the remainder. Reducing supply pushing")
-    a("  materially would require a regulated VCO rail or a swing-independent")
-    a("  cell (a differential delay cell with replica-biased load), i.e. exactly")
-    a("  the alternatives DR-001 Decision 2 considered and rejected on power and")
-    a("  cell-count grounds -- not a resizing of this cell.")
-    a("")
-
-    # ------------------------------------------------------- transient
-    seen = set()
-    main_grid = []
-    for r in jit:
-        if r["ripple_div"] != "16" or r["band"] != "5" or r["vctrl_v"] != "1.8":
-            continue
-        k = (r["bundle"], r["temp_c"], r["vdd_v"])
-        if k in seen:
-            continue  # the band sweep repeats band 5 at three bundles
-        seen.add(k)
-        main_grid.append(r)
-
-    def f_(r, k):
-        return float(r[k])
-
-    a("  ### 2. Supply-step response (`tb_vco_supply_jitter.sp`)")
-    a("")
-    a(
-        "  A %s V step on `vdd_vco` with a 1 ns edge, at every one of the %d PVT"
-        % (main_grid[0]["astep_v"], len(main_grid))
-    )
-    a("  points of the default grid (band 5, Vctrl 1.8 V ~ 100 MHz class).")
-    a("")
-    a("  | | df for the step | df/f | transient pushing | open-loop timing error per us |")
-    a("  |---|---|---|---|---|")
-    for label, pick in (
-        ("Worst", max(main_grid, key=lambda r: abs(f_(r, "step_df_hz")) / f_(r, "step_f_pre_hz"))),
-        ("Median", sorted(main_grid, key=lambda r: abs(f_(r, "step_df_hz")) / f_(r, "step_f_pre_hz"))[len(main_grid) // 2]),
-        ("Best", min(main_grid, key=lambda r: abs(f_(r, "step_df_hz")) / f_(r, "step_f_pre_hz"))),
-    ):
-        a(
-            "  | %s (%s) | %.3g MHz | %.2f %% | %.3g MHz/V | %.3g ns |"
-            % (
-                label, cname(pick["bundle"], pick["temp_c"], pick["vdd_v"]),
-                f_(pick, "step_df_hz") / 1e6,
-                100 * f_(pick, "step_df_hz") / f_(pick, "step_f_pre_hz"),
-                f_(pick, "step_kvdd_hz_per_v") / 1e6,
-                f_(pick, "step_tie_per_us_s") * 1e9,
-            )
-        )
-    a("")
-    a("  The last column is the number a loop-bandwidth budget has to beat: with")
-    a("  the loop open, a supply step of this size walks the VCO's output edge")
-    a("  by that much timing error for every microsecond the loop takes to")
-    a("  correct it. It is *not* a jitter spec violation on its own -- inside the")
-    a("  loop bandwidth the PLL cancels it -- but it is the reason #10 cannot")
-    a("  choose an arbitrarily low loop bandwidth, and it is a direct input to")
-    a("  #14's supply-sensitivity budget.")
-    a("")
-
-    a("  ### 3. Supply-ripple jitter, and the numerical floor")
-    a("")
-    a(
-        "  Sinusoidal ripple of %s V amplitude (%.0f mV peak-to-peak, %.1f %% of"
-        % (main_grid[0]["arip_v"], 2000 * float(main_grid[0]["arip_v"]),
-           100 * 2 * float(main_grid[0]["arip_v"]) / 3.30)
-    )
-    a("  the nominal rail) at f_osc/16, over the same %d-point grid." % len(main_grid))
-    a("")
-    a("  | | period jitter pp | period jitter RMS | TIE pp | TIE RMS |")
-    a("  |---|---|---|---|---|")
-    wrst = max(main_grid, key=lambda r: f_(r, "rip_tie_pp_s"))
-    med = sorted(main_grid, key=lambda r: f_(r, "rip_tie_pp_s"))[len(main_grid) // 2]
-    best = min(main_grid, key=lambda r: f_(r, "rip_tie_pp_s"))
-    qw = max(main_grid, key=lambda r: f_(r, "quiet_tie_pp_s"))
-    for label, pick, pfx in (
-        ("Rippled, worst (%s)" % cname(wrst["bundle"], wrst["temp_c"], wrst["vdd_v"]), wrst, "rip"),
-        ("Rippled, median (%s)" % cname(med["bundle"], med["temp_c"], med["vdd_v"]), med, "rip"),
-        ("Rippled, best (%s)" % cname(best["bundle"], best["temp_c"], best["vdd_v"]), best, "rip"),
-        ("**Quiet reference, worst** (numerical floor)", qw, "quiet"),
-    ):
-        a(
-            "  | %s | %s | %s | %s | %s |"
-            % (
-                label,
-                ts(f_(pick, pfx + "_tj_pp_s")), ts(f_(pick, pfx + "_tj_rms_s")),
-                ts(f_(pick, pfx + "_tie_pp_s")), ts(f_(pick, pfx + "_tie_rms_s")),
-            )
-        )
-    a("")
-    ratio = min(f_(r, "rip_tie_rms_s") / max(f_(r, "quiet_tie_rms_s"), 1e-18) for r in main_grid)
-    a(
-        "  The smallest margin between a rippled result and its own run's quiet"
-    )
-    a(
-        "  reference anywhere on the grid is **%.0fx** in TIE RMS, so every"
-        % ratio
-    )
-    a("  supply-induced number above is a circuit result, not solver noise.")
-    a("")
-    a(
-        "  Worst case as a fraction of the period: **%.2f %% RMS period jitter**"
-        % (100 * f_(wrst, "rip_tj_rms_s") * f_(wrst, "rip_f_hz"))
-    )
-    a(
-        "  and %.2f %% peak-to-peak, at %s, f_osc = %.4g MHz."
-        % (100 * f_(wrst, "rip_tj_pp_s") * f_(wrst, "rip_f_hz"),
-           cname(wrst["bundle"], wrst["temp_c"], wrst["vdd_v"]), f_(wrst, "rip_f_hz") / 1e6)
-    )
-    a("  The draft spec line is < 1 % RMS period jitter, so **a 100 mV")
-    a("  peak-to-peak ripple on an unregulated VCO rail is on its own")
-    a(
-        "  %s that line** open-loop."
-        % ("sufficient to break" if 100 * f_(wrst, "rip_tj_rms_s") * f_(wrst, "rip_f_hz") > 1.0
-           else "inside")
-    )
-    a("")
-
-    # ---- band dependence
-    band_rows = [r for r in jit if r["ripple_div"] == "16" and r["temp_c"] == "27"
-                 and r["vdd_v"] == "3.30" and r["bundle"] in ("typical", "all-slow", "all-fast")]
-    if band_rows:
-        a("  ### 4. Band dependence")
-        a("")
-        a("  Same ripple, all eight band codes, at three bundles (nominal temp and")
-        a("  supply). Jitter *as a fraction of the period* is the comparable")
-        a("  quantity across a 40:1 frequency range:")
-        a("")
-        a("  | Band | f_osc (MHz) | TIE pp (ps) | period jitter RMS (% of period) |")
-        a("  |---|---|---|---|")
-        for band in sorted({r["band"] for r in band_rows}, key=int):
-            sel = [r for r in band_rows if r["band"] == band]
-            fw = max(sel, key=lambda r: f_(r, "rip_tie_pp_s"))
-            a(
-                "  | B%s | %.4g .. %.4g | %s | %.2f |"
-                % (band, min(f_(r, "rip_f_hz") for r in sel) / 1e6,
-                   max(f_(r, "rip_f_hz") for r in sel) / 1e6,
-                   ts(f_(fw, "rip_tie_pp_s")),
-                   100 * f_(fw, "rip_tj_rms_s") * f_(fw, "rip_f_hz"))
-            )
-        a("")
-
-    # ---- ripple-frequency dependence and the model check
-    fr_rows = [r for r in jit if r["band"] == "5" and r["temp_c"] == "27"
-               and r["vdd_v"] == "3.30" and r["bundle"] in ("typical", "all-slow", "all-fast")]
-    if fr_rows:
-        a("  ### 5. Ripple-frequency dependence, and whether these numbers project")
-        a("")
-        a("  | Ripple freq | TIE pp measured | TIE pp predicted from the step | measured/predicted |")
-        a("  |---|---|---|---|")
-        for rdv in sorted({r["ripple_div"] for r in fr_rows}, key=int):
-            sel = [r for r in fr_rows if r["ripple_div"] == rdv]
-            mm = sum(f_(r, "rip_tie_pp_s") for r in sel) / len(sel)
-            pp = sum(f_(r, "rip_tie_pp_pred_s") for r in sel) / len(sel)
-            a(
-                "  | f_osc/%s (%.3g MHz) | %s | %s | %.2f |"
-                % (rdv, sum(f_(r, "frip_hz") for r in sel) / len(sel) / 1e6,
-                   ts(mm), ts(pp), mm / pp if pp else 0)
-            )
-        a("")
-        allsel = [r for r in jit if f_(r, "rip_tie_pp_pred_s") > 0]
-        rr = [f_(r, "rip_tie_pp_s") / f_(r, "rip_tie_pp_pred_s") for r in allsel]
-        lo, md, hi = min_med_max(rr)
-        a(
-            "  Across all %d rippled runs the measured/predicted ratio spans"
-            % len(rr)
-        )
-        a("  %.2f .. %.2f (median %.2f)." % (lo, hi, md))
-        if lo > 0.8 and hi < 1.25:
-            a("  The quasi-static model therefore reproduces the measurement to")
-            a("  better than 25 %, and supply-ripple TIE at ripple frequencies")
-            a("  that were not simulated may be projected as TIE_pp =")
-            a("  K_vdd * A / (pi * f_ripple * f_osc).")
-        else:
-            a("  TIE scales as 1/f_ripple as the model predicts -- the *shape* is")
-            a("  right -- but the magnitude is consistently off by that factor, so")
-            a("  the step-derived coefficient is **not** a safe basis for")
-            a("  projecting ripple jitter: a ring's response to a bidirectional")
-            a("  ripple is larger than its response to a unidirectional step of")
-            a("  the same peak-to-peak size, because f ~ 1/vdd is convex. Ripple")
-            a("  jitter at a ripple frequency that matters must be **measured**,")
-            a("  not extrapolated. The measured numbers in section 3 stand on")
-            a("  their own; only the extrapolation is withheld.")
-        a("")
-
-    a("  ### 6. Conclusion")
-    a("")
-    a("  - Supply pushing is characterized across the full +/-10 % rail at every")
-    a("    corner, is linear, and is dominated by the ring's swing-vs-supply")
-    a("    term rather than by bias-current sensitivity.")
-    a("  - DR-001's top named risk now has a **number**, not a caveat: a 100 mV")
-    a(
-        "    peak-to-peak rail ripple produces up to %s peak-to-peak TIE and"
-        % ts(f_(wrst, "rip_tie_pp_s"))
-    )
-    a(
-        "    %.2f %% RMS period jitter open-loop at the worst corner, %.0fx above"
-        % (100 * f_(wrst, "rip_tj_rms_s") * f_(wrst, "rip_f_hz"), ratio)
-    )
-    a("    the solver's numerical floor.")
-    a("  - **This does not by itself supersede DR-001 Decision 2.** The measured")
-    a("    sensitivity is what a current-starved single-ended ring is expected to")
-    a("    have, and DR-001 accepted it explicitly with eyes open. What the")
-    a("    number does establish is a hard constraint for #10 and #14: the VCO")
-    a("    rail needs either regulation or a decoupling/ripple budget, and the")
-    a("    loop bandwidth cannot be set without knowing the supply-noise")
-    a("    spectrum. If the system cannot deliver a quiet enough rail, *that* is")
-    a("    the condition under which DR-001 Decision 2 should be revisited, and")
-    a("    this record is the evidence that would drive it.")
-
-    sys.stdout.write("\n".join(o) + "\n")
+    push_csv, jit_csv = sys.argv[1:3]
+    run = run_view_from_csvs(push_csv, jit_csv)
+    tables = {t.name: t for t in _derive_tables(run)}
+    # The legacy band comparison uses the three bundles swept at every band.
+    # B5 also carries full-grid measurements for the ripple and verdict sections.
+    band_points = [_derive._Point(p) for p in run.points if p.corner in SPOT_BUNDLES]
+    band_table = _derive._band_dependence(band_points)
+    tables[band_table.name] = band_table
+    sys.stdout.write(render(tables))
 
 
 if __name__ == "__main__":

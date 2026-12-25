@@ -717,6 +717,16 @@ def evaluate_checks(
         ):
             if limit is None:
                 continue
+            # min_measured_points is a coverage claim about a grid large enough
+            # to meet it. An executed grid with fewer points than the limit
+            # cannot satisfy it even when every point measures (a
+            # --corners typical --temps 27 --supply-tol 0 debugging run against
+            # a 205-point claim), so it is not applicable there rather than a
+            # failure -- the same reasoning as the singleton min_spread_pct
+            # exemption below. A grid large enough to meet the limit still has
+            # to, and max_measured_points is unaffected either way.
+            if kind == "min_measured_points" and len(results) < limit:
+                continue
             violated = (
                 n_measured > limit
                 if kind == "max_measured_points"
@@ -982,6 +992,12 @@ def build_record(
     optional_names = {n for n in measure_names if tb.is_optional(n)}
     summary = summarize(results, measure_names, optional_names)
     failures = evaluate_checks(tb.checks, results, summary)
+    incomplete = False
+    for table in derived_tables or ():
+        if table.verdict in ("fail", "incomplete"):
+            failures.append(dict(measurement=table.name, kind="verdict", limit="pass",
+                                 value=table.verdict, at="grid"))
+            incomplete = incomplete or table.verdict == "incomplete"
     n_ok = sum(1 for r in results if r.status == "ok")
     # Per-point execution attribution (#496). Assembled from the results
     # themselves rather than from the backend's own intent, so the record can
@@ -1022,7 +1038,7 @@ def build_record(
     # cannot see the points that never ran at all.
     partial = len(results) < len(points)
 
-    if partial or n_ok != len(results):
+    if incomplete or partial or n_ok != len(results):
         status = "error"
     elif failures:
         status = "fail"
@@ -1817,6 +1833,8 @@ def _derived_table_lines(record: dict) -> list[str]:
     lines: list[str] = []
     for table in tables:
         caption = f"  **{table['name']}** (derived)"
+        if table.get("verdict"):
+            caption += f" — {table['verdict'].upper()}"
         if table.get("description"):
             caption += f" — {table['description']}"
         lines.append(caption)

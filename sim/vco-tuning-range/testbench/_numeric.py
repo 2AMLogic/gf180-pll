@@ -113,7 +113,8 @@ def corner_temp_name(bundle, temp_c, vdd=None):
 
 def read_csv_rows(path):
     """Rows of a `run.sh`-written CSV, skipping its leading `#`-comment lines."""
-    return list(csv.DictReader(l for l in open(path) if not l.startswith("#")))
+    with open(path) as fh:
+        return list(csv.DictReader(l for l in fh if not l.startswith("#")))
 
 
 def read_columns(path):

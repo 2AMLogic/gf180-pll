@@ -150,9 +150,9 @@ def require_store(purpose: str) -> None:
 def point_log_files(tb, corner_id: str, log_dir: Path) -> list[Path]:
     """One point's raw per-phase logs, in phase order (#1048).
 
-    These are exactly the files ``replay_point`` reads back, so a point whose
-    upload succeeded is adoptable by the next attempt, and a point that was
-    never uploaded (failed, or killed mid-simulation) simply re-simulates.
+    These are the logs ``replay_point`` reads back. A log-only point whose
+    upload succeeded can be adopted by the next attempt; points that need
+    raw waveform files or lack uploaded logs are simulated afresh.
     """
     return [log_dir / f"{phase.run_id(corner_id)}.log" for phase in tb.run_phases]
 

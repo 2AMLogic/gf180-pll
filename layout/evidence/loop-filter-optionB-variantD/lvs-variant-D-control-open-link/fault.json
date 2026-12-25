@@ -1,0 +1,1 @@
+{"box_um": [193.4, 112.34, 199.4, 112.8], "erased": "metal1 link bar", "fault": "open-link", "net": "NR2", "output": "evidence/work/loop_filter_open-link.gds", "source": "evidence/loop-filter-optionB-variantD/loop_filter.gds"}

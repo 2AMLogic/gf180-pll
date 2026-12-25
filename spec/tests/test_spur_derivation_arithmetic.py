@@ -55,6 +55,13 @@ Target: ≤ −55 dBc at the binding output frequency.
 | `ff` / −40 °C / 3.63 V | −57.4 dBc | −54.9 dBc |
 | `fs` / 125 °C / 3.63 V | −72.7 dBc (best) | −70.2 dBc |
 
+Directly measured at the binding frequency:
+
+| Corner | Directly measured spur at 200 MHz (`sim/fixture-band-top/records/r1.md`) | Record point | Against −55 dBc |
+|---|---|---|---|
+| `sf` / −40 °C / 3.30 V | **−49.69 dBc** (worst) | `sf_-40c_3.30v_b7` | FAIL |
+| `sf` / −40 °C / 2.97 V | −64.77 dBc | `sf_-40c_2.97v_b6` | PASS |
+
 Derivation from the recorded dominant mechanism:
 
 | Step | Value | Source |
@@ -80,6 +87,17 @@ Re-priced over the corner-combined campaign (DR-018):
 ## Loop bandwidth
 
 Text after the section this check grades.
+"""
+
+#: A miniature of the committed record the directly-measured table names: the
+#: `spur_dbc` table whose first column is the backticked record point.
+RECORD_PATH = "sim/fixture-band-top/records/r1.md"
+RECORD_TEXT = """# Fixture record
+
+  | corner-id | spur_dbc | spur_lsb_dbc | pass/fail |
+  |---|---|---|---|
+  | `sf_-40c_3.30v_b7` | -49.6926 | -50.1 | FAIL |
+  | `sf_-40c_2.97v_b6` | -64.7712 | -65.0 | PASS |
 """
 
 #: A miniature of the proposal's section-5 reference-spur row: the measured
@@ -108,6 +126,7 @@ class _Tree(TreeWriter):
         install_checklib(root)
         self.write(SPEC_DOC, SPEC_TEXT)
         self.write(PROPOSAL, PROPOSAL_TEXT)
+        self.write(RECORD_PATH, RECORD_TEXT)
 
     def run(self) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -142,6 +161,106 @@ class TestTheRealDerivation(_TreeTest):
         self.assertIn("4 charge-accounting row(s)", result.stdout)
         self.assertIn("3 measured corner(s)", result.stdout)
         self.assertIn("+2.50 dB", result.stdout)
+        self.assertIn("2 directly measured corner(s)", result.stdout)
+        self.assertIn(RECORD_PATH, result.stdout)
+
+
+class TestDirectlyMeasuredTable(_TreeTest):
+    """Rule 7: a figure the spec calls measured must be re-read from its record."""
+
+    def test_a_figure_that_disagrees_with_its_record_fails(self):
+        self.mutate_spec("**−49.69 dBc**", "**−49.60 dBc**")
+        self.assertFails("records", "-49.6926")
+
+    def test_a_record_point_the_record_does_not_hold_fails(self):
+        self.mutate_spec("`sf_-40c_3.30v_b7`", "`sf_-40c_3.30v_bNOPE`")
+        self.assertFails("has no spur_dbc row for")
+
+    def test_a_missing_record_fails(self):
+        (self.tree.root / RECORD_PATH).unlink()
+        self.assertFails("names no readable committed record")
+
+    def test_deleting_the_table_cannot_silence_the_rule(self):
+        start = SPEC_TEXT.index("Directly measured at the binding frequency:")
+        end = SPEC_TEXT.index("Derivation from the recorded")
+        self.tree.write(SPEC_DOC, SPEC_TEXT[:start] + SPEC_TEXT[end:])
+        self.assertFails("no directly-measured-spur table")
+
+    def test_a_figure_only_the_direct_table_holds_is_admitted_in_the_proposal(self):
+        self.mutate_proposal("−72.7 dBc measured", "−49.69 dBc measured")
+        self.assertPasses()
+
+    def test_decoy_tables_above_the_spur_table_cannot_feed_the_rule(self):
+        """Rule 7 must find the figure by table header, not by table order.
+
+        A record holds several per-point tables whose rows start with the
+        same backticked corner id, and a derived `corner_id` summary -- with
+        its own, rounded `spur_dbc` column -- sits above the harness
+        measurement table.  Reading the first point-id row in the file would
+        grade one of those numbers instead of the measurement; the lookup is
+        anchored on the `corner-id` table that names a `spur_dbc` column.
+        The summary's figures are rounded one place short of the precision
+        the spec writes (−49.7 against −49.69), so a lookup that accepted
+        the `corner_id` summary would grade −49.70 against −49.69 and fail,
+        not pass silently on the rounded number.
+        """
+        decoys = (
+            "  | corner_id | spur_dbc | verdict |\n"
+            "  |---|---|---|\n"
+            "  | sf_-40c_3.30v_b7 | -49.7 | PASS |\n"
+            "  | sf_-40c_2.97v_b6 | -64.8 | PASS |\n"
+            "\n"
+            "  | corner-id | ferr | pass/fail |\n"
+            "  |---|---|---|\n"
+            "  | `sf_-40c_3.30v_b7` | 7.999080e-05 | PASS |\n"
+            "  | `sf_-40c_2.97v_b6` | 1.663920e-04 | PASS |\n"
+            "\n"
+        )
+        self.assertEqual(1, RECORD_TEXT.count("# Fixture record\n\n"))
+        self.tree.write(
+            RECORD_PATH,
+            RECORD_TEXT.replace("# Fixture record\n\n", "# Fixture record\n\n" + decoys),
+        )
+        self.assertPasses()
+
+    def test_a_shifted_spur_dbc_column_still_grades_the_named_column(self):
+        """`spur_dbc` at another column index is read by name, not position."""
+        record = (
+            RECORD_TEXT.replace(
+                "| corner-id | spur_dbc | spur_lsb_dbc | pass/fail |",
+                "| corner-id | spur_lsb_dbc | spur_dbc | pass/fail |",
+            )
+            .replace(
+                "| `sf_-40c_3.30v_b7` | -49.6926 | -50.1 | FAIL |",
+                "| `sf_-40c_3.30v_b7` | -50.1 | -49.6926 | FAIL |",
+            )
+            .replace(
+                "| `sf_-40c_2.97v_b6` | -64.7712 | -65.0 | PASS |",
+                "| `sf_-40c_2.97v_b6` | -65.0 | -64.7712 | PASS |",
+            )
+        )
+        self.tree.write(RECORD_PATH, record)
+        self.assertPasses()
+        self.mutate_spec("**−49.69 dBc**", "**−49.60 dBc**")
+        self.assertFails("records", "-49.6926")
+
+    def test_a_record_without_a_spur_dbc_column_fails_naming_the_record(self):
+        self.tree.write(
+            RECORD_PATH,
+            RECORD_TEXT.replace("| corner-id | spur_dbc |", "| corner-id | spur_lvl_dbc |"),
+        )
+        self.assertFails("r1.md", "no corner-id table with a spur_dbc column")
+
+    def test_a_row_too_short_to_reach_the_spur_dbc_column_fails(self):
+        record = RECORD_TEXT.replace(
+            "| corner-id | spur_dbc | spur_lsb_dbc | pass/fail |",
+            "| corner-id | spur_lsb_dbc | spur_dbc |",
+        ).replace(
+            "| `sf_-40c_2.97v_b6` | -64.7712 | -65.0 | PASS |",
+            "| `sf_-40c_2.97v_b6` | -65.0 |",
+        )
+        self.tree.write(RECORD_PATH, record)
+        self.assertFails("r1.md", "fewer than its header declares")
 
 
 class TestWorstCaseSum(_TreeTest):
