@@ -70,7 +70,7 @@ This page says what comes next and why. It does not restate status: the machine 
 | 8 Characterization report | unmet | `sim/CHARACTERIZATION.md` exists but is uncited (#843, after #829) |
 | 9 Testbenches shipped | met | — |
 | 10 Repo hygiene | met | — |
-| 11 Power delivery | unmet | ERC envelopes exist for every cell (#1082, #1085); `klt lvs` envelopes exist for `vco_block`, `lock_detector` (#930) and `pfd_cp` (#945), none for `divider_chain` or `pll_top`; nothing is cited |
+| 11 Power delivery | unmet | ERC envelopes exist for every cell (#1082, #1085); `klt lvs` envelopes exist for `vco_block`, `lock_detector` (#930), `pfd_cp` (#945) and `divider_chain` (#1217), none for `pll_top`; nothing is cited |
 
 ## Now
 
@@ -112,7 +112,7 @@ This page says what comes next and why. It does not restate status: the machine 
   and 4 can be cited.
 - **Post-layout extracted re-run of the verification suite (#18)** — after #149. Done when
   extracted-netlist records sit beside their schematic baselines with deltas stated (item 7).
-- **Item 11 pairing.** A `klt lvs` envelope for `divider_chain` (no issue yet), the block-level
+- **Item 11 pairing.** The block-level
   `pll_top` envelope (#149 / #987), then the citation decision.
 - **Item 6 sample size (#1092)** — raise the per-corner draw count to at least 183 on the four
   budget terms, on the record PR #1074 lands.
