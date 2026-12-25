@@ -11,6 +11,8 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-25
 
+- **PR #1227**: sim: remove the uncalled crossing_verdict helper from the trim MSB audit
+- **Issue #1222** (closed): Remove the uncalled crossing_verdict helper in the trim MSB audit and its tests
 - **PR #1225**: Remove a few never-read definitions and unused imports in layout, sim and signoff scripts
 - **PR #1226**: layout: curated-deck klt lvs report for divider_chain
 - **PR #1223**: sim: remove the unused ngspice major-version parser
