@@ -1,0 +1,5 @@
+{
+ "layout": {"file": "../../divider_chain.gds", "top": "divider_chain", "deck": "gf180mcu", "deck_options": {"poly_res": "3k"}},
+ "reference": {"netlist": "reference-altered.spice", "top": "divider_chain", "form": "subckt-call", "deck": "gf180mcu"},
+ "options": {"combine_devices": true}
+}
