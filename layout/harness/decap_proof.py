@@ -47,9 +47,6 @@ from pll_top.vco import primitives as prim  # noqa: E402
 
 TOP = "decap_min"
 VARIANTS = ("good", "swapped", "no_device", "class_b", "shorted")
-#: Variants LVS must match, and those it must reject.
-EXPECT_MATCH = ("good", "swapped")
-EXPECT_FAIL = ("no_device", "class_b", "shorted")
 
 BAR_GAP_UM = 1.2  # comp bottom edge -> the Metal1 bar joining the two n+ columns
 BAR_WIDTH_UM = 0.8
