@@ -9,6 +9,13 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #1216**: docs(spec): stamp DR-042 as ratified by the two reviewer keys (PR #1201)
+- **PR #1201**: docs: record DR-042's measured evidence; ratification outstanding
+- **PR #1215**: refactor: remove eight never-read definitions from the layout generators and repin_delta.py
+- **Issue #1213** (closed): Remove eight never-read definitions from the layout generators and repin_delta.py
+
 ### 2026-12-23
 
 - **PR #1033**: ci: move the labeled trigger out of ci.yml so label adds never re-run checks
