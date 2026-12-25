@@ -9,6 +9,15 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-25
+
+- **PR #1225**: Remove a few never-read definitions and unused imports in layout, sim and signoff scripts
+- **PR #1226**: layout: curated-deck klt lvs report for divider_chain
+- **PR #1223**: sim: remove the unused ngspice major-version parser
+- **Issue #1218** (closed): Remove a few remaining never-read definitions and unused imports in layout, sim and signoff scripts
+- **Issue #1217** (closed): Commit a curated-deck klt lvs report for divider_chain
+- **Issue #1221** (closed): Remove the ngspice version parser left unused after the moscap advisory moved to a capability probe
+
 ### 2026-12-24
 
 - **PR #1216**: docs(spec): stamp DR-042 as ratified by the two reviewer keys (PR #1201)
