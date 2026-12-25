@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-25T03:16:10Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T07:46:21Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -28,6 +28,7 @@ _None._
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
 - **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(held)*
+- **#1217**: Commit a curated-deck klt lvs report for divider_chain
 
 ## Ready
 
@@ -35,6 +36,8 @@ Human-approved issues (`loom:issue`) ready for implementation — excluding held
 
 - **#1217**: Commit a curated-deck klt lvs report for divider_chain
 - **#1218**: Remove a few remaining never-read definitions and unused imports in layout, sim and signoff scripts
+- **#1220**: Share check_riser_columns between cp_dumpbuf and cp_array, and drop the repeated declutter_riser_x tests
+- **#1222**: Remove the uncalled crossing_verdict helper in the trim MSB audit and its tests
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -48,12 +51,14 @@ Human-approved issues (`loom:issue`) ready for implementation — excluding held
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
+- **#1221**: Remove the ngspice version parser left unused after the moscap advisory moved to a capability probe
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
 - **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held)*
+- **#1223**: sim: remove the unused ngspice major-version parser
 
 ## Approved (Awaiting Merge)
 
@@ -90,11 +95,11 @@ Issues carrying `loom:curated`.
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
-| Important | 3 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
-| In Progress (`loom:building`) | 1 |
+| Important | 4 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 4 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 12 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 2 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 10 |
 | Architect / Hermit proposals | 1 |
