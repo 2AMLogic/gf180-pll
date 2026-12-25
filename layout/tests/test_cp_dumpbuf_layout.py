@@ -29,7 +29,7 @@ from pathlib import Path
 
 from _env import HAVE_KLAYOUT, LAYOUT_DIR  # noqa: F401
 
-from pfd_cp import cp_dumpbuf, netcheck  # noqa: E402
+from pfd_cp import cp_array, cp_dumpbuf, netcheck  # noqa: E402
 
 
 class DeviceTableTests(unittest.TestCase):
@@ -157,73 +157,14 @@ class CheckWellSeparationTests(unittest.TestCase):
         cp_dumpbuf.check_well_separation(isolated_well, hypothetical_cp_array_well_safe)
 
 
-class DeclutterRiserXTests(unittest.TestCase):
-    """declutter_riser_x() -- the global-across-nets riser X separation this
-    module's own mesh routing relies on for M3.2a safety (issue #391,
-    ported from ``cp_array.py``'s own identical function, issue #359)."""
-
-    def test_well_separated_points_are_unchanged(self):
-        pts = [("A", 0.0, 0.0), ("B", 10.0, 0.0), ("C", 20.0, 0.0)]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        self.assertEqual(out, pts)
-
-    def test_close_different_nets_are_pushed_apart(self):
-        pts = [("A", 0.0, 0.0), ("B", 0.3, 5.0)]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        xs = {net: x for net, x, _y in out}
-        self.assertGreaterEqual(abs(xs["B"] - xs["A"]), 1.0)
-
-    def test_declutter_never_changes_y(self):
-        pts = [("A", 0.0, 1.0), ("B", 0.1, 2.0), ("C", 0.15, 3.0)]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        for (net, _x0, y0), (net2, _x1, y1) in zip(pts, out):
-            self.assertEqual(net, net2)
-            self.assertEqual(y0, y1)
-
-    def test_exact_tie_different_nets_are_pushed_apart_not_collapsed(self):
-        # Regression test for the exact defect issue #391 found: this
-        # module's own 6 external pins used to share one exact natural X
-        # (PIN_X_UM) across 6 different nets -- an earlier version of this
-        # module's own routing collapsed any same-X riser onto one shared
-        # Metal3 column with no net check at all. An exact tie between
-        # different nets must be pushed apart, exactly like a near-miss, not
-        # silently merged into one column (a real short DRC cannot see).
-        pts = [("VBN", -3.0, 1.0), ("VBP", -3.0, 3.0)]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        xs = {net: x for net, x, _y in out}
-        self.assertNotEqual(xs["VBN"], xs["VBP"])
-        self.assertGreaterEqual(abs(xs["VBN"] - xs["VBP"]), 1.0)
-
-    def test_exact_tie_same_net_still_collapses(self):
-        # The one case the original invariant does hold for: two pads of the
-        # *same* net sharing an identical natural X are safe -- and
-        # correct -- to collapse onto one shared riser column.
-        pts = [("VSS", 8.0, 0.21), ("VSS", 8.0, 20.21)]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        xs = [x for _net, x, _y in out]
-        self.assertEqual(xs[0], xs[1])
-
-    def test_output_is_pairwise_safe(self):
-        pts = [
-            ("N0", 0.0, 0.0),
-            ("N1", 0.05, 1.0),
-            ("N2", 0.05, 2.0),
-            ("N3", 0.12, 3.0),
-            ("N4", 0.2, 4.0),
-            ("N5", 5.0, 5.0),
-            ("N6", 5.02, 6.0),
-        ]
-        out = cp_dumpbuf.declutter_riser_x(pts, 1.0)
-        by_x = sorted(out, key=lambda t: t[1])
-        for (net_a, xa, _ya), (net_b, xb, _yb) in zip(by_x, by_x[1:]):
-            gap = xb - xa
-            self.assertTrue(gap == 0.0 or gap >= 1.0, f"{net_a}@{xa} vs {net_b}@{xb}: gap {gap}")
-
-
 class CheckRiserColumnsTests(unittest.TestCase):
     """check_riser_columns() -- the build-time proof (issue #391, following
     #359's own precedent in ``cp_array.py``) that a two-nets-on-one-column
     allocation cannot be reintroduced silently."""
+
+    def test_declutter_riser_x_is_cp_array_s(self):
+        # Behaviour is covered by test_cp_array.py's own DeclutterRiserXTests.
+        self.assertIs(cp_dumpbuf.declutter_riser_x, cp_array.declutter_riser_x)
 
     def test_well_separated_distinct_nets_pass(self):
         points = [("A", 0.0, 0.0), ("B", 1.5, 3.0), ("C", 3.0, -2.0)]
@@ -243,10 +184,18 @@ class CheckRiserColumnsTests(unittest.TestCase):
         # found (this module's entire standalone GDS collapsing onto one
         # electrical net) -- fed directly to the verification half
         # (declutter_riser_x() itself can no longer produce this from any
-        # real input -- see DeclutterRiserXTests -- so this proves the
-        # *check* still fires if that invariant were ever broken again).
+        # real input -- see test_cp_array.py's DeclutterRiserXTests -- so
+        # this proves the *check* still fires if that invariant were ever
+        # broken again).
         with self.assertRaisesRegex(ValueError, r"^cp_dumpbuf: "):
             cp_dumpbuf._verify_riser_plan([("A", 0.0, 0.0), ("B", 0.0, 1.0)], 1.0)
+
+    def test_check_labels_errors_cp_dumpbuf(self):
+        # check_riser_columns() must pass its own module label through. No
+        # real input survives decluttering and still fails, so a negative
+        # min_pitch is used to reach the verifier's error.
+        with self.assertRaisesRegex(ValueError, r"^cp_dumpbuf: "):
+            cp_dumpbuf.check_riser_columns([("A", 0.0, 0.0), ("B", 0.0, 1.0)], -1.0)
 
     def test_verify_raises_on_too_close_distinct_columns(self):
         with self.assertRaisesRegex(ValueError, r"^cp_dumpbuf: "):
