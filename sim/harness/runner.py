@@ -94,13 +94,6 @@ def ngspice_executable() -> str | None:
     return shutil.which(NGSPICE)
 
 
-def ngspice_major_version(version: str) -> int | None:
-    """Parse the leading ``ngspice-<N>`` major version, or ``None`` if it
-    cannot be found (e.g. a HEAD/dev build with no such token)."""
-    match = re.search(r"ngspice-(\d+)", version)
-    return int(match.group(1)) if match else None
-
-
 def dut_uses_nonlinear_moscap(sources) -> str | None:
     """The matched family name if any file in ``sources`` instantiates the
     PDK's nonlinear-capacitance moscap family with an ``m=`` multiplier on
