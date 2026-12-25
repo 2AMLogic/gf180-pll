@@ -558,7 +558,9 @@ def _verify_riser_plan(
 
 
 def check_riser_columns(
-    points: Sequence[tuple[str, float, float]], min_pitch: float = RISER_MIN_PITCH_UM
+    points: Sequence[tuple[str, float, float]],
+    min_pitch: float = RISER_MIN_PITCH_UM,
+    module: str = "cp_array",
 ) -> list[tuple[str, float, float]]:
     """Run :func:`declutter_riser_x` over ``points`` and raise (via
     :func:`_verify_riser_plan`) unless the result puts exactly one net on
@@ -571,9 +573,11 @@ def check_riser_columns(
     :func:`_route_side` -- see that function's own use of this. Returns the
     decluttered plan so a caller that already needs it (:func:`_route_side`)
     does not have to run :func:`declutter_riser_x` twice.
+
+    ``module`` labels the error messages -- see :func:`_verify_riser_plan`.
     """
     planned = declutter_riser_x(list(points), min_pitch)
-    _verify_riser_plan(planned, min_pitch)
+    _verify_riser_plan(planned, min_pitch, module=module)
     return planned
 
 
