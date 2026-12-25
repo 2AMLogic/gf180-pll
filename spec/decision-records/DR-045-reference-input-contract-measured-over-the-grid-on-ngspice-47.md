@@ -180,7 +180,7 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
 ## Decision
 
 **1. The three electrical lines of the Reference input row are measured, and
-read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
+read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. The 5 ps floor is the deck's grading, not a change to the row's criterion: every recorded duty shift is zero, so the unfloored form (≤ 1 % of `d_ref`) is met too. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is degraded**: 3 of 6 gain checks fail ±20 %. The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
 
 **2. The ideal-reference premise is re-argued, and survives for sampling-instant displacement only.** The premise that
 does work in `spec/pll.md` is that *every jitter and spur number in the file is
@@ -204,7 +204,24 @@ this record adds to the premise is a bound rather than a new exemption: a
 reference inside the contract displaces the sampled instant by at most
 **0.5198 ns** across the points with a measured shift at 25 MHz, which is the quantity every
 jitter and spur row's "ideal reference" was implicitly assuming to be zero.
-**The bound does not cover detector gain.** `kd` falls to 0.5724× at
+**That bound is nominal-skew only.** The shift follows the input path's trip
+point (`vth_off` -0.140 … +0.188 V), and the sweep runs with
+`sw_stat_mismatch = 0`. It carries no mismatch allowance. #15's Monte Carlo
+covers the charge pump, not the `REF` input path, so wherever this file or
+another document cites the bound, it says nothing about a mismatched part.
+**The bound does not cover detector gain, and the gain numbers that follow
+have no established charge resolution.** Each `kd` is the difference of two
+`qnet` integrals over 400 ps (2.6 fC for the `typical`/27 °C/3.30 V ideal
+drive), and each ratio uses four. The 90 duty-versus-ideal lock-point pairs
+have the same rising-edge timing (the detector is rising-edge only, and their
+`d_ref` shifts are zero), yet their `qnet` differs by up to 0.7313 fC, 28 % of
+that signal. At the three gain corners themselves the largest such difference
+is 0.107 fC, but that is at `p0` and does not establish the resolution of the
+near pair. The three passing ratios (1.028 … 1.165×) are therefore not
+distinguishable from 1.0, and no stability argument rests on any of these
+ratios or on the spreads derived from them. The record's verdicts stand as
+recorded; a tighter-tolerance near-pair run is owed with #499. As recorded,
+`kd` falls to 0.5724× at
 `ff`/−40 °C/3.63 V; with ωn ~ √(Kd·Kvco/N) that is about 0.76× on ωn and ζ,
 which would move spur rejection on a row that already misses at some corners.
 The worst corner is not the whole exposure: one fixed filter has to
