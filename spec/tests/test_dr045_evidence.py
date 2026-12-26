@@ -1,4 +1,4 @@
-"""Re-derive DR-045's build attribution and charge comparison from its sources."""
+"""Re-derive DR-045's evidence claims from the committed tables and logs."""
 
 import csv
 import re
@@ -14,6 +14,23 @@ from checklib.markdown import plain, tables
 SIM = ROOT / "sim"
 CAMPAIGN = SIM / "reference-input-contract"
 GRID = CAMPAIGN / "corners/20261221-053627-de47ed5"
+DECISION = next((ROOT / "spec/decision-records").glob("DR-045-*.md"))
+PS_PER_SECOND = Decimal("1e12")
+
+
+def verdict_rows():
+    with (GRID / "reference_input_verdict.csv").open() as stream:
+        return {
+            row["corner"]: row
+            for row in csv.DictReader(line for line in stream if not line.startswith("#"))
+        }
+
+
+def logged_delays_ps(log):
+    return {
+        name: Decimal(value) * PS_PER_SECOND
+        for name, value in re.findall(r"^(d_fb|d_ref)\s*=\s*(\S+)", log.read_text(), re.MULTILINE)
+    }
 
 
 class ReferenceInputEvidence(unittest.TestCase):
@@ -60,7 +77,7 @@ class ReferenceInputEvidence(unittest.TestCase):
                 expected[wave] = (difference, average, grid_charge, matching_digits)
         self.assertEqual(set(expected), {"wideal", "wd30", "wd70"})
 
-        decision = next((ROOT / "spec/decision-records").glob("DR-045-*.md")).read_text()
+        decision = DECISION.read_text()
         comparison, = [table for table in tables(decision) if table[0][0] == "REF waveform"]
         actual = {
             plain(wave): tuple(Decimal(plain(n, minus_is_dash=True)) for n in values)
@@ -69,3 +86,54 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertEqual(actual, expected)
         max_difference = max(values[0] for values in expected.values())
         self.assertIn(f"{max_difference:f} fC", decision)
+
+    def test_threshold_model_signs_at_combined_limits(self):
+        rows = verdict_rows()
+        shifts = {}
+        for corner, row in rows.items():
+            if row["shift_worst_s"]:
+                measured = Decimal(row["shift_worst_s"])
+                predicted = measured - Decimal(row["vth_model_resid_s"])
+                shifts[corner] = (measured, predicted)
+
+        reversals = sum(measured * predicted < 0 for measured, predicted in shifts.values())
+        decision_one = DECISION.read_text().split("## Decision", 1)[1].split("**2.", 1)[0]
+        text = plain(decision_one, minus_is_dash=True)
+        self.assertIn(f"opposite signs at {reversals} of {len(shifts)} measured corners", text)
+        measured, predicted = shifts["typical/27C/3.30V"]
+        self.assertIn(f"predicts {predicted * PS_PER_SECOND:+.3f} ps", text)
+        self.assertIn(f"measured shift is {measured * PS_PER_SECOND:+.3f} ps", text)
+
+        corner = "fs/125C/3.63V"
+        ideal = Decimal(rows[corner]["d_ref_ideal_s"])
+        _, predicted = shifts[corner]
+        delay = logged_delays_ps(GRID / "fs_125c_3.63v_wworst_p0.log")["d_ref"]
+        self.assertIn(f"delay of {(ideal + predicted) * PS_PER_SECOND:+.1f} ps", text)
+        self.assertIn(f"log measures {delay:+.1f} ps", text)
+
+    def test_feedback_control_includes_logs_missing_reference_delay(self):
+        feedback = {}
+        complete = set()
+        for log in GRID.glob("fs_125c_3.30v_*_p0.log"):
+            waveform = log.stem.split("_")[-2]
+            measures = logged_delays_ps(log)
+            feedback[waveform] = measures["d_fb"]
+            if "d_ref" in measures:
+                complete.add(waveform)
+
+        self.assertEqual(set(feedback) - complete, {"wlevel", "wworst"})
+        deviations = {wave: abs(delay - feedback["wideal"]) for wave, delay in feedback.items()}
+        published = Decimal(verdict_rows()["fs/125C/3.30V"]["dfb_dev_max_s"]) * PS_PER_SECOND
+        self.assertEqual(published, max(deviations[wave] for wave in complete))
+
+        table, = [
+            table for table in tables(DECISION.read_text()) if table[0][0] == "Feedback control sample"
+        ]
+        samples = {"Published complete points": complete, "All feedback logs": feedback}
+        self.assertCountEqual([row[0] for row in table[1:]], samples)
+        for label, count, waveform, deviation in table[1:]:
+            sample = samples[label]
+            largest = max(sample, key=deviations.__getitem__)
+            self.assertEqual(int(count), len(sample))
+            self.assertEqual(plain(waveform), largest)
+            self.assertEqual(Decimal(deviation), deviations[largest])

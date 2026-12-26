@@ -127,7 +127,22 @@ unmeasured. Every measured shift relative to the ideal drive is within 1 ns.
 
 **The unmeasured corner.** The batch logs for `fs_125c_3.30v` report
 `d_ref` target and `width_up` trigger out of interval for both `wlevel`
-and `wworst`. The other four waveforms at this corner produced delays.
+and `wworst`. The other four waveforms at this corner produced `d_ref`.
+
+**Feedback-control erratum.** All six `p0` logs at `fs`/125 °C/3.30 V
+report a feedback delay. The ideal `d_fb` is 344.334 ps. The published
+`dfb_dev_max_s` uses only points with a measured `d_ref`, so it omits
+`wlevel` (344.273 ps) and `wworst` (344.710 ps). The latter has the
+largest deviation from ideal. [Published corner verdict](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/reference_input_verdict.csv#L26) · [Ideal log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wideal_p0.log) · [Levels log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wlevel_p0.log) · [Combined-limit log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wworst_p0.log)
+
+| Feedback control sample | Waveforms | Waveform at maximum | Maximum deviation from ideal (ps) |
+|---|---:|---|---:|
+| Published complete points | 4 | `wedge` | 0.016 |
+| All feedback logs | 6 | `wworst` | 0.376 |
+
+The maximum over all six logs is within the control bound. At this corner
+1 % of the ideal `d_ref` is 3.82 ps, so the 5 ps floor sets that bound.
+The two missing reference delays still determine the corner’s failing verdict.
 
 A two-point local diagnostic repeated those transients with the batch record’s
 frozen netlist, manifest, gf180mcuD PDK revision and staged init. The local
@@ -189,7 +204,25 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
 ## Decision
 
 **1. The three electrical lines of the Reference input row are measured, and
-read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. The 5 ps floor is the deck's grading, not a change to the row's criterion: every recorded duty shift is zero, so the unfloored form (≤ 1 % of `d_ref`) is met too. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there). **All three limits at once** stays inside the 1 ns bound at every measured corner (-0.5198 to 0.4569 ns), but at 7 of the 9 `fs` corners the detector acts before the reference's mid-rail crossing and the manifest's `d_ref ≥ 0` guard **fails** — a measured miss, kept on the record. That guard is a deck sanity check and not a spec limit: its sign follows from timing at mid-rail, and one input-threshold/slope mechanism (`vth_off` -0.140 V at `fs`, +0.188 V at `sf`) sets the sign of the shift both ways, inside the graded 1 ns bound. **Detector gain at a legal reference is not established**: the record grades 3 of 6 gain checks as failing ±20 % and 3 as passing, and neither outcome is resolved (Decision 2). The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
+read as follows.** **Edge rate**, graded against the 1 ns static-phase bound of the Lock criterion: **met at all 45 corners** (-0.2538 to 0.3315 ns). **Duty**, graded against the falsifiable form of the row's rising-edge-only argument (1 % of the ideal-reference delay with a 5 ps resolution floor): **met at all 45 corners**; the argument is confirmed, not merely restated. The 5 ps floor is the deck's grading, not a change to the row's criterion: every recorded duty shift is zero, so the unfloored form (≤ 1 % of `d_ref`) is met too. **Levels**: **met at the 44 corners where the shift is measured** (0.0035 to 0.0185 ns) and **unmeasured in the record at `fs_125c_3.30v`** (the local diagnostic with `UP`/`DN` pinned gives +0.0062 ns there).
+
+**All three limits at once.** The measured shift from ideal ranges from
+−0.5198 to +0.4569 ns, within the 1 ns bound. The threshold model fits the
+ideal and 5 ns full-swing edges. At the reduced swing of `wworst`, its
+predicted shift is `shift_worst_s - vth_model_resid_s`, since the CSV
+defines the residual as measured delay minus predicted delay. Prediction and
+measurement have **opposite signs at 9 of 44 measured corners**. At
+`typical`/27 °C/3.30 V the model predicts +23.515 ps and the measured shift
+is −70.602 ps. [Per-corner shifts and model residuals](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/reference_input_verdict.csv)
+
+At all eight measured `fs` corners the fitted below-mid-rail threshold is
+consistent with the observed shift to an earlier sampling instant. The
+manifest applies its separate `d_ref ≥ 0` sanity check to the signed delay
+from the REF mid-rail crossing to UP assertion. Seven `fs` corners fail
+this guard because UP rose before REF reached mid-rail. At `fs`/125 °C/3.63 V
+the fit predicts a delay of +89.4 ps while the log measures −4.4 ps. [Combined-limit log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.63v_wworst_p0.log)
+
+**Detector gain at a legal reference is not established**: the record grades 3 of 6 gain checks as failing ±20 % and 3 as passing, and neither outcome is resolved (Decision 2). The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. **Each "met" and "inside the 1 ns bound" above is about the reference term alone.** The whole 1 ns Lock-criterion figure is used as the comparison for the reference-induced shift; this does not show the loop meets the criterion with that reference. The loop's own settled static phase error is a separate term at the same detector input, no record sums the two, and that term already exceeds 1 ns (1.049 ns at `typical`/−40 °C/3.63 V, DR-012; 15 further corners exceed it while still decaying, so those values are upper bounds). No share of the 1 ns figure is allocated to the reference term, so "met" states no margin; allocating one is a spec change this record does not make.
 
 **2. The ideal-reference premise is re-argued, and survives for sampling-instant displacement only.** The premise that
 does work in `spec/pll.md` is that *every jitter and spur number in the file is
@@ -213,8 +246,8 @@ this record adds to the premise is a bound rather than a new exemption: a
 reference inside the contract displaces the sampled instant by at most
 **0.5198 ns** across the points with a measured shift at 25 MHz, which is the quantity every
 jitter and spur row's "ideal reference" was implicitly assuming to be zero.
-**That bound is nominal-skew only.** The shift follows the input path's trip
-point (`vth_off` -0.140 … +0.188 V), and the sweep runs with
+**That bound is nominal-skew only.** The measured shifts and the fitted
+threshold offsets (`vth_off` −0.140 … +0.188 V) come from a sweep with
 `sw_stat_mismatch = 0`. It carries no mismatch allowance. #15's Monte Carlo
 covers the charge pump, not the `REF` input path, so wherever this file or
 another document cites the bound, it says nothing about a mismatched part.
