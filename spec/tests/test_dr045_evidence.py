@@ -1,0 +1,71 @@
+"""Re-derive DR-045's build attribution and charge comparison from its sources."""
+
+import csv
+import re
+import sys
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+from checklib.markdown import plain, tables
+
+SIM = ROOT / "sim"
+CAMPAIGN = SIM / "reference-input-contract"
+GRID = CAMPAIGN / "corners/20261221-053627-de47ed5"
+
+
+class ReferenceInputEvidence(unittest.TestCase):
+    def test_spec_attributes_build_by_job_id(self):
+        note = (SIM / "BATCH-EXECUTOR-IDENTITY-2026-12-21.md").read_text()
+        job_tables = [table for table in tables(note) if table[0][:2] == ["point", "job id"]]
+        pilot, = [table[1:] for table in job_tables if "`d_ref` (s)" in table[0]]
+        grid, = [table[1:] for table in job_tables if "banner" in table[0]]
+        pilot_ids = {row[1] for row in pilot}
+        grid_ids = {row[1] for row in grid}
+        self.assertEqual(len(pilot_ids), 6)
+        self.assertEqual(len(grid_ids), 288)
+        self.assertTrue({row[0] for row in pilot} <= {row[0] for row in grid})
+
+        # Only the pilot IDs accompany retained build details. Joining on the
+        # coordinate here would falsely credit six grid jobs with those details.
+        retained = len(pilot_ids & grid_ids)
+        spec = (ROOT / "spec/pll.md").read_text().splitlines()
+        for row in ("| 2 | [Reference input]", "| Levels |", "| Edge rate |", "| Duty cycle |"):
+            with self.subTest(row=row):
+                cell, = [line for line in spec if line.startswith(row)]
+                self.assertRegex(cell, rf"\b{retained} of {len(grid_ids)} grid jobs\b")
+
+    def test_charge_comparison_uses_every_waveform_and_its_own_grid_log(self):
+        probe = CAMPAIGN / "diagnostics/20261225-qnet-per-cycle-probe.csv"
+        expected = {}
+        fc_per_coulomb = Decimal("1e15")
+        with probe.open() as stream:
+            for row in csv.DictReader(stream):
+                wave = row["waveform"]
+                cycle1 = Decimal(row["qcycle_60_100ns_c"])
+                cycle2 = Decimal(row["qcycle_100_140ns_c"])
+                difference = abs(cycle1 - cycle2) * fc_per_coulomb
+                average = Decimal(row["qall_60_140ns_c"]) * fc_per_coulomb / 2
+                log = (GRID / f"ff_-40c_3.30v_{wave}_p0.log").read_text()
+                qnet, = re.findall(r"^qnet\s*=\s*(\S+)", log, re.MULTILINE)
+                printed_charge = Decimal(qnet)
+                grid_charge = printed_charge * fc_per_coulomb
+                matching_digits = 0
+                for digits in range(1, len(printed_charge.as_tuple().digits) + 1):
+                    precision = f".{digits}g"
+                    if Decimal(format(average, precision)) == Decimal(format(grid_charge, precision)):
+                        matching_digits = digits
+                expected[wave] = (difference, average, grid_charge, matching_digits)
+        self.assertEqual(set(expected), {"wideal", "wd30", "wd70"})
+
+        decision = next((ROOT / "spec/decision-records").glob("DR-045-*.md")).read_text()
+        comparison, = [table for table in tables(decision) if table[0][0] == "REF waveform"]
+        actual = {
+            plain(wave): tuple(Decimal(plain(n, minus_is_dash=True)) for n in values)
+            for wave, *values in comparison[1:]
+        }
+        self.assertEqual(actual, expected)
+        max_difference = max(values[0] for values in expected.values())
+        self.assertIn(f"{max_difference:f} fC", decision)

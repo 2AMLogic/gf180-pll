@@ -7,10 +7,12 @@ execution evidence**, because the banner alone cannot tell the builds apart:
 `ngspice-47` and its patched successor `47p1` print the same banner, and so
 does the build installed at the path `sim/README.md`'s pin text names. The
 harness record carries only that banner (`Simulator: ngspice-47 : Circuit
-level simulation program`). This note retains what the record cannot: per-job
-ids, execution hosts, the simulator's creation date, the image manifest, the
-PDK stamp and the staged-init checksum, read from each job's own collected
-`ngspice.env` / `ngspice.rc` / `ngspice.host` / `ngspice.log`.
+level simulation program`). The pilot table identifies the six jobs whose
+simulator creation date, image manifest, PDK stamp and staged-init checksum
+are documented below.
+The grid table retains IDs, execution hosts, exit status, timestep
+diagnostics, banners and solvers for a separate set of 288 jobs. Its
+simulator build date and image were observed at minting.
 
 It is a provenance note, not evidence for the spec row. The row's evidence is
 record 20261221-053627-de47ed5 and its disposition is
@@ -67,7 +69,7 @@ All six jobs reported one identical executor:
 
 The `d_ref` column agrees with the ngspice-46 values DR-039 tabulated
 to the six significant digits printed in the raw ngspice-47 logs. This is
-the overlap DR-045 Decision 3 rests on, and its reach: these six points only.
+the comparison DR-045 Decision 3 allows for these six pilot delays only.
 
 ## The grid (record 20261221-053627-de47ed5)
 
@@ -98,7 +100,7 @@ Accounting, read from the job store after the fact:
   reached `done`; **5** were uploaded but never launched (no `status.json`,
   no instance).
 - The killed submitter had collected **15** of the 18; **3** finished on the
-  fleet uncollected. The build-identity table covers the 15 collected and
+  fleet uncollected. The grid job table covers the 15 collected and
   replayed points from this attempt. The three uncollected jobs are included
   in the launch accounting.
 - Total spend: 18 single-core jobs of roughly one to two minutes each.

@@ -1280,9 +1280,10 @@ is unchanged by it. What DR-039 leaves in force for a reader of a batch-executed
   Until a campaign has its own overlap points against the pin, a batch-executed number may not supersede an ngspice-46 record, be
   composed point-for-point with ngspice-46 numbers into one corner-consistent
   total, or be quoted as completing a grid whose other points were taken on the
-  pin. A mixed-origin grid must state the split. The one relaxation (DR-039):
-  `sim/reference-input-contract`'s `d_ref`, whose six overlap points above agree
-  with the pin; its charge quantities are not covered.
+  pin. A mixed-origin grid must state the split. For the October ngspice-46 image,
+  DR-039 permits the comparison for `sim/reference-input-contract`'s `d_ref`
+  on the strength of the six overlap points above. Its charge quantities
+  remain subject to DR-028.
 - **The size of the ngspice-42-era divergence was measured at one point, and it
   is not one number** ([DR-035](../spec/decision-records/DR-035-reference-input-contract-blocked-by-the-job-image-not-by-compute.md),
   #499). DR-028 left this unquoted with the bound owed at **#549**, in the
@@ -1310,19 +1311,19 @@ is unchanged by it. What DR-039 leaves in force for a reader of a batch-executed
   ([DR-045](../spec/decision-records/DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md), #680): all 288 points
   executed, 286 completed; #680 remains open for the measurement criterion.
   44 of 45 PVT corners pass both acceptance bounds the record takes from the spec: 1 ns on the reference-induced shift **alone** (not a showing that the Lock criterion is met, because the loop's own settled static phase is a separate, unsummed term that already exceeds 1 ns) and 1 % of `d_ref` for duty and the `d_fb` control. The manifest's own `d_ref ≥ 0` and 288-point checks are separate, and both fail. In the 25 MHz open-loop test, 0.2·VDD–0.8·VDD levels shift the sampled instant at 44 corners by 0.0035 to 0.0185 ns; over all 45, the 5.00 ns (10–90 %) edge shifts it by -0.2538 to 0.3315 ns and 30 % / 70 % duty by 0.0000 ns / 0.0000 ns, against a per-corner bound of 1 % of `d_ref`. 2 of the 288 executed points are **unmeasured** at `fs_125c_3.30v` (`wlevel` and `wworst`: the `UP` latch's DC solution starts high there, so `UP` rises only twice in the window and the deck's fixed `rise=3` index finds nothing to time. A local two-point re-run with `UP`/`DN` pinned low, a diagnostic and not record evidence, gives `d_ref` +388.3 ps and +4.5 ps (shifts of +0.0062 ns and -0.3777 ns, inside the 1 ns bound)). **Two measured misses are on the record's face**: with all three limits applied, `d_ref` is negative at 7 of the 9 `fs` corners (-218.7 … -4.4 ps), violating the manifest's `d_ref ≥ 0` guard. That guard is a deck sanity check and not a spec limit: the sign follows from timing at mid-rail, and the shifts of both signs are inside the graded 1 ns bound. At 125 °C it is +26.5 ps at 2.97 V and unmeasured at 3.30 V. Separately, measured against its ideal-reference value, the detector gain at a legal slow-edge reference is 0.5724 … 0.6658× at the 3 failing pairs and 1.0280 … 1.1650× at the 3 passing ones — 3 of 6 gain checks outside ±20 % (record
-  `sim/reference-input-contract/records/20261221-053627-de47ed5.md`). The shift bound is at nominal skew only (`sw_stat_mismatch = 0`, no mismatch allowance), and the charge resolution behind the `kd` ratios is not established, so neither the failing nor the passing gain checks are an established gain result (DR-045 Decision 2). The six cold `wedge` points
-  return the same `d_ref` to the six significant digits printed in the raw
-  ngspice-47 logs as on ngspice-46, so
-  DR-039's one-quantity relaxation stands for this executor's `d_ref` and,
-  as before, for nothing else.
-  **To reproduce that record, use ngspice-47, not the ngspice-46 the pin text
-  here names**: its cold start is the record's own command on an ngspice-47
-  executor (the pilot's jobs report creation date 2026-12-07, PDK
-  `open_pdks f6eeac7`). That build identity is committed for the six pilot
-  points only
-  ([executor note](BATCH-EXECUTOR-IDENTITY-2026-12-21.md)); for the other 282
-  points it cannot be checked from this tree, because the per-job
-  `ngspice.env` files are not committed.
+  `sim/reference-input-contract/records/20261221-053627-de47ed5.md`). The shift bound is at nominal skew only (`sw_stat_mismatch = 0`, no mismatch allowance), and the charge resolution behind the `kd` ratios is not established, so neither the failing nor the passing gain checks are an established gain result (DR-045 Decision 2). The separate six-job pilot reproduced the ngspice-46
+  `d_ref` values to the six significant digits printed by ngspice-47.
+  DR-045 extends DR-039's cross-version comparison only to those six pilot
+  `d_ref` measurements (`typical` and `ff`, −40 °C, all three supplies,
+  `wedge/p0`). DR-028's quarantine applies to every grid job, including
+  the six at those coordinates, and to charge measurements.
+
+  To reproduce the grid, use its recorded command and the ngspice-47 build
+  reported at minting (creation date 2026-12-07, image built 2026-12-15,
+  open_pdks `f6eeac7`). The executor note lists IDs, hosts, banners and
+  solvers for all 288 grid jobs. Only the six separate pilot jobs have
+  retained build details. The grid's per-job `ngspice.env` files are absent
+  from the tree. [Executor note](BATCH-EXECUTOR-IDENTITY-2026-12-21.md)
 
 **The version-plus-re-pin question has since been measured at one row of the
 `output-range` grid**
