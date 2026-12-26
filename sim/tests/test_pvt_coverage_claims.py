@@ -511,6 +511,28 @@ class PvtCoverageCheckTest(unittest.TestCase):
         )
         self.assertPasses(self.run_check())
 
+    def test_process_csv_checks_each_mandated_corner_without_logs(self):
+        record_id = "20261221-053627-de47ed5"
+        self.proposal(
+            "| Reference input | 25 MHz | All 45 of the mandated PVT points "
+            f"exercised | measured | `sim/ref/records/{record_id}.md` |"
+        )
+        path = f"sim/ref/corners/{record_id}/reference_input_points.csv"
+        header = "process,temp_c,vdd_v,waveform\n"
+        rows = [
+            f"{process},{temp},{vdd},ideal\n"
+            for process in MOS_BUNDLES
+            for temp in TEMPS
+            for vdd in SUPPLIES
+        ]
+        self.write(path, header + "".join(rows))
+        self.assertPasses(self.run_check())
+
+        # A second waveform at an existing corner cannot replace the missing one.
+        rows[-1] = rows[0].replace("ideal", "edge")
+        self.write(path, header + "".join(rows))
+        self.assertFailsWith(self.run_check(), "covers 44 of the 45 mandated PVT points")
+
     def test_a_full_coverage_claim_missing_part_of_the_grid_fails(self):
         """Drop the `fs`/`sf` slice: the claim outruns the evidence by 18 points."""
         self.proposal(

@@ -1,0 +1,14 @@
+# detector gain at a legal reference, against the same corner's ideal reference -- 9 (corner, waveform) pair(s), 3 FAILED.  A declared 3-corner slice of the grid; see the record's Corner matrix run field for why.
+# kd_a: [q(+200ps) - q(-200ps)] / 400ps at this waveform (A) -- the phase-detector gain the loop's bandwidth and stability depend on, measured over the same near pair sim/pfd-deadzone uses
+# kd_ratio: kd(this waveform) / kd(ideal) at the same corner.  1.0 is 'a legal reference does not change the gain'.
+# verdict: pass iff kd_ratio is within +/-20 % of unity -- the loop already tolerates a 1.6x gain variation across the PVT grid (spec/pll.md, Period jitter band-top row), so a reference-shape term materially smaller than that does not move the loop's stability argument, and one larger than it would have to be budgeted
+corner,waveform,kd_a,kd_ratio,verdict
+ff/-40C/3.63V,ideal,9.6221e-06,1.0000,reference
+ff/-40C/3.63V,edge5ns,6.40688e-06,0.6658,FAIL
+ff/-40C/3.63V,worst,5.50788e-06,0.5724,FAIL
+ss/125C/2.97V,ideal,6.33115e-06,1.0000,reference
+ss/125C/2.97V,edge5ns,6.77819e-06,1.0706,pass
+ss/125C/2.97V,worst,6.50831e-06,1.0280,pass
+typical/27C/3.30V,ideal,6.54442e-06,1.0000,reference
+typical/27C/3.30V,edge5ns,7.62439e-06,1.1650,pass
+typical/27C/3.30V,worst,4.13934e-06,0.6325,FAIL

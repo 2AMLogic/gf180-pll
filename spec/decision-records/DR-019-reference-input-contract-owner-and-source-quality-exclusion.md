@@ -6,6 +6,12 @@
   `proposed` until that approval and merge.
 - **Date**: 2026-09-25
 - **Decided by**: Builder agent, issue #499
+- **Amended by**: DR-045 (2026-12-21) — the three electrical lines this record
+  left **budget** have a waveform-sweep record (`20261221-053627-de47ed5`,
+  288 executed points, 286 completed), and the
+  ideal-reference premise Amendment A2 narrowed is re-argued, for
+  sampling-instant displacement only, for `sim/reference-input-contract`, which now holds that record. The text below
+  is unchanged.
 
 ## Context
 

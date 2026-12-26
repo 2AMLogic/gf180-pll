@@ -9,6 +9,11 @@
 - **Revises**: DR-028 (Decisions 1, 3 and 5, in part), DR-035 (Decision 4, whose
   prerequisite is now met for the probe). Neither is rewritten; DR-028's status
   line carries a pointer to this record.
+- **Revised in part by**: DR-045 (2026-12-21) — the executor has since moved to
+  ngspice-47; Decision 3's relaxation on that build covers only the six
+  pilot `d_ref` measurements. Record `20261221-053627-de47ed5` advances Decisions 4
+  and 5 with 288 executed points, 286 completed, and `Overall: ERROR`. #680 remains open
+  for the unmet measurement criterion. The text below is unchanged.
 
 ## Context
 
