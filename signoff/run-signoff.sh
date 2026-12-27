@@ -144,7 +144,7 @@ echo "klt: $(command -v klt) (${KLT_VERSION}, the pinned release)" >&2
 ITEM2_ENVELOPE="signoff/attest/item-2.evidence.json"
 ITEM2_STREAM="layout/evidence/pll-top-layout/pll_top.gds"
 ITEM2_GENERATOR="cd layout && python3 -m pll_top.top_level.assemble --outdir evidence/pll-top-layout"
-ITEM2_GEOMETRY="sha256:bfa2f4b63b0aaf523da3345d84d67c5be7b03698419f61b23dfa3ac130db6f4a"
+ITEM2_GEOMETRY="sha256:e38b89f27fd5ee9788a39a1c10f11c3fff64290fd1ec40f901045cfbeb9904c3"
 if [ -f "$ITEM2_ENVELOPE" ]; then
   attest=0
   klt signoff --attest 2 --input "$ITEM2_STREAM" \

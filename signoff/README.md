@@ -354,13 +354,13 @@ produced by `signoff/t1_attest.py` (stdlib only), item 2 by klt itself:
   assembly generator (`python3 -m pll_top.top_level.assemble`, the entry
   point `layout/harness/reproduce.py` re-runs) and that generator's geometry
   digest, and asserts three mechanical stream properties only — readable,
-   non-empty top cell, dbu on grid. What it does **not** claim: that the stream
-   is DRC-clean or LVS-matched on the pinned engine (items 3 and 4; #753,
-   #149) — the option-B `pll_top`'s clean DRC and matching LVS exist only on
-   KLayout 0.30.12 (#753, 2026-12-27) — and when the assembled GDS changes
-   (as it did for the option-B C2) its hash changes and this row goes
-   `stale_evidence` until re-attested — the intended behaviour, not an
-   exemption.
+  non-empty top cell, dbu on grid. What it does **not** claim: that the stream
+  is DRC-clean or LVS-matched on the pinned engine (items 3 and 4; #753,
+  #149) — the option-B `pll_top`'s clean DRC and matching LVS exist only on
+  KLayout 0.30.12 (#753, 2026-12-27) — and when the assembled GDS changes
+  (as it did for the option-B C2) its hash changes and this row goes
+  `stale_evidence` until re-attested — the intended behaviour, not an
+  exemption.
 - **Item 9** — per partition, every `sim/<slug>/` campaign that has a committed
   record, with its `testbench*/` files hash-pinned, a cold-start command, the
   PDK revision CI installs, and the xschem and klt pins. `ngspice` is recorded
