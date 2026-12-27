@@ -8,18 +8,18 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-25T13:01:12Z (snapshot; compare against live labels)_
+_Generated: 2026-12-27T06:26:27Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
 
 ## Very Important
 
 `loom:very-important` (one counts per workspace); every stage takes these first.
 
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(held)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## Important
 
@@ -33,35 +33,32 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-_None._
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
+- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
 
 ## Issues with Open PRs (Not Dispatchable)
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
 - **#237**: [Epic #542] 3A — gf180-pll maturation + Challenge #5 brief — open PR #981 (held)
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) — open PR #1074 (held)
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#1220**: Share check_riser_columns between cp_dumpbuf and cp_array, and drop the repeated declutter_riser_x tests
-- **#1228**: Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held)*
-- **#1231**: Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
+_None._
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#1230**: cp_dumpbuf: share cp_array.check_riser_columns and drop repeated declutter tests — closes #1220
+- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -73,7 +70,7 @@ Issues carrying `loom:curated`.
 - **#499**: sim: the Reference input contract (levels, edge rate, duty) is budget with no measurement and no owner — spec names a closed issue *(curated)* *(held)*
 - **#549**: sim: bound the batch-vs-pinned ngspice divergence with a cross-version overlap measurement on a shared operating point *(curated)* *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot *(curated)*
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)* *(held)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)*
 - **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) *(curated)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
 
@@ -89,13 +86,13 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 1 |
 | Very important | 1 |
 | Important | 3 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 3 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 12 |
-| PRs awaiting review | 2 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
 | Curated | 9 |
 | Architect / Hermit proposals | 1 |
