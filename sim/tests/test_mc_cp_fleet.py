@@ -112,6 +112,31 @@ class Transport(unittest.TestCase):
         self.assertEqual(fleet.load(self.batch / "accepted.json"), {accepted: "job-1"})
         self.assertEqual(stdout.getvalue().strip(), f"not submitted: {missing}")
 
+    def test_recompose_before_collect_keeps_the_launched_request(self):
+        table = self.batch / "units.tsv"
+        table.write_text(table.read_text().replace("\tss\t", "\tff\t"))
+        self.units = fleet.expected_units(self.batch)
+        fleet.main("compose", self.batch)
+        accepted, = fleet.load(self.batch / "requests.json")["requests"]
+        out = self.batch / Path(accepted).stem
+        out.mkdir()
+        fleet.save(out / "batch-receipt.json", {"job_id": "job-1"})
+        # Another job fills one unit of the shared cache before collection.
+        tag, data = self.tags[0], b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n"
+        (self.work / tag).mkdir()
+        (self.work / tag / "ngspice.log").write_bytes(data)
+        fleet.save(self.work / tag / "fleet.json", {
+            "id": tag, "job_id": "job-0", "key": self.units[tag]["key"],
+            "worker_environment": self.worker, "stdout_sha256": fleet.sha(data)})
+        with patch.object(fleet, "collect") as attach, patch.object(fleet, "submit") as launch, \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            fleet.main("compose", self.batch)
+            fleet.main("collect", self.batch)
+        attach.assert_called_once_with(self.batch, accepted, "job-1", self.units)
+        launch.assert_not_called()
+        self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [accepted])
+        self.assertNotIn("not submitted", stdout.getvalue())
+
     def test_collect_cache_and_verify_share_worker_and_input_checks(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -425,10 +450,12 @@ simenv_run_deck_retried() {
                 self.assertIn(f"a {count}-point corner grid", text)
                 self.assertIn(f"this {count}-of-45 corner grid", text)
                 self.assertNotIn("3-of-45", text)
-                belongs = text.split("Sample campaign this control belongs to:")[1]
+                belongs = text.split("Grid reference (sample record):")[1]
                 belongs = belongs.split("Sibling campaign")[0]
                 self.assertIn(f"{sample}.md" if sample else "(none", belongs)
                 self.assertEqual("point for\n  point" in text, sample is not None)
+                self.assertIn("this control verifies is its\n  own**", text)
+                self.assertNotIn("belongs to", text)
 
 
 class ReplayGuard(unittest.TestCase):

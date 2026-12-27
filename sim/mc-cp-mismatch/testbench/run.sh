@@ -656,17 +656,17 @@ case "$(grid_key "${CORNER_POINTS[@]}")" in
 esac
 if [ -n "${SAMPLE_RECORD}" ]; then
   SAMPLE_RECORD_MD="\`sim/mc-cp-mismatch/records/${SAMPLE_RECORD}.md\`"
-  GRID_JUSTIFICATION_MD="a negative control's job is to validate the sample
-  campaign it belongs to, so its grid is that campaign's grid, point for
-  point (${SAMPLE_RECORD_MD}) -- a control at corners the
-  samples never visited would validate nothing, and one at fewer would leave
-  a sampled corner unvalidated. The grid's own justification (which points,
-  and why not all 45) is \`run.sh\`'s header comment and that record's
+  GRID_JUSTIFICATION_MD="a negative control is run on the corners whose
+  draws it is meant to speak for, so this grid is taken point for
+  point from a sample record used as the grid reference (${SAMPLE_RECORD_MD}). The reference
+  supplies the corner list only; this control verifies the execution archived
+  here, not the reference's own runs. The grid's own justification (which
+  points, and why not all 45) is \`run.sh\`'s header comment and that record's
   Corner-matrix field, unchanged by this record."
 else
   SAMPLE_RECORD_MD="(none -- no committed sample record drew at exactly this grid)"
   GRID_JUSTIFICATION_MD="this grid was set with \`MCCP_CORNER_POINTS\` and matches
-  no committed sample record's grid, so this control validates the draws at
+  no committed sample record's grid, so this control verifies its own draws at
   the listed points only."
 fi
 
@@ -1473,14 +1473,16 @@ if [ "${1:-}" = "--control" ]; then
   \`sw_stat_mismatch\` rather than by the seed? This is T1/bronze checklist
   item 6's "deterministic negative control" sub-criterion (#127), for this
   campaign, as committed and re-checkable evidence instead of a sentence
-  (#602). It reports no mismatch statistic and moves no budget verdict: every
-  number this campaign checks against \`design/README.md\`'s "Up/down mismatch
-  budget" table stays where
-  \`sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md\` left it. What
-  changes is that the validity leg underneath those numbers can now be
-  re-derived by a reader from \`negative_control.csv\`
-  (\`./run.sh --recheck-control ${RID}\`, no simulator required) rather than
-  taken on the earlier records' word.
+  (#602). It reports no mismatch statistic and moves no budget verdict: the
+  numbers checked against \`design/README.md\`'s "Up/down mismatch budget" table
+  stay in the sample records. **The execution this control verifies is its
+  own**: the five runs per (stage, corner) archived with this record, on the
+  PDK, simulator and host listed in Environment provenance. It is not a
+  re-run of an earlier record's samples, and does not by itself validate
+  measurements made on another simulator or PDK. A sample record that reuses
+  these run logs says so itself. The verdicts can be re-derived by a reader
+  from \`negative_control.csv\`
+  (\`./run.sh --recheck-control ${RID}\`, no simulator required).
 - **Model-capability gate**: this record IS the gate, re-derived rather than
   cited. \`sim/mc-cp-mismatch/records/20260731-212614-640560e.md\` established
   the underlying finding (\`nfet_03v3_dss\`/\`pfet_03v3_dss\` carry
@@ -1588,7 +1590,7 @@ ${CONTROL_ROWS}
     \`sim/mc-cp-mismatch/netlist-snapshots/${RID}-dff.spice\`
   - Raw logs and CSVs: \`${EVIDENCE_LINK}\`
   - Extracted metrics: \`negative_control.csv\`
-  - Sample campaign this control belongs to:
+  - Grid reference (sample record):
     ${SAMPLE_RECORD_MD}
   - Sibling campaign's own control (same three legs, same schema):
     \`sim/vco-tuning-range/records/\`

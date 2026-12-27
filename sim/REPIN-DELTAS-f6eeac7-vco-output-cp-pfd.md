@@ -1351,6 +1351,40 @@ and `pfd` values as the 2026-11-20 controls above (0.8 % and 1.1 % off):
 with the PDK and decks held fixed, that residue follows the simulator
 build. The `pfd` row is the `dphi=0` unit, the point the control reads.
 
+**The PDK alone, paired.** Same frozen DUT, same `/usr/bin/ngspice`
+(ngspice-42, binary sha256 `820658317b0b…`), one thread, seed 1,
+`typical`/27 °C/3.30 V; the only change between the two runs of each deck is
+the PDK include root. The retired tree is the public
+`gf180mcu-c6d73a35f524070e85faff4a6a9eef49553ebc2b` release
+(`common.tar.zst` from the volare release of that tag). Model file sha256,
+`c6d73a3` → `f6eeac7`: `sm141064.ngspice` `6edba54d23b3…` → `f6f4a96e18fc…`,
+`design.ngspice` `091cb530bf85…` → `7e222f050318…`, `sm141064_mim.ngspice`
+`b7918b5ad4f4…` → `9b85cd009968…`. Continuing in the shell above, with `OLD`
+set to the unpacked `gf180mcuD` directory of the retired tree:
+
+```bash
+NEW=$HOME/.ciel/gf180mcuD    # the pinned f6eeac7 tree
+export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1
+for s in dc sw pfd dff; do   # compose the four decks on the new pin
+  PATH=/usr/bin:$PATH testbench/run.sh --one-$s 1 /tmp/pair-$s.csv; done
+for d in work/{dc,sw,dff}_typical_27c_3.30v_seed001 \
+         work/pfd_typical_27c_3.30v_seed001_d0; do
+  sed "s|$NEW/|$OLD/|g" $d/deck.sp > $d/deck_oldpin.sp
+  for deck in deck deck_oldpin; do
+    (cd $d && /usr/bin/ngspice -b $deck.sp > $deck.log 2>&1)
+    grep -E '^(MCDC|MCSW|MCPFD|tcq_)' $d/$deck.log > $d/$deck.markers
+  done
+  diff $d/deck.markers $d/deck_oldpin.markers && echo "identical $d"
+done
+```
+
+All seven measurement lines (three `MCDC`, one `MCSW`, one `MCPFD`, two
+`tcq_`) are identical as text across the two pins, including
+`wskew=-1.50757E-10` and `qnet=-1.93085E-15`. At this corner and seed the
+re-pin moves none of these readouts, and the `sw`/`pfd` differences in the
+table above come from the simulator build. This is a single-corner
+attribution; it is not a statement about the other 20 corners.
+
 **Fleet, attested — the whole grid.** All 420 units of the control grid
 (21 corners × 4 stages × 5 runs) were collected with a per-unit receipt —
 fleet job id, worker environment stamp, stdout sha256 — and the receipts

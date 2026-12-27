@@ -112,6 +112,10 @@ def request_name(request, units):
 
 def compose(batch, units, jobs):
     work = batch.parent.parent
+    # Ledger every launched request before regrouping: a unit cached since the
+    # launch changes the request names, and an unledgered receipt is then lost.
+    for path in sorted(batch.glob("request-*.json")):
+        accepted_job(batch, path.name, jobs)
     pending = {}
     for tag, unit in units.items():
         try:
