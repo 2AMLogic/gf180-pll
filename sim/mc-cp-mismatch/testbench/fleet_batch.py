@@ -148,28 +148,36 @@ def compose(batch, units, jobs):
     print(f"{len(units)} expected units, {len(units) - count} verified cached, {count} pending")
 
 
-def submit(batch, name, jobs):
-    if name in jobs:
-        return
-    # klt writes this receipt immediately after launch, before returning to
-    # us. Recover it if the parent was interrupted before saving its ledger.
-    out = batch / Path(name).stem
-    receipt = out / "batch-receipt.json"
-    if receipt.exists():
-        result = load(receipt)
-    else:
-        cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
-               "-o", str(out), "--format", "json"]
-        print(f"Submitting {name}", flush=True)
-        proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
-        if proc.returncode:
-            sys.stderr.write(proc.stdout)
-            raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
-        result = json.loads(proc.stdout)
+def checkpoint_job(batch, name, jobs, result):
     job_id = result["job_id"]
     require(isinstance(job_id, str) and re.fullmatch(r"[\w.-]+", job_id), "missing job ID")
     jobs[name] = job_id
     save(batch / "accepted.json", jobs)
+    return job_id
+
+
+def accepted_job(batch, name, jobs):
+    if name in jobs:
+        return jobs[name]
+    # klt checkpoints the launch before returning control to submit.
+    receipt = batch / Path(name).stem / "batch-receipt.json"
+    if receipt.exists():
+        return checkpoint_job(batch, name, jobs, load(receipt))
+    return None
+
+
+def submit(batch, name, jobs):
+    if accepted_job(batch, name, jobs) is not None:
+        return
+    out = batch / Path(name).stem
+    cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
+           "-o", str(out), "--format", "json"]
+    print(f"Submitting {name}", flush=True)
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
+    if proc.returncode:
+        sys.stderr.write(proc.stdout)
+        raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
+    checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
 def collect(batch, name, job_id, units):
@@ -242,23 +250,19 @@ def main(action, batch):
             for name, job_id in csv.reader(stream, delimiter="\t"):
                 collect(batch, name, job_id, units)
     elif action in ("submit", "collect", "status"):
-        # A submit refused for capacity leaves later requests unsubmitted;
-        # collect what was accepted and name the rest rather than failing.
-        unsubmitted = []
         for name in plan["requests"]:
             require(request_name(load(batch / name), units) == name, f"{name}: recompose inputs")
             if action == "submit":
                 submit(batch, name, jobs)
             elif action == "collect":
-                if name in jobs:
-                    collect(batch, name, jobs[name], units)
+                job_id = accepted_job(batch, name, jobs)
+                if job_id is None:
+                    print(f"not submitted: {name}")
                 else:
-                    unsubmitted.append(name)
+                    collect(batch, name, job_id, units)
             else:
                 subprocess.run(["klt", "sim", str(batch / name), "--job-status", jobs[name],
                                 "--format", "json"], check=True)
-        for name in unsubmitted:
-            print(f"not submitted: {name}")
     else:
         raise ValueError(f"unknown operation {action}")
 

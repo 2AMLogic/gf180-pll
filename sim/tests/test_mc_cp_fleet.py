@@ -98,6 +98,20 @@ class Transport(unittest.TestCase):
         self.assertFalse((self.work / self.tags[1]).exists())
         self.assertEqual(out.getvalue().strip(), f"not submitted: {names[1]}")
 
+    def test_collect_recovers_launch_receipt_before_ledger_checkpoint(self):
+        fleet.main("compose", self.batch)
+        accepted, missing = fleet.load(self.batch / "requests.json")["requests"]
+        out = self.batch / Path(accepted).stem
+        out.mkdir()
+        fleet.save(out / "batch-receipt.json", {"job_id": "job-1"})
+        with patch.object(fleet, "collect") as attach, patch.object(fleet, "submit") as launch, \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            fleet.main("collect", self.batch)
+        attach.assert_called_once_with(self.batch, accepted, "job-1", self.units)
+        launch.assert_not_called()
+        self.assertEqual(fleet.load(self.batch / "accepted.json"), {accepted: "job-1"})
+        self.assertEqual(stdout.getvalue().strip(), f"not submitted: {missing}")
+
     def test_collect_cache_and_verify_share_worker_and_input_checks(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -315,15 +329,15 @@ class DeckComposition(unittest.TestCase):
         self.assertNotIn("run", self.PIN)
 
 
-class ControlRecordGrid(unittest.TestCase):
-    """The --control record's prose describes the grid actually run."""
+class RecordGrid(unittest.TestCase):
+    """Render the production reports on a small grid without a simulator."""
 
-    def render(self, points):
+    def render(self, points, predecessor=None):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             runner = repo / "sim/mc-cp-mismatch/testbench/run.sh"
             runner.parent.mkdir(parents=True)
-            shutil.copyfile(BENCH / "run.sh", runner)
+            shutil.copy2(BENCH / "run.sh", runner)
             (runner.parent / "tb_mc_dff_ctq.sp").touch()
             lib = repo / "sim/lib/simenv.sh"
             lib.parent.mkdir()
@@ -335,10 +349,34 @@ simenv_record_id() { echo fixture; }
 simenv_git_state() { echo clean; }
 simenv_env_block() { :; }
 simenv_xschem_version() { :; }
-simenv_emit_control_evidence() { :; }
-simenv_control_md_rows() { :; }
-simenv_control_report() { :; }
+simenv_provenance() { echo "# fixture"; }
+simenv_run_deck_retried() {
+  mkdir -p "$2/$3"
+  cp "$FIXTURE_LOGS/$3.log" "$2/$3/ngspice.log"
+}
 """)
+            args = ["--control"]
+            fixture_env = {}
+            if predecessor:
+                # Use two archived draws per stage to exercise the sample report,
+                # including the original nominal CSV schema on the older side.
+                args = []
+                for name in ("fleet_batch.py", "fleet_archive.py"):
+                    shutil.copyfile(BENCH / name, runner.parent / name)
+                shutil.copyfile(SIM / "pdk.json", repo / "sim/pdk.json")
+                corners = runner.parent.parent / "corners"
+                corners.mkdir()
+                (corners / predecessor).symlink_to(BENCH.parent / "corners" / predecessor)
+                fixture_env = {
+                    "SIM_SUPERSEDES": predecessor, "N_DC": "2", "N_SW": "2",
+                    "N_PFD": "2", "N_DFF": "2", "KLT_SIM_BACKEND": "local",
+                    "FIXTURE_LOGS": str(BENCH.parent / "corners/20261120-024846-61c1dc6"),
+                }
+            else:
+                with lib.open("a") as stream:
+                    stream.write("simenv_emit_control_evidence() { :; }\n"
+                                 "simenv_control_md_rows() { :; }\n"
+                                 "simenv_control_report() { :; }\n")
             netlist = repo / "design/netlist.sh"
             netlist.parent.mkdir()
             netlist.write_text('#!/bin/sh\ntouch "$3/dut.spice"\n')
@@ -349,10 +387,32 @@ simenv_control_report() { :; }
                    if k not in ("MCCP_CORNER_POINTS", "SIM_FLEET_REPLAY")}
             if points:
                 env["MCCP_CORNER_POINTS"] = points
-            proc = subprocess.run(["bash", str(runner), "--control"], text=True,
-                                  capture_output=True, check=False, timeout=30, env=env)
+            proc = subprocess.run(["bash", str(runner), *args], text=True,
+                                  capture_output=True, check=False, timeout=30, env={**env, **fixture_env})
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return (repo / "sim/mc-cp-mismatch/records/fixture.md").read_text()
+
+    def test_nominal_sample_record_compares_only_measured_corners(self):
+        prior = "20260731-212614-640560e"
+        report = self.render("typical 27 3.30", prior)
+        self.assertIn("This nominal-only distribution", report)
+        self.assertIn(f"**Supersedes**: {prior}", report)
+        self.assertIn(f"Comparison with predecessor `{prior}`", report)
+        self.assertIn(f"| `{prior}` | +1.3420% | +0.7494% | +0.0742%", report)
+        self.assertIn("| `fixture` | +3.2906% | +2.7584% | +2.1388%", report)
+        self.assertNotIn("ff_-40c_3.63v", report)
+        self.assertNotIn("an `sf` point", report)
+        self.assertNotIn("host effect", report)
+
+    def test_ff_sample_uses_the_declared_predecessor_and_requires_overlap(self):
+        prior = "20260927-102154-d004d5b"
+        report = self.render("ff -40 3.63", prior)
+        self.assertIn(f"| `{prior}` | +3.7754% | +3.1553% | +2.3918%", report)
+        self.assertIn("| `fixture` | +6.4859% | +5.9503% | +5.2664%", report)
+
+        disjoint = self.render("ff -40 3.63", "20260731-212614-640560e")
+        self.assertIn("no shared seed-1 DC corner", disjoint)
+        self.assertNotIn("| Record | 0.9 V |", disjoint)
 
     def test_default_nominal_and_unmatched_grids(self):
         for points, count, sample in [

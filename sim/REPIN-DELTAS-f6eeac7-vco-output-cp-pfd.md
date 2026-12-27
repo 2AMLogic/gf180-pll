@@ -60,7 +60,7 @@ re-qualified both `output-range` single-point records, the fifth
 and supply bench, the sixth (2026-11-20, same branch) ran replicates of all three
 `mc-cp-mismatch` records whose fleet receipts were not recovered, so none of
 them is re-qualified, and the seventh (2026-12-27, same branch) re-qualified
-the `mc-cp-mismatch` negative control on receipts, after finding why no
+all three `mc-cp-mismatch` records on receipts, after finding why no
 `mc-cp-mismatch` fleet job had fitted the fleet's job ceiling. The live
 scope the issue's own derivation script returns is therefore **7 listed
 records** — the six `vco-tuning-range` Monte Carlo family records and the
@@ -86,8 +86,8 @@ still owed under #826.
 | `output-range` CAPPED `hi` row | `20260819-190341-70a4128` | `20261117-174951-33cbd72` | 1 pt (ff / 27 °C / 3.30 V, `hi` edge, band 7, N=32, seed 1.454 V) |
 | `vco-tuning-range` tuning grid | `20260804-162735-72883fb` | `20261118-021803-deb4ec0` | 504 pts (7 bundles × 3 temps × 3 supplies × 8 band codes) |
 | `vco-tuning-range` supply bench | `20260804-211600-f599a65` | `20261118-023753-1b6f7c2` | 144 pts (one shared grid — 63 static-pushing + 63 mandated-PVT transient + 12 band-sweep + 6 ripple-frequency-check points; both decks run at every point, 288 graded rows) |
-| `mc-cp-mismatch` nominal-only budget | `20260731-212614-640560e` | `20261227-211122-1905dab` | 410 units (typical/27 °C/3.30 V × 200 dc + 40 sw + 120 pfd + 50 dff; 226 fresh + 184 adopted from the corner-combined record's nominal-corner job, one fleet job, every unit receipt-checked) |
-| `mc-cp-mismatch` corner-combined budget | `20260927-102154-d004d5b` | `20261227-210739-2453bd0` | 3,864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); one fleet job per corner, deck-list transport, every unit receipt-checked) |
+| `mc-cp-mismatch` nominal-only budget | `20260731-212614-640560e` | `20261227-211122-1905dab` | 410 nominal sample units (200 dc + 40 sw + 120 pfd + 50 dff) and 20 controls. Three jobs supply the receipts (226 new samples, 184 reused samples, 20 reused controls) |
+| `mc-cp-mismatch` corner-combined budget | `20260927-102154-d004d5b` | `20261227-210739-2453bd0` | 3,864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); 21 sample jobs and 21 reused control jobs) |
 | `mc-cp-mismatch` negative control | `20260927-093235-b994116` | `20261227-204551-10ab99b` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport, every unit receipt-checked) |
 | `mc-cp-mismatch` negative control (**unattested replicate**) | `20260927-093235-b994116` | `20261120-022856-2985e2e` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport) |
 | `mc-cp-mismatch` corner-combined budget (**unattested replicate**) | `20260927-102154-d004d5b` | `20261120-024846-61c1dc6` | 3864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); one fleet job per corner) |
@@ -276,20 +276,18 @@ stand). The dip was a timestep-limited artefact of the batch image's
 ngspice-47 build, not a circuit property.
 
 **The `mc-cp-mismatch` increment (2026-12-27) adds zero verdict flips and
-no findings to file.** Its three records — 4,694 fleet units, every one
-attested by a worker receipt — re-qualify the campaign's whole live scope:
-the negative control reads 84 of 84 legs PASS against the predecessor's
-36 of 36 and reproduces the predecessor's entire three-corner overlap,
-60 logs, as text; the corner-combined and nominal-only budgets PASS every
+no findings to file.** Its three archives contain receipts for 4,510 distinct fleet units across 43 jobs and
+re-qualify the campaign's whole live scope. All 252 legs across 84 stage/corner rows pass, as did all 36 legs across
+the predecessor's 12 rows. The measured markers in the 60 shared logs match as
+text. The corner-combined and nominal-only budgets PASS every
 term in both records of each pair at unchanged binding corners (term 1
 17.0863 % → 17.9173 % and 11.72760 % → 12.209 %, both against ±20 %; term 3
 5.56626 → 5.30466 fC against ±20 fC). `record_delta.py` grades zero rows on
 all three pairs by design, so the campaign-form tables in the
 `mc-cp-mismatch` section are the evidence, each with the command that
-produced it. **On this campaign the PDK re-pin is a no-op**: the one
-predecessor of the three that ran on the fleet's own host lineage
-reproduces bit-for-bit, and the two that ran on Darwin/arm64 under an
-ambient init move only within replicate noise of fresh draws.
+produced it. The negative control reproduces the measured outputs across
+the combined PDK, simulator and execution changes. Those runs cannot assign
+a separate effect to the PDK pin.
 
 
 ## Attribution: PDK or simulator?
@@ -1200,11 +1198,8 @@ The predecessors' simulator provenance, read per record: both sample
 records (`20260731-212614-640560e`, `20260927-102154-d004d5b`) ran
 ngspice-46 on **Darwin/arm64**; the control record (`20260927-093235`)
 ran ngspice-46 on **Linux/x86_64**. The fleet is ngspice-47 on
-Linux/x86_64, and the recording session reported
-an executed open_pdks stamp of `f6eeac7`. For the negative control that
-stamp is now read from every unit's published receipt
-(`20261227-204551-10ab99b`); for the two sample records it is still only
-the session's report.
+Linux/x86_64. All three December archives carry per-unit receipts linked to
+executed open_pdks `f6eeac7` worker stamps.
 
 ### Controls for the `mc-cp-mismatch` increment (2026-11-20)
 
@@ -1271,8 +1266,8 @@ three corners shared with the Linux-lineage record
 `20260923-095854-1655e11` reproduce that record's committed per-corner
 figures on every column (folded term 1, `wskew`, `qnet`, `t_offset`,
 `tcq`) — the draws and numerics of the Linux lineage are stable across
-the pin, the version and the backend, which, if the reported provenance
-holds, puts the PDK contribution at zero.
+the combined change in PDK, simulator and backend, conditional on the
+reported provenance.
 
 `sim/lib/record_delta.py` reports "0 graded rows" on all three pairs by
 design: it diffs per-corner result rows of manifest-form records, and this
@@ -1322,7 +1317,7 @@ not finish a record; what they found is kept here because every later
   also issues `run` re-runs an auto-run deck's analysis and prints its
   `.meas` rows three times.
 
-**Controls.** The issue's literal PDK-only probe, re-run on a dispatch
+**Controls.** The predecessor's frozen DUT was probed on a dispatch
 worker under both simulators it has — `/usr/bin/ngspice` (ngspice-42) and
 the host pin `~/.local/bin/ngspice` (ngspice-47) — at `typical`/27 °C/3.30 V,
 seed 1, through the campaign's own `--one-*` entries (single-unit local
@@ -1349,8 +1344,9 @@ PATH=$HOME/.local/bin:$PATH testbench/run.sh --one-dc 1 /tmp/p47dc.csv  # ditto,
 | dff | `tcq_r` 2.37496e-10, `tcq_f` 2.04972e-10 | same | identical to both |
 
 ngspice-47 on the re-pinned PDK reproduces the Linux-lineage predecessor
-**bit-for-bit on all four stages**, so the PDK re-pin is a no-op on these
-decks. ngspice-42 reproduces it on `dc` and `dff` and reads the same `sw`
+**at the printed precision on all four stages**. This comparison changes
+both open_pdks and ngspice (46 to 47). It establishes repeatability across
+the combined change. On the new pin, ngspice-42 reproduces the predecessor on `dc` and `dff` and reads the same `sw`
 and `pfd` values as the 2026-11-20 controls above (0.8 % and 1.1 % off):
 with the PDK and decks held fixed, that residue follows the simulator
 build. The `pfd` row is the `dphi=0` unit, the point the control reads.
@@ -1367,7 +1363,7 @@ predecessor control's whole grid, and their sixty logs reproduce the
 predecessor's committed ones exactly, as text, on every marker line — the
 three legs' structure included (`mc1_seedA_run1` ≡ `mc1_seedA_run2`,
 `mc1_seedB` differs, `mc0_seedA` ≡ `mc0_seedB`). Unlike the 2026-11-20
-version of this comparison, it is re-runnable from the tree alone:
+version of this comparison, the manifest identifies the archive needed for replay:
 
 ```bash
 rid=20261227-204551-10ab99b
@@ -1389,11 +1385,10 @@ claim rather than a session's report.
 The record: 21 corners × 4 stages × 5 runs, 420 units, 21 fleet jobs, each
 unit's ngspice-47 read from its worker's version banner and its open_pdks
 `f6eeac7` from an executed stamp, minted from the clean tree at `10ab99b`.
-Verdicts: **84 of 84 (stage, corner) rows PASS**, against the predecessor's
-36 of 36 on its 3-corner grid — **no verdict flips, no tolerance moved,
-nothing to file.** The 60-log overlap above is the whole delta: zero on
-every comparable byte, across the re-pin, the simulator bump and the
-backend at once. `sim/lib/record_delta.py` reports "0 graded rows" on this
+Verdicts: **84/84 (stage, corner) rows and 252/252 legs PASS**, against
+12/12 rows and 36/36 legs on the predecessor's 3-corner grid. All 60 shared
+logs have identical measurement lines across the re-pin, simulator bump and
+backend change. `sim/lib/record_delta.py` reports "0 graded rows" on this
 pair by design (the control's CSV holds leg comparisons, not per-corner
 result rows), so the two commands that produce this section are the diff
 and the `--recheck-control` re-derivation above.
@@ -1401,13 +1396,13 @@ and the `--recheck-control` re-derivation above.
 ### `20261227-210739-2453bd0` vs `20260927-102154-d004d5b` (corner-combined)
 
 The record: 21 corners × (100 `dc` + 16 `sw` + 48 `pfd` + 20 `dff`) =
-3,864 sample units plus the control's 420, in 22 fleet jobs (one per
-corner at 184 units, 75–88 s of wall clock each, plus the control grid
-above), every unit's receipt inside the record's artifact manifest; each
-unit's ngspice-47 read from its worker's version banner and its open_pdks
-`f6eeac7` from an executed stamp; minted from the clean tree at
-`2453bd0`. The control leg re-run inside this campaign is the one above
-and reads 84 of 84 PASS. **Every term's binding corner is unchanged and
+3,864 sample units plus 420 reused control units. The archived unit receipts
+reference **42 distinct job IDs**. The sample grid has 21 jobs of 184 units
+(75–88 s each), and the control grid has 21 jobs of 20 units. The control
+job IDs match the standalone control archive. Each receipt links its unit
+to a worker banner showing ngspice-47 and an executed open_pdks `f6eeac7`
+stamp. The record was minted at `2453bd0` on a clean tree. All 252 legs
+across the 84 control rows pass. **Every term's binding corner is unchanged and
 all four PASS in both records — no verdict flips, no tolerance moved,
 nothing to file.** Figures quoted from each record's committed CSVs
 (`./run.sh --restat <id>` re-derives either side):
@@ -1415,13 +1410,20 @@ nothing to file.** Figures quoted from each record's committed CSVs
 | term (worst corner, signed \|mean\|+3σ) | old | new | budget | verdicts |
 |---|---|---|---|---|
 | 1 at `sf_-40c_3.63v` | 17.0863 % | **17.9173 %** | ±20 % (DR-018) | PASS / PASS |
-| 2/2a at `ss_125c_3.63v` | 5.52599e-10 s | **5.51935e-10 s** | ±3 ns | PASS / PASS |
+| 2/2a at `ss_125c_3.63v` | 5.52599e-10 s | **5.51935e-10 s** | ±3 ns (2), ±2 ns (2a) | PASS / PASS |
 | 3 at `sf_125c_3.63v` | 5.56626e-15 C | **5.30466e-15 C** | ±20 fC | PASS / PASS |
 | 4 at `sf_125c_3.63v` | 1.02467e-09 s | **1.01051e-09 s** | ±3 ns | PASS / PASS |
 
 ```bash
 sim/mc-cp-mismatch/testbench/run.sh --restat 20260927-102154-d004d5b   # old, from committed CSVs
 sim/mc-cp-mismatch/testbench/run.sh --restat 20261227-210739-2453bd0   # new
+
+# Count distinct originating jobs per grid from the archived per-unit receipts.
+W=$(mktemp -d)
+python3 sim/mc-cp-mismatch/testbench/fleet_archive.py restore "$W" 20261227-210739-2453bd0
+jq '.units | to_entries | group_by(.key | startswith("ctl_")) |
+    map({control: (.[0].key | startswith("ctl_")), units: length,
+         jobs: (map(.value.job_id) | unique | length)})' "$W/fleet.json"
 ```
 
 The predecessor's samples ran on Darwin/arm64 under an ambient init the
@@ -1429,15 +1431,17 @@ fleet does not reproduce (the 2026-11-20 controls above), so per `sim/README.md`
 #611 scoping a per-seed comparison is meaningless and these
 distribution-level statistics are the comparable quantity. Term 1's
 worst-corner move (+0.83 pt) is ~1.8 SE of a single corner's mean at
-n=100 — replicate noise across fresh draws, not a shift; the pooled
+n=100. That SE describes the mean alone. The pooled
 statistic moves 15.424 % → 14.8715 %. Nothing here moves the ratified
 stack: DR-034 prices it at term 1's ±20 % budget rather than at the
 measured value, and the statistical residual it re-priced (5.56626 fC)
 reads *lower* here, so no decision record is owed.
 
-**The new record reproduces the 2026-11-20 replicate
-`20261120-024846-61c1dc6` to the last printed digit on every term, pooled
-and per-corner** — the same fleet lineage drawing the same samples, as
+**All four sample CSVs and the control CSV have identical data rows to
+the 2026-11-20 replicate `20261120-024846-61c1dc6`.** The signed budget
+terms agree at every corner. Two supplementary folded percentages round
+differently in the last digit when re-rendered on the review host.
+These data are consistent with the same fleet lineage drawing the same samples, as
 `.option rndseed` does within one build on one host class. That is what
 the earlier session's logs being fleet logs would predict, and it is
 corroboration, not attestation: the 2026-11-20 record keeps its standing
@@ -1446,7 +1450,7 @@ below.
 ### `20261120-024846-61c1dc6` vs `20260927-102154-d004d5b` (corner-combined, unattested replicate)
 
 Replaced in substance by the attested record above, which reproduces
-its every figure; kept for its bytes only. Its own comparison with the
+its signed budget figures; kept for its bytes only. Its own comparison with the
 predecessor is the old-versus-new table above read with the middle
 column as its own, and its term-1 reading (~1.8 SE) is the one quoted
 there.
@@ -1454,14 +1458,13 @@ there.
 ### `20261227-211122-1905dab` vs `20260731-212614-640560e` (nominal-only)
 
 The record: the predecessor's own grid — `typical`/27 °C/3.30 V only, 200
-`dc` + 40 `sw` + 40×3 `pfd` + 50 `dff` = 410 sample units — in one fleet
-job of the 226 units not already banked by the corner-combined record's
-nominal-corner job (the other 184 are that job's units, adopted by
-identical deck digest; the record discloses the split), plus the control's
-20 nominal-corner units. Every unit's receipt is inside the record's
-artifact manifest; ngspice-47 read from each worker's version banner,
-open_pdks `f6eeac7` from an executed stamp; minted from the clean tree at
-`1905dab`. The predecessor's headline 8.47867 % against ±12 % was the
+`dc` + 40 `sw` + 40×3 `pfd` + 50 `dff` = 410 sample units. One new fleet
+job supplied 226 samples (`klt-sim-669b18f845cf`), with the remaining 184
+samples reused from `klt-sim-a65954565025` and the 20 nominal control
+units reused from `klt-sim-58d30ea976b3`. These are the three job IDs
+in the archived `fleet.json`. All three workers report ngspice-47 and an
+executed open_pdks `f6eeac7` stamp. The record was minted from the clean
+tree at `1905dab`. The predecessor's headline 8.47867 % against ±12 % was the
 folded statistic DR-018 retired; re-read under the current signed
 statistic its committed 200 samples give 11.72760 %. Both records PASS
 against the ratified ±20 %, and **no verdict flips, no tolerance moved,
@@ -1470,7 +1473,7 @@ nothing to file**:
 | term (nominal point, signed \|mean\|+3σ) | old (committed samples, current statistic) | new | budget | verdicts |
 |---|---|---|---|---|
 | 1 | 11.72760 % (n=200) | **12.209 %** (n=200) | ±20 % | PASS / PASS |
-| 2/2a wskew | 2.70181e-10 s | **2.59654e-10 s** | ±3 ns | PASS / PASS |
+| 2/2a wskew | 2.70181e-10 s | **2.59654e-10 s** | ±3 ns (2), ±2 ns (2a) | PASS / PASS |
 | 3 qnet0 | 2.98874e-15 C | **2.85825e-15 C** | ±20 fC | PASS / PASS |
 | 4 t_offset | 5.76014e-10 s | **5.58646e-10 s** | ±3 ns | PASS / PASS |
 
@@ -1501,8 +1504,7 @@ on every term** — same fleet lineage, same draws — which corroborates but
 does not attest that record. Against its Darwin/arm64 predecessor the
 per-seed comparison is meaningless (#611 scoping) and the
 distribution-level statistics above are the comparable quantity; every
-term moves by well under its budget and in the direction of smaller
-dispersion.
+term fits its budget. Term 1 increases and terms 2/2a, 3 and 4 decrease.
 
 ### `20261120-031550-b12c30d` vs `20260731-212614-640560e` (nominal-only, unattested replicate)
 
