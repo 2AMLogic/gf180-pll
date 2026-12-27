@@ -262,8 +262,9 @@ or **keep**. Never auto-drop, regardless of flags.
 ### 3. Branch & worktree review
 
 Run the full [[branches]] classification (PROTECTED / merged-PR / closed-issue
-/ orphaned-automation / UNKNOWN, plus stale worktrees). With `--prune`, delete
-the SAFE TO DELETE category after presenting it; otherwise ask. Either way,
+/ orphaned-automation / UNKNOWN, plus stale worktrees). Delete no local branch yourself,
+with or without `--prune`: follow [[branches]] step 5, which keeps every local
+branch and prints the deletion commands for the operator. Either way,
 [[branches]]' **permanent-loss check** applies — a branch whose *content* is
 found nowhere else, or a worktree with uncommitted changes, is never removed
 automatically, so nothing here can permanently destroy work.
@@ -311,7 +312,7 @@ RESET COMPLETE
 Branch:    main (up to date with origin/main)
 Tree:      clean
 Stashes:   1 kept (stash@{0}: "wip: quantizer experiment", 3 days old)
-Branches:  4 deleted, 2 UNKNOWN kept
+Branches:  4 SAFE (commands printed), 2 UNKNOWN kept
              fix/123-parser-crash — landed (squash), merged PR #150 (2026-06-28)
              fix/88-null-deref — landed (squash), content-verified (merge-tree)
              feature/issue-77 — landed (squash), patch-id equivalent (git cherry)

@@ -1,18 +1,18 @@
-"""Regression tests for the local Repo Skills handoff and pruning changes."""
+"""Regression tests for the local Repo Skills handoff changes."""
 
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
-HOOKS = TOOLS.parent / ".claude/skills/repo/hooks"
-READER = [sys.executable, "-I", TOOLS / "read-handoff.py"]
-PRUNE = ["bash", TOOLS / "prune-reviewed-branch.sh"]
+HOOKS = Path(".claude/skills/repo/hooks")
+READER = [sys.executable, "-I", ".repo/read-handoff.py"]
 
 
 class ScratchRepo(unittest.TestCase):
@@ -39,15 +39,18 @@ class HandoffTests(ScratchRepo):
     def setUp(self):
         super().setUp()
         self.claude = self.repo / ".claude"
-        self.claude.mkdir()
+        # The hooks announce only the checkout that holds them.
+        shutil.copytree(TOOLS.parent / HOOKS, self.repo / HOOKS)
+        (self.repo / ".repo").mkdir()
+        shutil.copy(TOOLS / "read-handoff.py", self.repo / ".repo")
         self.note = self.claude / "handoff.md"
 
-    def hook(self, bridge=False, source="startup"):
-        subdir = self.repo / "subdirectory"
+    def hook(self, bridge=False, source="startup", cwd=None):
+        subdir = cwd or self.repo / "subdirectory"
         subdir.mkdir(exist_ok=True)
         payload = {"cwd": str(subdir), "source": source, "hookEventName": "SessionStart"}
         script = "guard-agy-bridge.sh" if bridge else "session-start-handoff.sh"
-        result = self.run_command([HOOKS / script], input=json.dumps(payload))
+        result = self.run_command([self.repo / HOOKS / script], input=json.dumps(payload))
         return json.loads(result.stdout or "{}")
 
     def test_hook_announces_note_and_reader_returns_exact_contents(self):
@@ -75,13 +78,33 @@ class HandoffTests(ScratchRepo):
             with self.subTest(component=component):
                 if component == "directory":
                     self.note.unlink()
-                    self.claude.rmdir()
+                    shutil.rmtree(self.claude)
                     self.claude.symlink_to(outside, target_is_directory=True)
-                self.assertEqual(self.hook(bridge=True), {})
-                self.assertEqual(self.hook(), {})
+                # A linked .claude takes the installed hooks with it.
+                if component == "note":
+                    self.assertEqual(self.hook(bridge=True), {})
+                    self.assertEqual(self.hook(), {})
                 read = self.run_command(READER, check=False)
                 self.assertNotEqual(read.returncode, 0)
                 self.assertEqual(read.stdout, "")
+
+    def test_advertised_command_reads_the_note(self):
+        self.note.write_text("local handoff fixture\n")
+        for notice in (self.hook()["hookSpecificOutput"]["additionalContext"],
+                       self.hook(bridge=True)["injectSteps"][0]["systemMessage"]["systemMessage"]):
+            command = notice.split(", run ", 1)[1].split(" from the repository root", 1)[0]
+            self.assertEqual(self.run_command(shlex.split(command)).stdout, self.note.read_text())
+
+    def test_another_checkout_is_not_announced(self):
+        other = self.root / "other"
+        (other / ".claude").mkdir(parents=True)
+        (other / ".claude/handoff.md").write_text("other\n")
+        self.run_command(["git", "init", "-q", str(other)])
+        self.assertEqual([self.hook(cwd=other), self.hook(bridge=True, cwd=other)], [{}, {}])
+
+    def test_repository_ignores_the_handoff_note(self):
+        shutil.copy(TOOLS.parent / ".gitignore", self.repo)
+        self.run_command(["git", "check-ignore", "-q", ".claude/handoff.md"])
 
     def test_fifo_and_absent_note_are_silent(self):
         self.assertEqual(self.hook(bridge=True), {})
@@ -99,101 +122,6 @@ class HandoffTests(ScratchRepo):
         self.assertNotIn("sibling note body", notice)
         self.assertEqual(json.loads(self.run_command(READER).stdout),
                          {"path": str(sibling), "age_hours": 0})
-
-
-class PruneTests(ScratchRepo):
-    def setUp(self):
-        super().setUp()
-        self.git("commit", "-q", "--allow-empty", "-m", "reviewed")
-        self.reviewed = self.git("rev-parse", "HEAD")
-        self.git("branch", "candidate")
-
-    def git(self, *args):
-        return self.run_command(["git", *args]).stdout.strip()
-
-    def supports_transaction_hook(self):
-        probe = self.run_command(["git", "-c", "hook.probe.event=reference-transaction",
-                                  "-c", "hook.probe.command=true", "hook", "list",
-                                  "--show-scope", "reference-transaction"], check=False)
-        return probe.returncode == 0 and "command\tprobe" in probe.stdout.splitlines()
-
-    def prune(self, flag):
-        return self.run_command(PRUNE + ["candidate", self.reviewed, flag], check=False)
-
-    def test_moved_tip_survives(self):
-        self.git("commit", "-q", "--allow-empty", "-m", "new tip")
-        newer = self.git("rev-parse", "HEAD")
-        self.git("update-ref", "refs/heads/candidate", newer, self.reviewed)
-        self.assertNotEqual(self.prune("-D").returncode, 0)
-        self.assertEqual(self.git("rev-parse", "candidate"), newer)
-
-    def test_merge_and_worktree_checks(self):
-        self.git("worktree", "add", "-q", str(self.root / "linked"), "candidate")
-        self.assertNotEqual(self.prune("-D").returncode, 0)
-        self.assertEqual(self.git("rev-parse", "candidate"), self.reviewed)
-        self.git("worktree", "remove", str(self.root / "linked"))
-        self.git("switch", "-q", "candidate")
-        self.git("commit", "-q", "--allow-empty", "-m", "unmerged")
-        self.reviewed = self.git("rev-parse", "HEAD")
-        self.git("switch", "-q", "main")
-        self.assertNotEqual(self.prune("-d").returncode, 0)
-        self.assertEqual(self.git("rev-parse", "candidate"), self.reviewed)
-
-    def test_delete_supported_or_keep(self):
-        if not self.supports_transaction_hook():
-            self.assertIn("KEEP", self.prune("-d").stderr)
-            self.assertEqual(self.git("rev-parse", "candidate"), self.reviewed)
-            return
-        for flag in ("-d", "-D"):
-            with self.subTest(flag=flag):
-                self.git("branch", "-f", "candidate", self.reviewed)
-                self.git("pack-refs", "--all")
-                self.git("config", "branch.candidate.description", "fixture")
-                result = self.prune(flag)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.git("branch", "--list", "candidate"), "")
-                result = self.run_command(["git", "config", "--get", "branch.candidate.description"],
-                                          check=False)
-                self.assertEqual(result.returncode, 1)
-
-    def test_existing_hook_can_still_veto_deletion(self):
-        if not self.supports_transaction_hook():
-            self.skipTest("Git lacks command-scoped reference-transaction hooks")
-        self.git("config", "hook.ref-policy.event", "reference-transaction")
-        self.git("config", "hook.ref-policy.command", 'test "$1" != prepared')
-        self.assertNotEqual(self.prune("-D").returncode, 0)
-        self.assertEqual(self.git("rev-parse", "candidate"), self.reviewed)
-
-    def test_update_during_deletion_survives(self):
-        if not self.supports_transaction_hook():
-            self.skipTest("Git lacks command-scoped reference-transaction hooks")
-        self.git("commit", "-q", "--allow-empty", "-m", "new tip")
-        newer = self.git("rev-parse", "HEAD")
-        # Pause the porcelain after its branch checks and before Git locks
-        # the ref. A separate Git process can still advance the candidate.
-        self.git("config", "hook.pause.event", "reference-transaction")
-        self.git("config", "hook.pause.command",
-                 """if test "$1" = preparing && test -n "$REPO_PRUNE_REF"; then
-                        touch ready
-                        while test ! -f resume; do sleep .05; done
-                    fi
-                    :""")
-        with subprocess.Popen(PRUNE + ["candidate", self.reviewed, "-D"], cwd=self.repo,
-                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as deleting:
-            try:
-                deadline = time.monotonic() + 5
-                while not (self.repo / "ready").exists():
-                    self.assertIsNone(deleting.poll())
-                    self.assertLess(time.monotonic(), deadline)
-                    time.sleep(.02)
-                self.git("update-ref", "refs/heads/candidate", newer, self.reviewed)
-            finally:
-                (self.repo / "resume").touch()
-            _, err = deleting.communicate(timeout=10)
-        self.assertNotEqual(deleting.returncode, 0, err)
-        self.assertIn("locked ref differs", err)
-        self.assertEqual(self.git("rev-parse", "candidate"), newer)
 
 
 if __name__ == "__main__":

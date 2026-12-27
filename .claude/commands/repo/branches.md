@@ -16,7 +16,7 @@ findings and waits for confirmation before deleting anything.
 
 ```
 /repo:branches                   # Full audit
-/repo:branches --prune           # Delete confirmed-safe branches after reporting
+/repo:branches --prune           # Print deletion commands for confirmed-safe branches
 ```
 
 ## Steps
@@ -416,29 +416,24 @@ If the operator wants to retry past a submodule problem, `git status
 explicit, operator-chosen retry — named as a fallback that hides submodule
 state. Never apply it implicitly.
 
-After confirmation, use the SAFE record's original branch assignment and
-full commit ID. Select `-d` for `no unique commits` so Git checks merge state,
-or `-D` for a `landed` tag whose content passed step 5b.
+This repository never deletes a local branch automatically, with or without
+`--prune`. Git has no lock that excludes `git switch` or `git worktree add`
+while a branch is being deleted, so another session can check out the branch
+between any check and the deletion. KEEP every local branch. For each SAFE
+record, report its tag, its full reviewed commit ID, and the command the
+operator can run once no other session is using the repository: `git branch -d`
+for `no unique commits`, or `git branch -D` for a `landed` tag. Tell the operator
+to compare the branch tip with the reviewed commit ID first. Do not run that
+command, or any other branch or ref deletion, yourself.
 
-```bash
-root=$(git rev-parse --show-toplevel) || exit 1
-bash "$root/.repo/prune-reviewed-branch.sh" "$branch" "<branch-sha>" "<delete-flag>"
-```
-
-The helper runs Git's branch deletion with an additional reference-transaction
-hook. Git checks worktree use and the hook verifies the commit while Git holds
-the ref lock. If either check fails, or Git lacks command-scoped hooks, KEEP
-the branch. Reclassify a changed tip before requesting a new confirmation.
-Never retry a refusal with a direct branch or ref deletion.
-
-Report what was deleted **with each branch's tag**, what was skipped for
-potential data loss, and what remains.
+Report each SAFE branch **with its tag**, what was skipped for potential data
+loss, which worktrees were removed, and what remains.
 
 ### 6. If no `--prune` flag
 
 End with:
 ```
-To delete safe branches, run: /repo:branches --prune
+SAFE branches can be deleted by the operator; --prune prints the commands
 To investigate an unknown branch, use its inventory assignment and run: git log --oneline -5 "refs/heads/$branch"
 ```
 

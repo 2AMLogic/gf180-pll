@@ -237,9 +237,11 @@ case "$CWD/" in
     *) exit 0 ;;
 esac
 
-# Use the reader shipped with this hook, even when the event cwd is another
-# checkout. Only the status token crosses the hook protocol.
-reader="$SCRIPT_DIR/../../../../.repo/read-handoff.py"
+# The notice names a reader relative to the checkout root, so announce only the
+# checkout that holds this hook: there the advertised command runs the same
+# reader as the status probe. Only the status token crosses the hook protocol.
+[[ "$REPO_ROOT" -ef "$SCRIPT_DIR/../../../.." ]] || exit 0
+reader="$REPO_ROOT/.repo/read-handoff.py"
 status=$(CDPATH='' cd -- "$REPO_ROOT" && python3 -I "$reader" --status 2>/dev/null) || exit 0
 case "$status" in
     local)   notice="A handoff note is pending." ;;
