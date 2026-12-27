@@ -1359,23 +1359,52 @@ the PDK include root. The retired tree is the public
 (`common.tar.zst` from the volare release of that tag). Model file sha256,
 `c6d73a3` → `f6eeac7`: `sm141064.ngspice` `6edba54d23b3…` → `f6f4a96e18fc…`,
 `design.ngspice` `091cb530bf85…` → `7e222f050318…`, `sm141064_mim.ngspice`
-`b7918b5ad4f4…` → `9b85cd009968…`. Continuing in the shell above, with `OLD`
-set to the unpacked `gf180mcuD` directory of the retired tree:
+`b7918b5ad4f4…` → `9b85cd009968…`. Run the following in `sim/mc-cp-mismatch` with
+`OLD` set to the unpacked retired `gf180mcuD` directory. The probe composes
+each pin independently and keeps the two sets of measurement lines in a
+temporary directory.
 
 ```bash
-NEW=$HOME/.ciel/gf180mcuD    # the pinned f6eeac7 tree
-export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1
-for s in dc sw pfd dff; do   # compose the four decks on the new pin
-  PATH=/usr/bin:$PATH testbench/run.sh --one-$s 1 /tmp/pair-$s.csv; done
-for d in work/{dc,sw,dff}_typical_27c_3.30v_seed001 \
-         work/pfd_typical_27c_3.30v_seed001_d0; do
-  sed "s|$NEW/|$OLD/|g" $d/deck.sp > $d/deck_oldpin.sp
-  for deck in deck deck_oldpin; do
-    (cd $d && /usr/bin/ngspice -b $deck.sp > $deck.log 2>&1)
-    grep -E '^(MCDC|MCSW|MCPFD|tcq_)' $d/$deck.log > $d/$deck.markers
+(
+  set -euo pipefail
+  old=$(realpath -e "${OLD:?set OLD to the c6d73a3 gf180mcuD directory}")
+  new=$(realpath -e "${GF180_PDK_ROOT:-$HOME/.ciel/gf180mcuD}")
+  if [[ $old == "$new" ]]; then echo "Both pins resolve to $old" >&2; exit 1; fi
+  scratch=$(mktemp -d)
+  export PATH=/usr/bin:$PATH OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1
+  export SIM_CORNER=typical SIM_TEMP=27 SIM_VDD=3.30 SIM_RESUME=0 SIM_FLEET_REPLAY=0
+  /usr/bin/ngspice --version | grep -w ngspice-42
+  sha256sum /usr/bin/ngspice
+  mkdir -p work
+  cp netlist-snapshots/20260927-093235-b994116-cppfd.spice work/dut.spice
+  cp netlist-snapshots/20260927-093235-b994116-dff.spice work/dut_dff.sp
+  for pin in old new; do
+    export GF180_PDK_ROOT="${!pin}"
+    models="$GF180_PDK_ROOT/libs.tech/ngspice"
+    # Check the three files in the same order as the digest prefixes above.
+    sums=$(cd "$models" && sha256sum sm141064.ngspice design.ngspice sm141064_mim.ngspice)
+    case "$pin" in
+      old) expected='6edba54d23b3 091cb530bf85 b7918b5ad4f4' ;;
+      new) expected='f6f4a96e18fc 7e222f050318 9b85cd009968' ;;
+    esac
+    test "$(cut -c1-12 <<<"$sums" | paste -sd' ')" = "$expected"
+    for stage in dc sw pfd dff; do
+      testbench/run.sh "--one-$stage" 1 "$scratch/$pin-$stage.csv"
+      unit="work/${stage}_typical_27c_3.30v_seed001"
+      if [[ $stage == pfd ]]; then unit+=_d0; fi
+      grep -Fxq ".include \"$models/design.ngspice\"" "$unit/deck.sp"
+      grep -Fxq ".lib \"$models/sm141064.ngspice\" typical" "$unit/deck.sp"
+      PYTHONPATH=testbench python3 -c \
+        'import sys; from fleet_batch import check_log; check_log(sys.stdin.buffer.read(), sys.argv[1])' \
+        "$stage" < "$unit/ngspice.log"
+      grep -E '^(MCDC_|MCSW |MCPFD |tcq_)' "$unit/ngspice.log" >> "$scratch/$pin.lines"
+    done
+    names=$(awk '{print $1}' "$scratch/$pin.lines" | paste -sd' ')
+    test "$names" = 'MCDC_LO MCDC_MID MCDC_HI MCSW MCPFD tcq_r tcq_f'
   done
-  diff $d/deck.markers $d/deck_oldpin.markers && echo "identical $d"
-done
+  diff -u "$scratch/old.lines" "$scratch/new.lines"
+  echo "All seven measurement lines match across the two verified pins. Readouts: $scratch"
+)
 ```
 
 All seven measurement lines (three `MCDC`, one `MCSW`, one `MCPFD`, two

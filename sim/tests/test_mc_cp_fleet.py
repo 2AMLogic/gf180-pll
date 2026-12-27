@@ -151,9 +151,12 @@ class Transport(unittest.TestCase):
             (out / tag).mkdir(parents=True, exist_ok=True)
             (out / tag / "stdout.bin").write_text("tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n")
             fleet.save(out / tag / "unit.json", {"key": key, "result": row})
+            remote = {"job_id": job, "worker_environment": dict(self.worker, hostname="unknown")}
+            if job == "job-1":
+                remote["hostname"] = "worker-a"
             # klt's attached report carries a field the worker's unit.json lacks.
             return json.dumps({"backend": "batch", "status": "pass", "units": [dict(row, output_sha256={})],
-                               "environment": {"remote": {"job_id": job, "worker_environment": self.worker}}})
+                               "environment": {"remote": remote}})
         with patch.object(subprocess, "check_output", side_effect=attach):
             fleet.main("collect", self.batch)
         fleet.main("compose", self.batch)
@@ -161,6 +164,9 @@ class Transport(unittest.TestCase):
         fleet.main("verify", self.batch)
         directory = self.work / self.tags[0]
         receipt = fleet.load(directory / "fleet.json")
+        self.assertEqual(receipt["source_grid"], "full")
+        self.assertEqual(receipt["execution_host"], "worker-a")
+        self.assertNotIn("execution_host", fleet.load(self.work / self.tags[1] / "fleet.json"))
         for field, wrong in [("stamp_scope", "image"), ("stamp_text", "open_pdks different")]:
             with self.subTest(field=field):
                 altered = json.loads(json.dumps(receipt))
@@ -262,6 +268,34 @@ class Transport(unittest.TestCase):
                                 "pfd_typical_seed001_dm1n", "pfd_typical_seed001_d0",
                                 "pfd_typical_seed001_d1n"})
 
+    def test_record_provenance_uses_only_archived_units_and_their_source_jobs(self):
+        # The same host ran two jobs. Older cached receipts omit their launch
+        # grid, and a worker stamp can identify the PDK without naming a host.
+        evidence = {
+            "jobs": {"job-A": {"hostname": "unavailable"}, "job-B": {}, "job-C": {"hostname": "worker-a"}},
+            "units": {
+                "ctl_dc_one": {"job_id": "job-A"},
+                "dc_seed001": {"job_id": "job-B", "execution_host": "worker-a"},
+                "dc_seed002": {"job_id": "job-B", "execution_host": "worker-a"},
+                "dc_seed003": {"job_id": "job-C", "source_grid": "nominal"},
+            },
+        }
+        control = self.work / "batch/control"
+        control.mkdir()
+        (control / "jobs.tsv").write_text("request.json\tjob-A\n")
+        fleet.save(self.batch / "accepted.json", {"request.json": "job-B", "unused.json": "unused"})
+        rid = "20261227-000000-abcdef0"
+        with (patch.object(fleet_archive, "WORK", self.work),
+              patch.object(fleet_archive, "publish", return_value=evidence),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            fleet_archive.main(["publish", str(self.work), "nominal", rid])
+        self.assertEqual(out.getvalue().splitlines(), [
+            "  - Execution backend: `batch` (klt deck list). The receipts cover 4 units from 3 jobs.",
+            "  - Execution hosts (unit counts): `worker-a` (3), unattributed (1)",
+            "  - Control units: 1 reused from the `control` grid (1 job).",
+            "  - Sample units: 2 reused from the `full` grid (1 job).",
+            "  - Sample units: 1 from the `nominal` grid (1 job).",
+        ])
 
     def test_published_archive_round_trips_and_rejects_changed_bytes(self):
         rid = "20261120-000000-abcdef0"
@@ -269,7 +303,7 @@ class Transport(unittest.TestCase):
         stored = self.work / "stored"
         contents = [("negative_control.csv", b"stage,corner"), ("fleet.json", b"{}")]
 
-        def store_or_fetch(cmd, *, cwd, check):
+        def store_or_fetch(cmd, *, cwd, check, stdout=None):
             if cmd[0].endswith("artifact-put.sh"):
                 self.assertEqual(cmd[1:3], ["mc-cp-mismatch", rid])
                 shutil.copyfile(Path(cwd) / cmd[3], stored)
@@ -286,7 +320,7 @@ class Transport(unittest.TestCase):
             patch.object(subprocess, "run", side_effect=store_or_fetch),
         ):
             fleet_archive.publish(self.work, "control", rid)
-            fleet_archive.publish(self.work, "control", rid)
+            self.assertEqual(fleet_archive.publish(self.work, "control", rid), {})
             dest = self.work / "restored"
             fleet_archive.restore(rid, dest)
             self.assertEqual({p.name: p.read_bytes() for p in dest.iterdir()}, dict(contents))
@@ -357,7 +391,7 @@ class DeckComposition(unittest.TestCase):
 class RecordGrid(unittest.TestCase):
     """Render the production reports on a small grid without a simulator."""
 
-    def render(self, points, predecessor=None):
+    def render(self, points, predecessor=None, replay=False):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             runner = repo / "sim/mc-cp-mismatch/testbench/run.sh"
@@ -372,7 +406,9 @@ simenv_require_tools() { :; }
 simenv_apply_omp_pin() { :; }
 simenv_record_id() { echo fixture; }
 simenv_git_state() { echo clean; }
-simenv_env_block() { :; }
+simenv_host() { echo "test recorder OS / arch"; }
+simenv_git_sha() { echo abcdef0; }
+simenv_ngspice_version() { echo ngspice-47; }
 simenv_xschem_version() { :; }
 simenv_provenance() { echo "# fixture"; }
 simenv_run_deck_retried() {
@@ -402,6 +438,20 @@ simenv_run_deck_retried() {
                     stream.write("simenv_emit_control_evidence() { :; }\n"
                                  "simenv_control_md_rows() { :; }\n"
                                  "simenv_control_report() { :; }\n")
+            if replay:
+                # Supply collected units and stand in for the network publisher.
+                # The receipt-to-summary path is exercised in Transport.
+                fixture_env["SIM_FLEET_REPLAY"] = "1"
+                (runner.parent / "fleet_batch.py").write_text("print('ngspice-47')\n")
+                (runner.parent / "fleet_archive.py").write_text(
+                    "import sys\nassert sys.argv[1] == 'publish'\n"
+                    "count = 20 if sys.argv[3] == 'control' else 32\n"
+                    "print(f'  - Execution hosts (unit counts): unattributed ({count})')\n")
+                if predecessor:
+                    for log in Path(fixture_env["FIXTURE_LOGS"]).glob("*_typical_27c_3.30v_*.log"):
+                        unit = runner.parent.parent / "work" / log.stem
+                        unit.mkdir(parents=True)
+                        (unit / "ngspice.log").symlink_to(log)
             netlist = repo / "design/netlist.sh"
             netlist.parent.mkdir()
             netlist.write_text('#!/bin/sh\ntouch "$3/dut.spice"\n')
@@ -420,6 +470,8 @@ simenv_run_deck_retried() {
     def test_nominal_sample_record_compares_only_measured_corners(self):
         prior = "20260731-212614-640560e"
         report = self.render("typical 27 3.30", prior)
+        self.assertIn("  - Host: test recorder OS / arch", report)
+        self.assertNotIn("Recording host:", report)
         self.assertIn("This nominal-only distribution", report)
         self.assertIn(f"**Supersedes**: {prior}", report)
         self.assertIn(f"Comparison with predecessor `{prior}`", report)
@@ -428,6 +480,15 @@ simenv_run_deck_retried() {
         self.assertNotIn("ff_-40c_3.63v", report)
         self.assertNotIn("an `sf` point", report)
         self.assertNotIn("host effect", report)
+
+    def test_fleet_control_and_sample_render_the_recording_host_separately(self):
+        for prior in (None, "20260731-212614-640560e"):
+            with self.subTest(prior=prior):
+                record = self.render("typical 27 3.30", prior, replay=True)
+                count = 32 if prior else 20
+                self.assertIn("  - Recording host: test recorder OS / arch\n"
+                              f"  - Execution hosts (unit counts): unattributed ({count})", record)
+                self.assertNotIn("  - Host:", record)
 
     def test_ff_sample_uses_the_declared_predecessor_and_requires_overlap(self):
         prior = "20260927-102154-d004d5b"

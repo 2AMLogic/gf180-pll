@@ -27,8 +27,11 @@ Run:  python3 -m unittest discover -s sim/tests -v
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -73,6 +76,29 @@ class TheDocumentsTablesAreGenerated(RepinGeneratedTablesMixin,
         self.assertTrue(DOC.is_file(), f"{DOC} missing")
         self.assertTrue(REGEN.findall(_doc_text()),
                         "no regeneration command found in the document")
+
+
+class PairedControlProbe(unittest.TestCase):
+    def test_two_paths_to_the_same_pin_cannot_report_agreement(self):
+        section = _doc_text().split("**The PDK alone, paired.**", 1)[1]
+        probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            root = directory / "installed"
+            root.mkdir()
+            alias = directory / "retired"
+            alias.symlink_to(root, target_is_directory=True)
+            # Previously the diff of two empty marker files reported identical.
+            for stage in ("dc", "sw", "pfd", "dff"):
+                suffix = "_d0" if stage == "pfd" else ""
+                unit = directory / "work" / f"{stage}_typical_27c_3.30v_seed001{suffix}"
+                unit.mkdir(parents=True)
+                (unit / "deck.sp").write_text("* no measurements\n.end\n")
+            run = subprocess.run(["bash", "-c", probe], cwd=directory, capture_output=True,
+                                 text=True, timeout=10, check=False,
+                                 env={**os.environ, "GF180_PDK_ROOT": str(root), "OLD": str(alias)})
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("Both pins resolve to", run.stderr)
 
 
 class TheFlipListTheDocumentTabulates(unittest.TestCase):

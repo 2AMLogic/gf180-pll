@@ -77,6 +77,15 @@ def expected_units(batch):
     return units
 
 
+def execution_host(*observations):
+    """Return a reported machine identifier suitable for a record, if any."""
+    for name in observations:
+        if (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                and name.lower() not in ("unavailable", "unknown", "unattributed")):
+            return name
+    return ""
+
+
 def check_worker(worker):
     pdk = worker["pdk"]
     require(worker["capture"] == "ok" and pdk["variant"] == PDK["variant"]
@@ -218,8 +227,13 @@ def collect(batch, name, job_id, units):
         digest = result.get("stdout_sha256", row.get("stdout_sha256"))
         require(digest is None or digest == sha(data),
                 f"{tag}: stdout differs from the worker's digest")
-        receipt = {"id": tag, "job_id": job_id, "key": record["key"],
+        receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                    "worker_environment": worker, "stdout_sha256": sha(data)}
+        # A job ID identifies a launch. Only an identity reported for the
+        # executing worker can attribute that launch to a machine.
+        host = execution_host(worker.get("hostname"), remote.get("hostname"), remote.get("instance_id"))
+        if host:
+            receipt["execution_host"] = host
         check_unit(tag, units[tag], receipt, data)
         directory = batch.parent.parent / tag
         directory.mkdir(exist_ok=True)

@@ -1418,8 +1418,9 @@ record_evidence_dir() {
 
 finalize_evidence() {
   local grid="$1"
+  FLEET_PROVENANCE=""
   if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-    python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}"
+    FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}")
     EVIDENCE_LINK="manifests/artifacts/mc-cp-mismatch-${RID}.manifest.json"
   else
     if [ "${grid}" != control ]; then
@@ -1477,7 +1478,7 @@ if [ "${1:-}" = "--control" ]; then
   numbers checked against \`design/README.md\`'s "Up/down mismatch budget" table
   stay in the sample records. **The execution this control verifies is its
   own**: the five runs per (stage, corner) archived with this record, on the
-  PDK, simulator and host listed in Environment provenance. It is not a
+  PDK and simulator identified in Environment provenance. It is not a
   re-run of an earlier record's samples, and does not by itself validate
   measurements made on another simulator or PDK. A sample record that reuses
   these run logs says so itself. The verdicts can be re-derived by a reader
@@ -1515,7 +1516,7 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     at BOTH \`sw_stat_mismatch = 1\` (the campaign's own override) and
     \`sw_stat_mismatch = 0\` (design.ngspice's default) -- comparing the two
     is the measurement. \`sw_stat_global\` stays 0 throughout, with
-    \`.option rndseed\` set per run")
+    \`.option rndseed\` set per run" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: a ${NUM_CORNERS}-point corner grid, the
   \`CORNER_POINTS\` array \`run.sh\` held for this run, listed exactly so this
   field cannot drift from what ran:
@@ -1848,7 +1849,7 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     (\`sw_stat_global\` stays at the design.ngspice default 0 -- mismatch
     only, global process variation off, exactly sim/README.md's worked
     distribution example), with \`.option rndseed\` set per sample (see the
-    Statistical convention field)")
+    Statistical convention field)" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: ${NUM_CORNERS}-point subset of \`sim/README.md\`'s
   45-point default grid, combined with Monte Carlo sampling at each point.
   The points, listed exactly as \`run.sh\`'s \`CORNER_POINTS\` array holds them
