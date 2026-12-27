@@ -242,15 +242,23 @@ def main(action, batch):
             for name, job_id in csv.reader(stream, delimiter="\t"):
                 collect(batch, name, job_id, units)
     elif action in ("submit", "collect", "status"):
+        # A submit refused for capacity leaves later requests unsubmitted;
+        # collect what was accepted and name the rest rather than failing.
+        unsubmitted = []
         for name in plan["requests"]:
             require(request_name(load(batch / name), units) == name, f"{name}: recompose inputs")
             if action == "submit":
                 submit(batch, name, jobs)
             elif action == "collect":
-                collect(batch, name, jobs[name], units)
+                if name in jobs:
+                    collect(batch, name, jobs[name], units)
+                else:
+                    unsubmitted.append(name)
             else:
                 subprocess.run(["klt", "sim", str(batch / name), "--job-status", jobs[name],
                                 "--format", "json"], check=True)
+        for name in unsubmitted:
+            print(f"not submitted: {name}")
     else:
         raise ValueError(f"unknown operation {action}")
 
