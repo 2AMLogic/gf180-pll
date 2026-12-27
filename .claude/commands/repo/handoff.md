@@ -33,7 +33,7 @@ say so — a `/compact` may be all that's needed.
 ```
 /repo:handoff                  # Run the ritual end-to-end, confirmations as usual
 /repo:handoff --dry-run        # Preview the note and proposed actions; file, prune, and write nothing
-/repo:handoff --prune          # Pass --prune through to the reset stage
+/repo:handoff --prune          # Keep local branches and pass --prune through to reset
 /repo:handoff --force          # Proceed even when the step-0 preflight fails
 ```
 
@@ -282,9 +282,8 @@ Three advisories that never block:
 ### 1. File follow-ups first (see [[followups]])
 
 Run the full [[followups]] flow — mine the session, propose, confirm, file.
-This must precede reset because [[reset]] prunes branches, worktrees, and
-stashes that a follow-up may need to reference, and filing wants the git state
-reset is about to remove. Record the issue URLs actually filed (and anything
+Do this before [[reset]] so follow-ups can reference the current branch,
+worktrees and stashes. Record the issue URLs actually filed (and anything
 proposed-but-declined) — the note needs them.
 
 Under `--dry-run`, run followups in its own `--dry-run` mode: propose, file

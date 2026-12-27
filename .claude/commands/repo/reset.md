@@ -10,16 +10,16 @@ user-invocable: true
 
 The end-of-task ritual: review and prune stale git state, sync with the
 remote, and land back on the default branch with a clean working tree. The
-reversible steps (fetch, land on the default branch) run by default; nothing
-irreversible — dropping a stash, deleting a branch or worktree — ever happens
-without an explicit opt-in and the permanent-loss check.
+reversible steps (fetch, land on the default branch) run by default. Keep
+every local branch. Dropping a stash or removing a worktree requires explicit
+opt-in and the permanent-loss check.
 
 ## Usage
 
 ```
 /repo:reset                    # Run the reversible baseline steps; keep all stashes, land on default
 /repo:reset --ask              # Confirm each step before acting
-/repo:reset --prune            # Also delete confirmed-safe branches/worktrees (after the loss check)
+/repo:reset --prune            # Keep local branches, print SAFE deletion commands, remove confirmed clean worktrees
 ```
 
 ## Two halves
@@ -262,12 +262,10 @@ or **keep**. Never auto-drop, regardless of flags.
 ### 3. Branch & worktree review
 
 Run the full [[branches]] classification (PROTECTED / merged-PR / closed-issue
-/ orphaned-automation / UNKNOWN, plus stale worktrees). Delete no local branch yourself,
-with or without `--prune`: follow [[branches]] step 5, which keeps every local
-branch and prints the deletion commands for the operator. Either way,
-[[branches]]' **permanent-loss check** applies — a branch whose *content* is
-found nowhere else, or a worktree with uncommitted changes, is never removed
-automatically, so nothing here can permanently destroy work.
+/ orphaned-automation / UNKNOWN, plus stale worktrees). Keep every local branch.
+With `--prune`, follow [[branches]] step 5 to print the operator's commands for
+SAFE branches and remove confirmed clean worktrees. Apply the **permanent-loss
+check** before suggesting a command or removing a worktree.
 
 Carry [[branches]]' per-branch **tag** through into the report below: it names
 which check cleared each branch, so "landed (squash)" stays visibly distinct
@@ -322,10 +320,8 @@ Branches:  4 SAFE (commands printed), 2 UNKNOWN kept
 Worktrees: 1 removed (../repo-wt-fix123)
 ```
 
-List anything intentionally left behind so nothing is silently forgotten. A
-deleted branch with no tag, or a bare `N deleted` count, is a reporting bug: the
-tag is how an operator confirms after the fact that squash-landed work — not
-unique work — is what went away.
+List everything kept. Include the tag for each branch and, with `--prune`,
+the full reviewed commit ID and operator command for each SAFE branch.
 
 ## Related
 

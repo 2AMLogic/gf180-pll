@@ -1,4 +1,4 @@
-"""Regression tests for the local Repo Skills handoff changes."""
+"""Regression tests for the local Repo Skills handoff and pruning rules."""
 
 import json
 import os
@@ -13,6 +13,21 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 HOOKS = Path(".claude/skills/repo/hooks")
 READER = [sys.executable, "-I", ".repo/read-handoff.py"]
+
+
+class PruningTests(unittest.TestCase):
+    def test_prune_keeps_local_branches_in_both_runtimes(self):
+        root = TOOLS.parent
+        for command in ("branches", "reset", "all", "handoff", "help"):
+            for path in (f".claude/commands/repo/{command}.md",
+                         f".agents/skills/repo-{command}/SKILL.md"):
+                with self.subTest(path=path):
+                    lines = (root / path).read_text().lower().splitlines()
+                    usage = next(line for line in lines if "--prune" in line)
+                    self.assertIn("keep local branches", usage)
+                    for line in lines:
+                        self.assertNotIn("branches deleted", line)
+                        self.assertNotIn("prune-reviewed-branch.sh", line)
 
 
 class ScratchRepo(unittest.TestCase):

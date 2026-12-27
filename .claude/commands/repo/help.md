@@ -77,7 +77,7 @@ Structure it like this:
 
 General repository hygiene and environment tools. Commands **apply their
 safe, reversible fixes by default** and report each change; add `--ask`
-to review and confirm first. Irreversible removals (branches, worktrees,
+to review and confirm first. Irreversible removals (worktrees,
 stashes, untracked files) always need an explicit opt-in.
 
 ### Everyday
@@ -123,8 +123,9 @@ their frontmatter descriptions.
 - Where to start: `/repo:audit` for a first look at repo health, `/repo:reset`
   at the end of a work session
 - Most commands take an optional path to limit scope. Safe fixes apply by
-  default; add `--ask` to review first, or `--prune` to also remove
-  confirmed-safe branches/worktrees (after a permanent-loss check)
+  default. Add `--ask` to review first. With `--prune`, keep local branches
+  and print commands for SAFE branches. Remove confirmed clean worktrees
+  only after the permanent-loss check.
 - Full details per command: `/repo:help <command>` (`/repo-help <command>` in
   Antigravity CLI), or open the file listed for that verb in step 1
 - Updating: `/repo:update-tools` for installed tool packages (source:

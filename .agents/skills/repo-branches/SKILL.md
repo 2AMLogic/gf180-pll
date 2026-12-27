@@ -16,14 +16,14 @@ metadata:
 
 # /repo-branches — Branch & Worktree Hygiene
 
-Find stale local branches and worktrees that can be safely removed. Reports
-findings and waits for confirmation before deleting anything.
+Audit local branches and stale worktrees. Keep every local branch. Report
+findings and request confirmation before removing any worktree.
 
 ## Usage
 
 ```
 /repo-branches                   # Full audit
-/repo-branches --prune           # Print deletion commands for confirmed-safe branches
+/repo-branches --prune           # Keep local branches, print deletion commands for SAFE branches, review stale worktrees
 ```
 
 ## Steps
@@ -191,14 +191,13 @@ fired:
 | `unique work: N commits found nowhere else` | no arm could establish containment | 5b exhausted → KEEP |
 | `unverifiable: <reason>` | a check errored or could not run | 5c → KEEP |
 
-`no unique commits` and `landed` tags authorize pruning only at the commit that
-earned them. The last two are UNKNOWN, never auto-removed, `--prune` or not.
+`no unique commits` and `landed` tags apply only to the reviewed commit.
+Classify the last two as UNKNOWN and keep them.
 
 ### 5. If `--prune` flag is set
 
-**Before deleting anything, run the permanent-loss check.** No branch or
-worktree is removed until it passes — irreversible removal of work that exists
-nowhere else is never acceptable, `--prune` or not.
+**Keep every local branch.** Run the permanent-loss check before suggesting a
+branch deletion command or removing a confirmed clean worktree.
 
 The check resolves its two branches once, then runs in two stages, plus a fixed
 failure direction.
@@ -237,7 +236,7 @@ the report and the deletion command.
 
 #### 5a. Ancestry — does the branch carry commits that exist nowhere else?
 
-For every branch about to be deleted, list commits that live *only* on that
+For every candidate branch, list commits that live *only* on that
 branch — not reachable from the default branch and not present on any remote:
 
 ```bash
@@ -272,8 +271,7 @@ replays the branch's changes as one brand-new commit whose parent is
 `<default>`'s prior tip, so the branch's original commits never become ancestors
 of `<default>` and *always* appear in 5a — even when every line of the work is
 already merged. On a squash-merging repo that describes **every merged branch**,
-so a reachability answer on its own would protect all of them and `--prune`
-would never delete a single one.
+so a reachability check alone would miss every squash-merged branch.
 
 Decide with **content containment and forge merge state**, not SHA ancestry. Try
 the arms below in order and stop at the first that proves containment; the arm
@@ -373,17 +371,12 @@ output is 5c (`unverifiable: ...`), never SAFE. A tip that did not resolve is
 5c as well — at the start of this step, before any arm ran.
 
 If no arm establishes containment, the 5a commits would be **permanently
-lost**. Do NOT auto-delete even under `--prune`. Reclassify the branch as
-UNKNOWN, tag it `unique work: N commits found nowhere else`, show the commit
-subjects, and require an explicit per-branch confirmation. No PR and no
-patch-id match is precisely the case the protective default exists for.
+lost**. Keep the branch, reclassify it as UNKNOWN, tag it
+`unique work: N commits found nowhere else`, and show the commit subjects.
 
 **Do NOT "simplify" 5b to `git branch --merged <default>`.** That lists only
 branches whose commits are literal ancestors of `<default>`, which is never true
-after a squash-merge — every squash-merged branch would be classified unsafe and
-`--prune` would silently stop pruning anything, defeating the feature with no
-error to notice. `--merged` answers "are these exact commits on `<default>`";
-pruning needs "does `<default>` already have this work". Different questions.
+after a squash-merge. Check whether `<default>` already contains the work.
 
 #### 5c. Failure direction — ambiguity and errors always mean KEEP
 
@@ -423,15 +416,14 @@ If the operator wants to retry past a submodule problem, `git status
 explicit, operator-chosen retry — named as a fallback that hides submodule
 state. Never apply it implicitly.
 
-This repository never deletes a local branch automatically, with or without
-`--prune`. Git has no lock that excludes `git switch` or `git worktree add`
-while a branch is being deleted, so another session can check out the branch
-between any check and the deletion. KEEP every local branch. For each SAFE
-record, report its tag, its full reviewed commit ID, and the command the
-operator can run once no other session is using the repository: `git branch -d`
-for `no unique commits`, or `git branch -D` for a `landed` tag. Tell the operator
-to compare the branch tip with the reviewed commit ID first. Do not run that
-command, or any other branch or ref deletion, yourself.
+Another session can run `git switch` or `git worktree add` between a worktree
+check and branch deletion, even when the commit ID stays the same. Leave all
+local branches in place. For each SAFE record, report its tag, full reviewed
+commit ID and a command for the operator. Use the shell-quoted assignment
+from step 1 and show `git branch -d -- "$branch"` for `no unique commits` or
+`git branch -D -- "$branch"` for a `landed` tag. The operator must first ensure
+exclusive access to the repository and compare the branch tip with the
+reviewed commit ID. Never run the deletion command yourself.
 
 Report each SAFE branch **with its tag**, what was skipped for potential data
 loss, which worktrees were removed, and what remains.
@@ -446,10 +438,10 @@ To investigate an unknown branch, use its inventory assignment and run: git log 
 
 ## Safety Rules
 
-1. **NEVER delete a branch that has an active worktree** — `git worktree remove` first
-2. **NEVER delete branches with open PRs** — even if the issue is closed
-3. **NEVER delete branches named as long-lived by the repo's own docs**
-4. **Always report before deleting** — the user must see the full list before `--prune` acts
+1. **Keep all local branches** — omit deletion commands for branches with active worktrees
+2. **Protect branches with open PRs** — even if the issue is closed
+3. **Protect branches named as long-lived by the repo's own docs**
+4. **Report before removing worktrees** — the user must see the full list before `--prune` acts
 5. **When in doubt, classify as UNKNOWN** — let the user decide
 6. **Never destroy unique work** — run the permanent-loss check (step 5) before
    any deletion; a branch whose *content* is found nowhere else, or a worktree

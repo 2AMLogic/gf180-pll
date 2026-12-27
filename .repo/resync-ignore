@@ -1,13 +1,17 @@
 # Local fixes for PR #1234. Retire the corresponding pins when a release
 # provides confined handoff reads and a branch deletion that excludes concurrent checkouts.
+.agents/skills/repo-all/SKILL.md
 .agents/skills/repo-branches/SKILL.md
 .agents/skills/repo-handoff/SKILL.md
+.agents/skills/repo-help/SKILL.md
 .agents/skills/repo-reset/SKILL.md
 .agents/skills/repo/SKILL.md
 .agents/skills/repo/references/guard-config.md
 .agents/skills/repo/references/handoff-runtimes.md
+.claude/commands/repo/all.md
 .claude/commands/repo/branches.md
 .claude/commands/repo/handoff.md
+.claude/commands/repo/help.md
 .claude/commands/repo/reset.md
 .claude/skills/repo/SKILL.md
 .claude/skills/repo/hooks/guard-agy-bridge.sh
