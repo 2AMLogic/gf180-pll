@@ -11,6 +11,11 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-25
 
+- **PR #1074**: sim(mc-cp-mismatch): re-qualify the three Monte Carlo records under open_pdks f6eeac7 (#826 increment 6)
+- **PR #1231**: Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
+- **PR #1230**: cp_dumpbuf: share cp_array.check_riser_columns and drop repeated declutter tests
+- **Issue #1228** (closed): Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
+- **Issue #1220** (closed): Share check_riser_columns between cp_dumpbuf and cp_array, and drop the repeated declutter_riser_x tests
 - **PR #1227**: sim: remove the uncalled crossing_verdict helper from the trim MSB audit
 - **Issue #1222** (closed): Remove the uncalled crossing_verdict helper in the trim MSB audit and its tests
 - **PR #1225**: Remove a few never-read definitions and unused imports in layout, sim and signoff scripts
@@ -467,10 +472,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **Issue #830** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
 - **PR #846**: fix(sim): render record environment block via klt env-provenance, drop PDK path
 - **Issue #844** (closed): Evidence record writer emits a host-absolute PDK path: adopt klt env_provenance render_text_lines (blocks #739)
-
-### 2026-10-27
-
-- **PR #840**: ci(signoff): pin klayout-tools 0.8.0 and regenerate ERC and tier reports
-- **Issue #839** (closed): Bump klayout-tools pin 0.6.0 → 0.8.0
-- **PR #837**: layout(vco): join vtoi_core's second VDD_VCO tap band to the supply on metal
 
