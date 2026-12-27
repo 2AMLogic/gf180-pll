@@ -83,7 +83,7 @@ above and the layer census below, not by a clean report listing rules.
 ## Foundry LVS
 
 ```
-python3 -m pll_top.top_level.reference --outdir layout/evidence/pll-top-layout/optionB-20261227
+PYTHONPATH=layout python3 -m pll_top.top_level.reference --outdir layout/evidence/pll-top-layout/optionB-20261227
 python3 layout/run_pv.py lvs layout/evidence/pll-top-layout/pll_top.gds \
     layout/evidence/pll-top-layout/optionB-20261227/pll_top.spice --top pll_top \
     --run-dir layout/evidence/pll-top-layout/optionB-20261227/lvs-variant-D
@@ -171,10 +171,9 @@ Unchanged from the parent record: bounding box (0, -21.0)-(1317.66, 288.47) um
    0.28.16 and apt offers only 0.30.12 -- the same provenance
    `../../loop-filter-optionB-variantD/PROOF.md` records for the block-level
    run the operator accepted as recorded on 2026-12-19. `check-layout-status-claims.sh`
-   discloses both logs and names `pll_top` in `OFF_PIN_TOPCELL_DISCLOSED` for
-   it. Until the run is reproduced on 0.28.16, **neither verdict is citable as
-   a T1 item 3/4 result**; the four sub-blocks' own on-pin verdicts are what
-   the pin still warrants.
+   checks the path, tool version, top cell and verdict of each dated log.
+   T1 items 3 and 4 require reproduction on 0.28.16. The four sub-blocks
+   each have their own on-pin verdicts.
 2. **The reference is composed, not the schematic.** It restates the five
    blocks' own flat references, each the one its block-level LVS was recorded
    against, and maps `GND_VCO` onto `VSS` for the deck's one substrate node.

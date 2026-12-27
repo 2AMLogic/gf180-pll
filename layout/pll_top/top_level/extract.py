@@ -173,8 +173,9 @@ def extract_layout(ly, top) -> Extraction:
     diff = R["comp"] - R["poly2"]
     ntap = diff & R["nplus"] & R["nwell"]
     pdiff = diff - ntap
-    ft_b = R["fusetop"] & R["metal5"]  # under a Metal5 top plate: MIM option B
-    ft_a = R["fusetop"] - ft_b  # under a Metal3 top plate: MIM option A
+    # Metal5 overlap selects option B for an entire connected FuseTop plate.
+    # Separate Metal5 contacts on that plate are wired together through FuseTop.
+    ft_b, ft_a = R["fusetop"].split_overlapping(R["metal5"])
     v2_ncap = R["via2"] - ft_a
     v2_cap = R["via2"] & ft_a
     v4_ncap = R["via4"] - ft_b

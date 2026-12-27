@@ -1230,6 +1230,46 @@ class CheckLayoutStatusClaimsTests(unittest.TestCase):
                 if version is None:
                     self.assertIn(f"no usable KLayout version stamp: {rel}", result.stdout)
 
+    def test_option_b_pin_exception_applies_only_to_the_two_recorded_verdicts(self):
+        self._all_four()
+        self.tree.write_docs(_doc_text(4, 2))
+        record = "pll-top-layout/optionB-20261227"
+        engine = "KLayout 0.30.12"
+        drc = self.tree.add_direct_drc(
+            f"{record}/drc-variant-D/drc.stdout.log", "pll_top", DIRECT_CLEAN, engine
+        )
+        lvs = self.tree.add_deck_log(
+            f"{record}/lvs-variant-D/lvs.stdout.log", klayout=engine, top="pll_top", verdict=LVS_MATCH_LINE
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pll_top has verdicts supported only by the dated option-B record", result.stdout)
+
+        later = "pll-top-layout/later-run/drc.stdout.log"
+        self.tree.add_direct_drc(later, "pll_top", DIRECT_CLEAN)
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("top cell `pll_top` carries a DRC-clean verdict", result.stderr)
+
+        self.tree.add_direct_drc(later, "pll_top", DIRECT_CLEAN, PINNED_KLAYOUT)
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        for log, verdict in ((drc, DIRECT_CLEAN), (lvs, LVS_MATCH_LINE)):
+            original = log.read_text()
+            for case, changed in (
+                ("missing version", "".join(line for line in original.splitlines(True) if engine not in line)),
+                ("other version", original.replace(engine, "KLayout 0.30.13")),
+                ("missing verdict", original.replace(verdict, "")),
+            ):
+                with self.subTest(log=log, case=case):
+                    log.write_text(changed)
+                    result = self.tree.run()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{record}/{log.parent.name}/{log.name}", result.stderr)
+                    self.assertIn(engine, result.stderr)
+            log.write_text(original)
+
     def test_an_undisclosed_off_pin_direct_fault_is_caught(self):
         self._all_four()
         self.tree.write_docs(_doc_text(4, 2))
@@ -1456,11 +1496,11 @@ class OffPinDisclosureListTests(unittest.TestCase):
 
     def setUp(self):
         text = SCRIPT.read_text()
-        block = re.search(
-            r"OFF_PIN_DISCLOSED = \{(.*?)^\}", text, re.S | re.M
-        )
-        self.assertIsNotNone(block, "OFF_PIN_DISCLOSED not found in the script")
-        self.entries = re.findall(r'^\s*"([^"]+)":', block.group(1), re.M)
+        self.entries = []
+        for name in ("OFF_PIN_DISCLOSED", "OPTION_B_TOP_VERDICTS"):
+            block = re.search(rf"{name} = \{{(.*?)^\}}", text, re.S | re.M)
+            self.assertIsNotNone(block, f"{name} not found in the script")
+            self.entries.extend(re.findall(r'^\s*"([^"]+)":', block.group(1), re.M))
 
     def test_the_list_is_not_empty(self):
         self.assertTrue(self.entries)

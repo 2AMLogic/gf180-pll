@@ -178,7 +178,8 @@ class RoutingAndExtractionTests(unittest.TestCase):
             ("metal4", db.Box(3_000, 0, 5_000, 2_000)),
             ("metal5", db.Box(3_000, 0, 5_000, 2_000)),
             ("via4", db.Box(3_870, 870, 4_130, 1_130)),
-            ("fusetop", db.Box(500, 500, 4_500, 1_500)),
+            ("fusetop", db.Box(500, 500, 1_500, 1_500)),
+            ("fusetop", db.Box(3_500, 500, 4_500, 1_500)),
         ):
             cell.shapes(ly.layer(*X.LAYER[layer])).insert(box)
         extraction = X.extract_layout(ly, cell)
@@ -416,6 +417,35 @@ class AssembledLayoutTests(unittest.TestCase):
         rep = self.netcheck.check(self._mutated(edit))
         self.assertFalse(rep.ok)
         self.assertTrue(any({"VCTRL", "VSS"} <= set(s) for s in rep.shorts), rep.summary())
+
+    def test_split_metal5_contacts_share_the_continuous_fusetop_plate(self):
+        db = self.db
+
+        def split_contact(ly, top):
+            cell = ly.cell("loop_filter")
+            plate = self._lf_region(ly, "fusetop").bbox()
+            slot = db.Box(197_700, plate.bottom, 200_000, plate.top)
+            metal5 = cell.shapes(self._layer(ly, "metal5"))
+            for shape in list(metal5.each_overlapping(slot)):
+                pieces = db.Region(shape.polygon) - db.Region(slot)
+                shape.delete()
+                metal5.insert(pieces)
+            vias = cell.shapes(self._layer(ly, "via4"))
+            for via in list(vias.each_overlapping(slot.enlarged(200))):
+                via.delete()
+
+        def bridge_to_vctrl(ly, top):
+            split_contact(ly, top)
+            # The left contact is strapped to VSS. Wire the right contact
+            # to the VCTRL stub outside the plate so only FuseTop joins them.
+            cell = ly.cell("loop_filter")
+            cell.shapes(self._layer(ly, "metal5")).insert(db.Box(201_900, 118_900, 202_900, 122_500))
+            cell.shapes(self._layer(ly, "via4")).insert(db.Box(202_270, 119_270, 202_530, 119_530))
+
+        split = self.netcheck.check(self._mutated(split_contact))
+        self.assertTrue(split.ok, split.summary())
+        bridged = self.netcheck.check(self._mutated(bridge_to_vctrl))
+        self.assertTrue(any({"VCTRL", "VSS"} <= set(s) for s in bridged.shorts), bridged.summary())
 
     def test_assembler_refuses_a_column_through_block_metal5(self):
         # A Metal5 shape the block itself draws under the VCTRL port's only

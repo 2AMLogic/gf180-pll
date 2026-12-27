@@ -344,7 +344,9 @@ own `1k`) on 2026-09-30, and the check is now **per top cell**: any cell whose
 verdicts exist only on some other engine fails the build unless it is named,
 with a reason, in the script's `OFF_PIN_TOPCELL_DISCLOSED`. Three cells are
 (`cp_leg_n`, `cp_leg_p`, `inv_tb`), none of them a PLL block or the warrant
-under one. See that same `PROOF-klayout-pin.md`, Addendum 1.
+under one. See that same `PROOF-klayout-pin.md`, Addendum 1. The two
+2026-12-27 option-B `pll_top` logs have a separate exception tied to their
+paths, engine and verdicts. Further `pll_top` runs follow the usual pin rule.
 
 The same check also grades the sentence above. Every version this file, the
 repository README, or `docs/chipalooza/challenge-5-proposal.md` states **as

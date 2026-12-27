@@ -189,6 +189,9 @@
 #     leaf-cell generator proofs and `inv_tb`, the DRC/LVS harness's own
 #     bring-up proof (with its two deliberate fault negative controls), none of
 #     which is a PLL block or the warrant under one.
+#   * DR-042 also discloses two dated pll_top verdicts on KLayout 0.30.12.
+#     The exception applies to those exact records. Later pll_top runs are
+#     graded against the pin as usual.
 #
 # (An eighth guard, the PIN RESTATEMENT RULE, graded what the documents say the
 # KLayout pin is. Removed in #812 stage 2: the documents now point at
@@ -795,6 +798,14 @@ def fail(msg):
     sys.stderr.write("FAIL: %s\n" % msg)
 
 
+# DR-042 records these two option-B pll_top verdicts on the available engine.
+# Each exception covers only the named result in its dated log.
+OPTION_B_ENGINE = "KLayout 0.30.12"
+OPTION_B_TOP_VERDICTS = {
+    "pll-top-layout/optionB-20261227/drc-variant-D/drc.stdout.log": "DRC-clean",
+    "pll-top-layout/optionB-20261227/lvs-variant-D/lvs.stdout.log": "LVS-match",
+}
+
 # Off-pin logs that are committed on purpose, each with the reason it is not a
 # defect. Paths are relative to layout/evidence/. Every entry is asserted to
 # exist, so a stale one fails rather than quietly widening the exemption.
@@ -902,16 +913,9 @@ OFF_PIN_DISCLOSED = {
         "VCTRL landing control rerun on hashed input with KLayout 0.30.12 (issue #753)",
     "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/replay/lvs.stdout.log":
         "plate-short control rerun on hashed input with KLayout 0.30.12 (issue #753)",
-    # The option-B pll_top re-assembly's stock variant-D DRC/LVS record (issue
-    # #753, DR-042 Consequences): the top level's first 0-violation DRC and
-    # first LVS match. Same engine situation as the loop-filter record above
-    # (no 0.28.16 binary on the capturing host; apt and the KLayout GitHub
-    # releases carry none), so 0.30.12, not reproduced on the pin, and not
-    # citable as T1 item 3/4 evidence until it is (DR-042 Decision 5).
-    "pll-top-layout/optionB-20261227/drc-variant-D/drc.stdout.log":
-        "stock variant-D DRC of the option-B pll_top (issue #753); KLayout 0.30.12, no 0.28.16 binary on the capturing host, not reproduced on the pin",
-    "pll-top-layout/optionB-20261227/lvs-variant-D/lvs.stdout.log":
-        "stock variant-D LVS of the option-B pll_top against its composed flat reference (issue #753); KLayout 0.30.12, no 0.28.16 binary on the capturing host, not reproduced on the pin",
+    **dict.fromkeys(
+        OPTION_B_TOP_VERDICTS, "stock variant-D option-B pll_top record (issue #753, DR-042), awaiting on-pin reproduction"
+    ),
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts
@@ -923,13 +927,6 @@ OFF_PIN_TOPCELL_DISCLOSED = {
     "cp_leg_n": "leaf-cell generator proof, not a block verdict or its warrant",
     "cp_leg_p": "leaf-cell generator proof, not a block verdict or its warrant",
     "inv_tb": "DRC/LVS harness bring-up proof (not a PLL block), incl. its fault controls",
-    # The assembled top level (issue #753). Its DRC-clean and LVS-match verdicts
-    # exist only as the 0.30.12 logs disclosed above; the pin binary is
-    # unobtainable on every capturing host. The four sub-blocks it assembles
-    # each keep their own on-pin verdicts. The exemption records that the top
-    # level's verdicts are not graded on the pin -- it does not make them T1
-    # item 3/4 evidence (DR-042 Decision 5: not citable until reproduced).
-    "pll_top": "assembled top level; its only DRC-clean/LVS-match logs are 0.30.12 (pll-top-layout/optionB-20261227/), no 0.28.16 binary on the capturing host",
 }
 
 DRC_CLEAN = "Klayout DRC run is clean."
@@ -963,15 +960,24 @@ for rel, text, cell in deck_logs(evidence):
     if text.startswith("PV harness KLayout version: ") and not version:
         fail("layout/evidence/%s carries an unreadable KLayout version stamp" % rel)
     direct_results = DIRECT_RESULT.findall(text)
-    if not version and not direct_results:
-        continue
     clean = direct_results == ["SUCCESS (0 violations)"] if direct_results else DRC_CLEAN in text
     if direct_results and clean and not cell:
         fail("layout/evidence/%s has a clean DRC verdict but no identifiable top cell" % rel)
-    logs.append({
-        "rel": rel, "version": version, "cell": cell,
-        "drc_clean": clean, "lvs_match": LVS_MATCH in text,
-    })
+    verdicts = set()
+    if clean:
+        verdicts.add("DRC-clean")
+    if LVS_MATCH in text:
+        verdicts.add("LVS-match")
+    recorded = OPTION_B_TOP_VERDICTS.get(rel)
+    if recorded and (version != OPTION_B_ENGINE or cell != "pll_top" or recorded not in verdicts):
+        fail("layout/evidence/%s must record the %s verdict for pll_top on %s"
+             % (rel, recorded, OPTION_B_ENGINE))
+        recorded = None
+    if version or direct_results or verdicts:
+        logs.append({
+            "rel": rel, "version": version, "cell": cell,
+            "verdicts": verdicts, "dated_verdict": recorded,
+        })
 
 on_pin = [entry for entry in logs if pin is not None and entry["version"] == pin]
 off_pin = [entry for entry in logs if pin and entry["version"] and entry["version"] != pin]
@@ -1001,13 +1007,10 @@ for item in blocks_spec.split(";"):
     if not item:
         continue
     label, top, has_drc, has_lvs = item.split("|")
-    for want, flag, what in (
-        ("drc_clean", has_drc, "DRC-clean"),
-        ("lvs_match", has_lvs, "LVS-match"),
-    ):
+    for what, flag in (("DRC-clean", has_drc), ("LVS-match", has_lvs)):
         if flag != "yes":
             continue
-        if not any(e["cell"] == top and e[want] for e in on_pin):
+        if not any(e["cell"] == top and what in e["verdicts"] for e in on_pin):
             fail(
                 "%s reads as %s from the evidence tree, but no committed deck "
                 "log for top cell `%s` carries that verdict on %s. T1 items 3 and 4 "
@@ -1023,14 +1026,17 @@ graded_tops = {}
 for entry in logs:
     if not entry["cell"]:
         continue
-    for want, needle_name in (("drc_clean", "DRC-clean"), ("lvs_match", "LVS-match")):
-        if entry[want]:
-            graded_tops.setdefault((entry["cell"], needle_name), []).append(entry)
+    for what in entry["verdicts"]:
+        graded_tops.setdefault((entry["cell"], what), []).append(entry)
 missing_pin = set()
+dated_only = set()
 for (top, what), entries in sorted(graded_tops.items()):
     if top in OFF_PIN_TOPCELL_DISCLOSED:
         continue
     if pin and any(e["version"] == pin for e in entries):
+        continue
+    if all(e["dated_verdict"] == what for e in entries):
+        dated_only.add(top)
         continue
     missing_pin.add(top)
     fail(
@@ -1057,18 +1063,20 @@ for entry in sorted(off_pin, key=lambda e: e["rel"]):
         "  off-pin  %-16s %-56s (%s)"
         % (entry["version"], entry["rel"], OFF_PIN_DISCLOSED.get(entry["rel"], "UNDISCLOSED"))
     )
-graded_cells = sorted({top for top, _what in graded_tops})
-exempt_cells = [c for c in graded_cells if c in OFF_PIN_TOPCELL_DISCLOSED]
+graded_cells = {top for top, _what in graded_tops}
+exempt_cells = graded_cells.intersection(OFF_PIN_TOPCELL_DISCLOSED)
 print(
     "  %d graded top cell(s); %d with every stated verdict reproduced on the "
     "pin, %d deliberately exempt (%s)"
     % (
         len(graded_cells),
-        len(graded_cells) - len(exempt_cells) - len(missing_pin),
+        len(graded_cells - exempt_cells - dated_only - missing_pin),
         len(exempt_cells),
-        ", ".join(exempt_cells) or "none",
+        ", ".join(sorted(exempt_cells)) or "none",
     )
 )
+if dated_only:
+    print("  %s has verdicts supported only by the dated option-B record" % ", ".join(sorted(dated_only)))
 sys.exit(1 if failed else 0)
 PY
 }
