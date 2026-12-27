@@ -394,20 +394,24 @@ line of report noise; a branch wrongly deleted costs the work. Arm 4b's
 missing-commit answer is the one non-zero exit that is expected: its block has
 already turned it into a zero count, which is not 5c.
 
-For each worktree about to be removed, refuse if it has uncommitted changes —
-that work exists nowhere else. A `git status` that **exits non-zero** (a broken
-submodule gitfile, a corrupt index, a locked repo) prints nothing, which is not
-"clean": it is the same 5c failure as every other arm, so the worktree is
-UNKNOWN / KEEP and is never removed:
+For each idle worktree confirmed for removal, set `wt` to its absolute path
+from the inventory.
+A pending `.claude/handoff.md` is unique local work even when the ignore rule
+makes Git report a clean tree. Check the handoff path in that worktree before
+removal. An unreadable status or handoff path is UNKNOWN / KEEP. Include the
+reason for each retained worktree in the report.
 
 ```bash
-rc=0; wt_status=$(git -C <path> status --porcelain 2>&1) || rc=$?
-if [ "$rc" -ne 0 ]; then
-  echo "KEEP <path>: unverifiable: git status failed ($wt_status)"   # UNKNOWN
-elif [ -n "$wt_status" ]; then
-  echo "SKIP <path>: uncommitted changes — resolve before removing"
+if ! wt_status=$(git -C "${wt:?}" status --porcelain --untracked-files=all 2>&1); then
+  printf 'KEEP %s: unverifiable: git status failed (%s)\n' "$wt" "$wt_status"
+elif [[ -L "$wt/.claude" || ( -d "$wt/.claude" && ! -x "$wt/.claude" ) ]]; then
+  printf 'KEEP %s: cannot verify the handoff in .claude\n' "$wt"
+elif [[ -e "$wt/.claude/handoff.md" || -L "$wt/.claude/handoff.md" ]]; then
+  printf 'KEEP %s: pending handoff at .claude/handoff.md\n' "$wt"
+elif [[ -n "$wt_status" ]]; then
+  printf 'SKIP %s: uncommitted changes — resolve before removing\n' "$wt"
 else
-  git worktree remove <path>          # no --force; only remove clean worktrees
+  git worktree remove -- "$wt"
 fi
 ```
 

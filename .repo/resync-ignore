@@ -1,5 +1,6 @@
 # Local fixes for PR #1234. Retire the corresponding pins when a release
-# provides confined handoff reads and a branch deletion that excludes concurrent checkouts.
+# protects handoffs during reads and worktree pruning, and prevents branch
+# deletion during concurrent checkouts.
 .agents/skills/repo-all/SKILL.md
 .agents/skills/repo-branches/SKILL.md
 .agents/skills/repo-handoff/SKILL.md

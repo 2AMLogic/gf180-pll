@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -48,6 +49,41 @@ class ScratchRepo(unittest.TestCase):
     def run_command(self, args, *, check=True, **kwargs):
         return subprocess.run(args, cwd=self.repo, env=self.env, capture_output=True,
                               text=True, timeout=15, check=check, **kwargs)
+
+
+class WorktreePruningTests(ScratchRepo):
+    def test_prune_keeps_pending_handoff_then_removes_clean_worktree(self):
+        shutil.copy(TOOLS.parent / ".gitignore", self.repo)
+        self.run_command(["git", "add", ".gitignore"])
+        self.run_command(["git", "commit", "-qm", "Use the repository ignore rules"])
+
+        for runtime, doc in (
+            ("claude", ".claude/commands/repo/branches.md"),
+            ("codex", ".agents/skills/repo-branches/SKILL.md"),
+        ):
+            with self.subTest(runtime=runtime):
+                blocks = re.findall(r"^```bash\n(.*?)^```$", (TOOLS.parent / doc).read_text(),
+                                    re.MULTILINE | re.DOTALL)
+                prune, = (block for block in blocks if "git worktree remove " in block)
+                worktree = self.root / f"{runtime} worktree"
+                self.run_command(["git", "worktree", "add", "-qb", runtime, str(worktree)])
+                self.env["wt"] = str(worktree)
+                note = worktree / ".claude/handoff.md"
+                note.parent.mkdir()
+                contents = b"Pending measurements\n"
+                note.write_bytes(contents)
+                status = self.run_command(["git", "-C", str(worktree), "status", "--porcelain"])
+                self.assertEqual(status.stdout, "")
+
+                kept = self.run_command(["bash", "-c", prune])
+                self.assertIn("pending handoff at .claude/handoff.md", kept.stdout)
+                self.assertEqual(note.read_bytes(), contents)
+
+                note.unlink()
+                self.run_command(["bash", "-c", prune])
+                self.assertFalse(worktree.exists())
+                self.assertNotIn(str(worktree), self.run_command(["git", "worktree", "list"]).stdout)
+                self.run_command(["git", "show-ref", "--verify", f"refs/heads/{runtime}"])
 
 
 class HandoffTests(ScratchRepo):
