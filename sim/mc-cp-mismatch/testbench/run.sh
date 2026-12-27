@@ -2248,7 +2248,7 @@ ${PERCORNER_ROWS}
     \`sim/cp-compliance/records/20260802-061841-c24ee3a.md\` (worst-corner
     \`wskew\` at \`fs\`/125C/3.63V), \`sim/lock-window-sizing/\` (window edges
     binding at \`fs\` and \`ss\`)
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #597)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#597})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
 
