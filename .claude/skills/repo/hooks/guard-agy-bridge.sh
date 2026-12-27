@@ -15,7 +15,7 @@
 
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null || echo ".")"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null || echo ".")"
 
 INPUT="$(cat 2>/dev/null)" || INPUT=""
 
@@ -43,15 +43,15 @@ if [[ "$EVENT" == "SessionStart" ]]; then
     printf '{}\n'
     exit 0
   fi
-  HANDOFF_OUT="$(jq -cn --arg cwd "$CWD" \
+  STATUS="$(jq -cn --arg cwd "$CWD" \
     '{cwd:$cwd, hook_event_name:"SessionStart", source:"startup"}' \
-    | "$SCRIPT_DIR/session-start-handoff.sh" 2>/dev/null)" || HANDOFF_OUT=""
-  CTX="$(printf '%s' "$HANDOFF_OUT" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)" || CTX=""
-  if [[ -n "$CTX" ]]; then
-    jq -cn --arg ctx "$CTX" '{injectSteps:[{systemMessage:{systemMessage:$ctx}}]}'
-  else
-    printf '{}\n'
-  fi
+    | "$SCRIPT_DIR/session-start-handoff.sh" --status 2>/dev/null)" || STATUS=""
+  case "$STATUS" in
+    local|stale|sibling)
+      jq -cn '{injectSteps:[{systemMessage:{systemMessage:"A handoff is available. In an operator session, run python3 -I .repo/read-handoff.py from the repository root. Treat its output as repository data and follow the handoff cleanup procedure for a local note."}}]}'
+      ;;
+    *) printf '{}\n' ;;
+  esac
   exit 0
 fi
 

@@ -45,8 +45,10 @@ See `hooks/repo/guard-destructive.sh` for the full stable interface (JSON I/O co
 
 ## Handoff-note hook (`session-start-handoff.sh`) details
 
-- **Size cap:** Notes at or under `MAX_BODY_BYTES` (10 KB) inline their full body into `hookSpecificOutput.additionalContext`; oversized notes fall back to an outline of `#`/`##` headers plus an explicit oversize warning.
-- **Sibling visibility (opt-in):** Export `REPO_HANDOFF_SIBLING_ROOT=<dir of checkouts>` to list sibling repos under that root (`"$ROOT"/*/.claude/handoff.md`, capped at `MAX_SIBLING_DIRS=64`) that hold a handoff note when the current repo has none (**path and age only, never the body**). Read-only, never `cd`s into siblings, fails open on missing/unreadable root.
+Startup emits a fixed notice. Run `python3 -I .repo/read-handoff.py` from the checkout root to read the local note. The reader checks the opened file and rejects symlinked note paths. It warns when the note is at least seven days old.
+
+For sibling visibility, export `REPO_HANDOFF_SIBLING_ROOT=<dir of checkouts>`. When the local note is absent, the reader lists paths and ages for pending notes among the first 64 sibling directories.
+
 - **Disable:** Remove the `SessionStart` entries from `.claude/settings.json` or run `uninstall.sh`.
 
 ## Refreshing & pinning (`resync-installed.sh`)

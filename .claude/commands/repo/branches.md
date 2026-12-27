@@ -335,7 +335,7 @@ Empty output or a non-zero exit is 5c.
 PR's branch pointed to when it merged, and the forge does not move it
 afterwards. The local branch can move: a commit added after the merge and never
 pushed sits on a branch whose *name* still has a merged PR, and a
-name-and-date match would clear that branch and let the `git branch -D` below
+name-and-date match would clear that branch and let pruning
 delete the only copy of the commit. Both conditions sit on the same PR, in one
 `select` — merged, and recorded at `<branch-sha>`. A merged PR at any other commit
 counts for nothing in this arm, whether the branch is ahead of that head or
@@ -416,35 +416,20 @@ If the operator wants to retry past a submodule problem, `git status
 explicit, operator-chosen retry — named as a fallback that hides submodule
 state. Never apply it implicitly.
 
-Then delete the branches that passed the loss check. After confirmation, run
-this block in one call per SAFE record, with its step 1 branch assignment, its
-original `<branch-sha>`, and the `<delete-flag>` for its tag (`-d` for
-`no unique commits`, `-D` for a `landed` tag).
+After confirmation, use the SAFE record's original branch assignment and
+full commit ID. Select `-d` for `no unique commits` so Git checks merge state,
+or `-D` for a `landed` tag whose content passed step 5b.
 
 ```bash
-if ! current_tip=$(git show-ref --verify --hash "refs/heads/$branch") ||
-   [ "$current_tip" != "<branch-sha>" ]; then
-  echo "KEEP $branch: unverifiable: branch tip changed or could not be read" >&2
-  exit 1
-fi
-git branch <delete-flag> -- "$branch"
+root=$(git rev-parse --show-toplevel) || exit 1
+bash "$root/.repo/prune-reviewed-branch.sh" "$branch" "<branch-sha>" "<delete-flag>"
 ```
 
-A changed or missing ref invalidates the verdict: report KEEP, and rerun the
-loss check from the resolver before any later attempt. The final read and
-`git branch` are separate Git operations. If another writer is active on
-the ref during deletion, KEEP it until that writer is finished.
-
-> **`git branch -d` is not the classifier — and `-D` is not the fix.**
-> On a squash-merging repo `-d` refuses *every* landed branch, because squashing
-> makes the branch's original commits unreachable from `<default>` forever. Git's
-> hint text on that refusal literally suggests re-running with `-D`, and taking
-> the hint is the inverse failure: `-D` ignores merge state entirely and deletes
-> genuinely unmerged work just as happily. One refuses everything, the other
-> refuses nothing; **neither can tell "landed" from "lost"** — that is what step 5
-> is for. Escalate to `-D` only for a branch step 5 tagged `landed (...)`. If the
-> tag is `unique work` or `unverifiable`, the `-d` refusal is correct: leave the
-> branch alone and let a human look at it.
+The helper runs Git's branch deletion with an additional reference-transaction
+hook. Git checks worktree use and the hook verifies the commit while Git holds
+the ref lock. If either check fails, or Git lacks command-scoped hooks, KEEP
+the branch. Reclassify a changed tip before requesting a new confirmation.
+Never retry a refusal with a direct branch or ref deletion.
 
 Report what was deleted **with each branch's tag**, what was skipped for
 potential data loss, and what remains.

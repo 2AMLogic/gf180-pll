@@ -100,6 +100,9 @@ jobs:
           # (none for cp315), forcing a failing sdist build.
           python-version: "3.13"
 
+      - name: Repo Skills handoff and branch-pruning regressions
+        run: python3 -m unittest discover -s .repo/tests -v
+
       - name: Install the klayout pip wheel (klayout.db -- not the standalone app binary)
         # This is the `klayout` PyPI package providing `klayout.db`, distinct
         # from the standalone KLayout application binary used for DRC/LVS

@@ -117,7 +117,7 @@ For Loom deferral parity, `positionalMaskAllowlist` exclusions, `tmpfsScratch` m
 
 ## Handoff-note hook (SessionStart)
 
-`session-start-handoff.sh` runs on `SessionStart` (`startup`, `resume`) and injects `.claude/handoff.md` via `hookSpecificOutput.additionalContext` (full body up to `MAX_BODY_BYTES` 10 KB, outline above; staleness warning past 7 days). It is read-only, silent when absent, fails open (exit 0), and skips `/clear`. Export `REPO_HANDOFF_SIBLING_ROOT=<dir>` to list sibling repos with handoff notes when the current repo has none (see `.claude/skills/repo/references/guard-config.md` or `.agents/skills/repo/references/guard-config.md`).
+`session-start-handoff.sh` announces pending handoffs on interactive startup and resume. From the checkout root, run `python3 -I .repo/read-handoff.py` to read the local note as repository data. When `REPO_HANDOFF_SIBLING_ROOT` is set and there is no local note, the reader lists sibling note paths and ages.
 
 ## Refreshing this install (`resync-installed.sh`)
 

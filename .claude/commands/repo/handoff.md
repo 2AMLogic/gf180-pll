@@ -336,9 +336,9 @@ reset actually did — any earlier and it is speculative.
    been observed to slip past it). The mechanism that actively announces the
    note is the `session-start-handoff.sh` **SessionStart hook** — whose
    presence and wiring step 0 has already verified rather than assumed —
-   which surfaces the note as session context on startup and resume — the
-   full body inlined when the note is small, a header outline plus an
-   oversize warning when it is large.
+   which announces a pending note on startup and resume. Run
+   `python3 -I .repo/read-handoff.py` from the checkout root to read it as
+   repository data.
 
 **Both halves are repo-scoped, and that is the point** — a note belongs to the
 repo it was written in, and is invisible from any other one. The cost is that
@@ -351,11 +351,10 @@ by the same hook:
 export REPO_HANDOFF_SIBLING_ROOT="$HOME/GitHub"   # where your checkouts live
 ```
 
-Unset (the default) nothing changes. Set, and **only when the current repo has
-no note of its own**, the hook additionally lists which repos directly under
-that root do have one — **path and age only, never the body**, because a note is
-one-shot for the repo it belongs to. Absorb it by starting a session there; the
-scan is read-only, single-level, and capped at 64 directories.
+When the variable is set and the current repo has no pending note, the hook
+announces pending sibling handoffs. The reader lists their paths and ages.
+Start a session in the corresponding checkout to read its note. The scan
+checks up to 64 sibling directories.
 
 **What goes in — only what is not recoverable from the repo:**
 
@@ -410,7 +409,7 @@ operator has to open it by hand:
 
 ```
 # NO SessionStart hook is wired in this repo: the note will NOT be announced.
-# After relaunching, read it yourself:  cat .claude/handoff.md
+# After relaunching, read it yourself:  python3 -I .repo/read-handoff.py
 ```
 
 Then stop. The ritual is complete when the note is durable and the
