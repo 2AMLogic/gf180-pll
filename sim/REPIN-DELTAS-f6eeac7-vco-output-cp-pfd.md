@@ -43,7 +43,7 @@ stays open** for the remainder. Dispositions so far:
 | `vco-bias-current` | `20260911-172350-da0bb1e` | **re-qualified here** (`20261117-150323-f3b3e7f`) |
 | `output-range` | `20260801-061907-67d7127`, `20260819-190341-70a4128` | **re-qualified here** (`20261117-174557-327ee00` and `20261117-174951-33cbd72`) — two single-point re-runs, one per predecessor; the 90-row grid under the re-pinned PDK is the already-landed `20261111-184929-73837b9` |
 | `cp-compliance` | `20260801-190821-734f483`, `20260802-033728-c24ee3a`, `20260802-061841-c24ee3a` | **re-qualified here** — `20261115-025500-8da7900` (DC bench) and `20261116-180719-930fb6e` (switching bench); the third id, `20260802-033728-c24ee3a`, is the near-duplicate twin of the re-run `20260802-061841-c24ee3a`, dispositioned in the cp-compliance section below rather than silently dropped |
-| `mc-cp-mismatch` | `20260731-212614-640560e`, `20260927-093235-b994116`, `20260927-102154-d004d5b` | two of three **re-qualified here** on fleet receipts (2026-12-27) — the corner-combined sample campaign `20260927-102154-d004d5b` by `20261227-210739-2453bd0` and the negative control `20260927-093235-b994116` by `20261227-204551-10ab99b`; the nominal-only `20260731-212614-640560e` is **still owed**, its 2026-11-20 replicate `20261120-031550-b12c30d` being **unattested** (fleet receipts not recovered); see the mc-cp-mismatch section |
+| `mc-cp-mismatch` | `20260731-212614-640560e`, `20260927-093235-b994116`, `20260927-102154-d004d5b` | **all three re-qualified here** on fleet receipts (2026-12-27) — the corner-combined sample campaign `20260927-102154-d004d5b` by `20261227-210739-2453bd0`, the negative control `20260927-093235-b994116` by `20261227-204551-10ab99b` and the nominal-only budget `20260731-212614-640560e` by `20261227-211122-1905dab`; see the mc-cp-mismatch section |
 | `pfd-deadzone` | `20260801-234626-5b333d0`, `20260916-051356-8cedbba` | **re-qualified here** (`20261116-195826-16f19a5`, `20261116-183811-1379f1f`) |
 
 Re-derive the supersession side of that table with
@@ -62,16 +62,15 @@ and supply bench, the sixth (2026-11-20, same branch) ran replicates of all thre
 them is re-qualified, and the seventh (2026-12-27, same branch) re-qualified
 the `mc-cp-mismatch` negative control on receipts, after finding why no
 `mc-cp-mismatch` fleet job had fitted the fleet's job ceiling. The live
-scope the issue's own derivation script returns is therefore **8 listed
-records** — the six `vco-tuning-range` Monte Carlo family records, the
-nominal-only `mc-cp-mismatch` sample record and its one `cp-compliance`
-residual. The script counts supersession from
+scope the issue's own derivation script returns is therefore **7 listed
+records** — the six `vco-tuning-range` Monte Carlo family records and the
+one `cp-compliance` residual. The script counts supersession from
 records' own `Supersedes` fields, so its one `cp-compliance` residual,
 `20260802-033728-c24ee3a`, is dispositioned in the cp-compliance section
 below as fully superseded by the second increment's re-run of its
 near-duplicate twin — in prose, not by any record's `Supersedes` field —
-and the script will keep returning it until a record names it. Records needing a re-run: **7** — the `vco-tuning-range` Monte Carlo family and
-the nominal-only `mc-cp-mismatch` sample record, all still owed under #826.
+and the script will keep returning it until a record names it. Records needing a re-run: **6** — the `vco-tuning-range` Monte Carlo family,
+still owed under #826.
 
 ## What was re-run
 
@@ -87,6 +86,7 @@ the nominal-only `mc-cp-mismatch` sample record, all still owed under #826.
 | `output-range` CAPPED `hi` row | `20260819-190341-70a4128` | `20261117-174951-33cbd72` | 1 pt (ff / 27 °C / 3.30 V, `hi` edge, band 7, N=32, seed 1.454 V) |
 | `vco-tuning-range` tuning grid | `20260804-162735-72883fb` | `20261118-021803-deb4ec0` | 504 pts (7 bundles × 3 temps × 3 supplies × 8 band codes) |
 | `vco-tuning-range` supply bench | `20260804-211600-f599a65` | `20261118-023753-1b6f7c2` | 144 pts (one shared grid — 63 static-pushing + 63 mandated-PVT transient + 12 band-sweep + 6 ripple-frequency-check points; both decks run at every point, 288 graded rows) |
+| `mc-cp-mismatch` nominal-only budget | `20260731-212614-640560e` | `20261227-211122-1905dab` | 410 units (typical/27 °C/3.30 V × 200 dc + 40 sw + 120 pfd + 50 dff; 226 fresh + 184 adopted from the corner-combined record's nominal-corner job, one fleet job, every unit receipt-checked) |
 | `mc-cp-mismatch` corner-combined budget | `20260927-102154-d004d5b` | `20261227-210739-2453bd0` | 3,864 sample units + 420 control units (21 corners × (100 dc + 16 sw + 48 pfd + 20 dff); one fleet job per corner, deck-list transport, every unit receipt-checked) |
 | `mc-cp-mismatch` negative control | `20260927-093235-b994116` | `20261227-204551-10ab99b` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport, every unit receipt-checked) |
 | `mc-cp-mismatch` negative control (**unattested replicate**) | `20260927-093235-b994116` | `20261120-022856-2985e2e` | 420 units (21 corners × 4 stages × 5 runs; one fleet job per corner, deck-list transport) |
@@ -274,6 +274,22 @@ the ngspice-42/46 control value — and successor record
 `20261118-021803-deb4ec0` (that curve only; the record's other 503 curves
 stand). The dip was a timestep-limited artefact of the batch image's
 ngspice-47 build, not a circuit property.
+
+**The `mc-cp-mismatch` increment (2026-12-27) adds zero verdict flips and
+no findings to file.** Its three records — 4,694 fleet units, every one
+attested by a worker receipt — re-qualify the campaign's whole live scope:
+the negative control reads 84 of 84 legs PASS against the predecessor's
+36 of 36 and reproduces the predecessor's entire three-corner overlap,
+60 logs, as text; the corner-combined and nominal-only budgets PASS every
+term in both records of each pair at unchanged binding corners (term 1
+17.0863 % → 17.9173 % and 11.72760 % → 12.209 %, both against ±20 %; term 3
+5.56626 → 5.30466 fC against ±20 fC). `record_delta.py` grades zero rows on
+all three pairs by design, so the campaign-form tables in the
+`mc-cp-mismatch` section are the evidence, each with the command that
+produced it. **On this campaign the PDK re-pin is a no-op**: the one
+predecessor of the three that ran on the fleet's own host lineage
+reproduces bit-for-bit, and the two that ran on Darwin/arm64 under an
+ambient init move only within replicate noise of fresh draws.
 
 
 ## Attribution: PDK or simulator?
@@ -1148,9 +1164,8 @@ python3 sim/lib/record_delta.py \
 
 ## `mc-cp-mismatch`
 
-**The negative control and the corner-combined sample campaign are
-re-qualified (2026-12-27, on fleet receipts); the nominal-only sample
-record is not yet.** The 2026-11-20 replicates of all three —
+**All three records are re-qualified (2026-12-27, on fleet receipts).** The
+2026-11-20 replicates of all three —
 `20261120-022856-2985e2e`, `20261120-024846-61c1dc6`,
 `20261120-031550-b12c30d` — remain **unattested**: their fleet job-to-unit
 mapping and worker environment stamps were not recovered and no artifact
@@ -1159,9 +1174,9 @@ batch fleet, ran under open_pdks `f6eeac7` or ran on ngspice-47 is the
 recording session's report, not independently verifiable. The comparisons
 between committed files can be re-run; reading them as a measurement of the
 re-pin depends on that report. `20260927-093235-b994116` is now superseded
-by the attested `20261227-204551-10ab99b`, and `20260927-102154-d004d5b`
-by the attested `20261227-210739-2453bd0`; the nominal-only predecessor
-`20260731-212614-640560e` remains current.
+by the attested `20261227-204551-10ab99b`, `20260927-102154-d004d5b` by the
+attested `20261227-210739-2453bd0`, and `20260731-212614-640560e` by the
+attested `20261227-211122-1905dab`.
 
 The one campaign in this group the corner-manifest harness cannot express:
 `run.sh` composes one deck per (stage, corner, seed) itself, because the
@@ -1436,12 +1451,21 @@ predecessor is the old-versus-new table above read with the middle
 column as its own, and its term-1 reading (~1.8 SE) is the one quoted
 there.
 
-### `20261120-031550-b12c30d` vs `20260731-212614-640560e` (nominal-only)
+### `20261227-211122-1905dab` vs `20260731-212614-640560e` (nominal-only)
 
-The predecessor's headline 8.47867 % against ±12 % was the folded
-statistic DR-018/#487 retired; re-read under the current signed statistic
-its committed 200 samples give 11.72760 %. Both records PASS against the
-ratified ±20 %:
+The record: the predecessor's own grid — `typical`/27 °C/3.30 V only, 200
+`dc` + 40 `sw` + 40×3 `pfd` + 50 `dff` = 410 sample units — in one fleet
+job of the 226 units not already banked by the corner-combined record's
+nominal-corner job (the other 184 are that job's units, adopted by
+identical deck digest; the record discloses the split), plus the control's
+20 nominal-corner units. Every unit's receipt is inside the record's
+artifact manifest; ngspice-47 read from each worker's version banner,
+open_pdks `f6eeac7` from an executed stamp; minted from the clean tree at
+`1905dab`. The predecessor's headline 8.47867 % against ±12 % was the
+folded statistic DR-018 retired; re-read under the current signed
+statistic its committed 200 samples give 11.72760 %. Both records PASS
+against the ratified ±20 %, and **no verdict flips, no tolerance moved,
+nothing to file**:
 
 | term (nominal point, signed \|mean\|+3σ) | old (committed samples, current statistic) | new | budget | verdicts |
 |---|---|---|---|---|
@@ -1454,7 +1478,7 @@ ratified ±20 %:
 # old side: the predecessor's single-corner CSV predates the corner column
 # (--restat refuses it), so the signed statistic is recomputed the way the
 # runner does -- worst-magnitude Vctrl per seed, |mean|+3sd:
-python3 - <<'PY'
+python3 - <<'PY2'
 import csv, statistics
 worst = {}
 for row in csv.reader(l for l in open(
@@ -1467,9 +1491,23 @@ for row in csv.reader(l for l in open(
 xs = list(worst.values())
 print("n=%d signed |mean|+3sd = %.5f%%" % (len(xs),
       abs(statistics.fmean(xs)) + 3 * statistics.stdev(xs)))
-PY
-sim/mc-cp-mismatch/testbench/run.sh --restat 20261120-031550-b12c30d    # new
+PY2
+sim/mc-cp-mismatch/testbench/run.sh --restat 20261227-211122-1905dab    # new
 ```
+
+As with the corner-combined pair, **the new record reproduces the
+2026-11-20 replicate `20261120-031550-b12c30d` to the last printed digit
+on every term** — same fleet lineage, same draws — which corroborates but
+does not attest that record. Against its Darwin/arm64 predecessor the
+per-seed comparison is meaningless (#611 scoping) and the
+distribution-level statistics above are the comparable quantity; every
+term moves by well under its budget and in the direction of smaller
+dispersion.
+
+### `20261120-031550-b12c30d` vs `20260731-212614-640560e` (nominal-only, unattested replicate)
+
+Replaced in substance by the attested record above, which reproduces its
+every figure; kept for its bytes only.
 
 ### `20261120-022856-2985e2e` vs `20260927-093235-b994116` (negative control, unattested)
 
