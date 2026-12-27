@@ -134,8 +134,11 @@ def compose(batch, units, jobs):
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
     for decks in by_corner.values():
+        # One thread per unit: the predecessor records ran under run.sh's
+        # OMP pin, and an unpinned pool oversubscribes the job's cores (a
+        # switching unit measured 1238 s unpinned against ~10 s pinned).
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800},
+                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)
