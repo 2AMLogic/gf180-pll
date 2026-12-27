@@ -173,6 +173,10 @@ class Column:
         h = self.width // 2
         return _db.Box(self.x - h - clear, self.y0, self.x + h + clear, self.y1)
 
+    def wire_box(self):
+        """Drawn Metal5 footprint, including the half-width end caps."""
+        return self.box().enlarged(0, self.width // 2)
+
 
 def columns_conflict(a: Column, b: Column) -> bool:
     if compatible(a.net, b.net):

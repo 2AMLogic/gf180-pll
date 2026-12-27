@@ -123,6 +123,74 @@ def _decap_gate_regions(db, gds_path):
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel")
+class RoutingAndExtractionTests(unittest.TestCase):
+    def test_column_clears_block_metal5_by_one_micron_at_sides_and_ends(self):
+        from pll_top.top_level import access as A, extract as X, route as R
+
+        db = X.db()
+        ly = db.Layout()
+        ly.dbu = R.DBU
+        cell = ly.create_cell("block")
+        cell.shapes(ly.layer(*X.LAYER["metal3"])).insert(db.Box(-200, -200, 200, 200))
+        cell.shapes(ly.layer(*X.LABEL_LAYER["metal3"])).insert(db.Text("PORT", db.Trans()))
+        obstacles = ly.layer(*X.LAYER["metal5"])
+        half_width = R.um(R.SIGNAL_W_UM) // 2
+        column_end = R.um(5)
+
+        for edge in ("side", "end"):
+            for gap in (0.9, 1.0, 1.5):
+                with self.subTest(edge=edge, gap=gap):
+                    near = half_width + R.um(gap)
+                    if edge == "side":
+                        obstacle = db.Box(near, 1_000, near + 1_000, 4_000)
+                    else:
+                        near += column_end
+                        obstacle = db.Box(-500, near, 500, near + 1_000)
+                    cell.shapes(obstacles).clear()
+                    cell.shapes(obstacles).insert(obstacle)
+                    view = A.make_view("block", ly, cell, db.Trans())
+
+                    def find():
+                        return A.find(
+                            view, "PORT", "NET", score=lambda x, y: abs(x) + abs(y),
+                            column_span=lambda x, y: (y, column_end), column_width_um=R.SIGNAL_W_UM,
+                            board=R.Board(), columns=[], keepout=db.Region(),
+                        )
+
+                    if gap < R.TOP_CLEAR_UM:
+                        with self.assertRaisesRegex(A.NoAccess, "column near a block Metal5 shape"):
+                            find()
+                    else:
+                        landing, _ = find()
+                        self.assertEqual((landing.x, landing.y), (0, 0))
+
+    def test_options_a_and_b_do_not_share_a_fusetop_conductor(self):
+        from pll_top.top_level import extract as X
+
+        db = X.db()
+        ly = db.Layout()
+        ly.dbu = 0.001
+        cell = ly.create_cell("mixed_mim")
+        for layer, box in (
+            ("metal2", db.Box(0, 0, 2_000, 2_000)),
+            ("metal3", db.Box(0, 0, 2_000, 2_000)),
+            ("via2", db.Box(870, 870, 1_130, 1_130)),
+            ("metal4", db.Box(3_000, 0, 5_000, 2_000)),
+            ("metal5", db.Box(3_000, 0, 5_000, 2_000)),
+            ("via4", db.Box(3_870, 870, 4_130, 1_130)),
+            ("fusetop", db.Box(500, 500, 4_500, 1_500)),
+        ):
+            cell.shapes(ly.layer(*X.LAYER[layer])).insert(box)
+        extraction = X.extract_layout(ly, cell)
+        plate_keys = [
+            extraction.cluster_at("metal2", 1, 1), extraction.cluster_at("metal3", 1, 1),
+            extraction.cluster_at("metal4", 4, 1), extraction.cluster_at("metal5", 4, 1),
+        ]
+        self.assertNotIn(None, plate_keys)
+        self.assertEqual(len(set(plate_keys)), 4, plate_keys)
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel")
 class AssembledLayoutTests(unittest.TestCase):
     """One fresh build from the generators, shared by every test below."""
 

@@ -464,8 +464,7 @@ def assemble(block_gds: dict[str, Path], *, netlist: NL.TopNetlist | None = None
     # --- draw wires --------------------------------------------------------------
     def vwire(key, net, x, ya, yb, w, branch=""):
         y0, y1 = min(ya, yb), max(ya, yb)
-        h = w // 2
-        board.add("metal5", _db.Box(x - h, y0 - h, x + h, y1 + h), net, "wire", branch)
+        board.add("metal5", R.Column(key, x, y0, y1, w).wire_box(), net, "wire", branch)
 
     def hwire(key, net, x0, x1, y, w, branch=""):
         h = w // 2

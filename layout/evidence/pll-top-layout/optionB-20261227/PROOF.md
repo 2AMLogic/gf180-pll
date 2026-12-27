@@ -4,8 +4,9 @@
 as the option-B `cap_mim_2f0_m4m5_noshield`, between Metal4 and Metal5 --
 in place of DR-006's option-A device, and run through the foundry gf180mcuD
 decks unmodified. This directory is that run. The parent record
-([`../PROOF.md`](../PROOF.md)) is the option-A assembly's; its 2026-10-09
-update notes the first re-generation, and this is the second.
+([`../PROOF.md`](../PROOF.md)) covers the option-A assembly. Its 2026-10-09
+update records the VCO decap regeneration. The VCO tap strap subsequently
+changed the option-A stream in `389cf07d` before the option-B reassembly.
 
 **Verdict in one line:** on the stock variant-D decks the re-assembled
 `pll_top` is **DRC-clean (0 violations; the option-A assembly's one violation,
@@ -22,16 +23,19 @@ post-layout extraction and simulation (#18) were not run.
 |---|---|---|
 | Loop filter C2 | `cap_mim_2f0_m2m3_noshield`: FuseTop under Metal3, 1604 Via2 | `cap_mim_2f0_m4m5_noshield`: FuseTop under Metal5, 1604 Via4 |
 | `loop_filter` block copy | `evidence/loop-filter-layout/loop_filter.gds` (`--mim-option A`) | `evidence/loop-filter-optionB-variantD/loop_filter.gds` (the generator's default) |
-| Foundry DRC, variant D | 1 violation, `MIMTM.3` | **0 violations** |
+| Foundry DRC, variant D | 1 violation, `MIMTM.3`, in the historical option-A run | **0 violations** |
 | Foundry LVS | not run | **match** against `pll_top.spice` (this directory) |
-| `pll_top.gds` sha256 | `111d9ae0760bfc5bbd31b964360ceb2890700cb3b25aea58e9f454d042d3ddeb` | `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261` |
+| `pll_top.gds` sha256 | `fbe4001364aa586f6bdbf1babe85cbb4d40d8fbf4560b899ee158d7f5f12b11c` (immediate predecessor) | `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261` |
+
+The 2026-10-09 option-A stream recorded in `../PROOF.md` hashes to
+`111d9ae0760bfc5bbd31b964360ceb2890700cb3b25aea58e9f454d042d3ddeb`.
 
 The option-B filter has the same footprint as the option-A one (219.9 x 184.6
 um), so nothing else moved: the boundary, every placement, every track and 47
-of the 48 port accesses are those of `../PROOF.md`. The one access that moved
-is `loop_filter.VCTRL`, from (922.23, 113.055) to (922.27, 112.925) um -- still
-on the VCTRL stub's Metal2, 0.13 um away -- and the `VCTRL` pin under it with
-it. Top-level shape counts are unchanged: 59 Metal4, 59 Metal5, 57 Via3, 116
+of the 48 port accesses match the immediate predecessor. The
+`loop_filter.VCTRL` access moved from (922.23, 113.055) to (922.27, 112.925) um,
+0.13 um along the VCTRL stub's Metal2. The `VCTRL` pin moved with it.
+Top-level shape counts are unchanged: 59 Metal4, 59 Metal5, 57 Via3, 116
 Via4 and 36 pin labels on Metal5 (`81/10`), top cell only.
 
 ## Generator changes this needed
@@ -132,12 +136,13 @@ committed GDS and on fresh builds with the negative controls listed above.
 ## Layer census
 
 The committed file's own `layer_indexes()`:
-`{21/0, 22/0, 30/0, 31/0, 32/0, 33/0, 34/0, 34/10, 35/0, 36/0, 36/10, 38/0, 40/0, 41/0, 42/0, 46/0, 49/0, 62/0, 75/0, 81/0, 81/10, 110/5, 117/5, 117/10, 166/5, 204/0}`
--- the option-A census plus `46/0` (Metal4) and `41/0` (Via4), which only the
-option-B loop filter draws inside a block: that cell carries 1 FuseTop
-polygon at (187.6, 122.0)-(219.0, 153.4) um, 3 Metal4 and 3 Metal5 shapes,
-5 Via3 and 1604 Via4. `klt cells` / `klt stats` agree on the hierarchy (six
-cells, one top) and the bounding box (`klt-cells.txt`, `klt-stats.txt`).
+`{21/0, 22/0, 30/0, 31/0, 32/0, 33/0, 34/0, 34/10, 35/0, 36/0, 36/10, 38/0, 40/0, 41/0, 42/0, 46/0, 49/0, 62/0, 75/0, 81/0, 81/10, 110/5, 117/5, 117/10, 166/5, 204/0}`.
+Both streams already use `46/0` (Metal4) and `41/0` (Via4) in top-level
+routing. The change is inside the `loop_filter` cell, which gains 3 Metal4
+and 3 Metal5 shapes, 5 Via3 and 1604 Via4. Its one FuseTop polygon sits at
+(187.6, 122.0)-(219.0, 153.4) um. `klt cells` / `klt stats` agree on the
+hierarchy (six cells, one top) and the bounding box (`klt-cells.txt`,
+`klt-stats.txt`).
 
 ## Area
 

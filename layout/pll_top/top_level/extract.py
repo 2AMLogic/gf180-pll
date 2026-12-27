@@ -181,6 +181,7 @@ def extract_layout(ly, top) -> Extraction:
     v4_cap = R["via4"] & ft_b
     for name, reg in (
         ("poly", poly), ("ntap", ntap), ("pdiff", pdiff),
+        ("fusetop_a", ft_a), ("fusetop_b", ft_b),
         ("via2_ncap", v2_ncap), ("via2_cap", v2_cap), ("via4_ncap", v4_ncap), ("via4_cap", v4_cap),
     ):
         l2n.register(reg, name)
@@ -195,7 +196,8 @@ def extract_layout(ly, top) -> Extraction:
         "via2_cap": v2_cap,
         "via4_ncap": v4_ncap,
         "via4_cap": v4_cap,
-        "fusetop": R["fusetop"],
+        "fusetop_a": ft_a,
+        "fusetop_b": ft_b,
     }
     for name in METALS + ("via1", "via3"):
         layers[name] = R[name]
@@ -211,13 +213,13 @@ def extract_layout(ly, top) -> Extraction:
     l2n.connect(R["via1"], R["metal2"])
     l2n.connect(R["metal2"], v2_ncap)
     l2n.connect(v2_ncap, R["metal3"])
-    l2n.connect(R["fusetop"], v2_cap)
+    l2n.connect(ft_a, v2_cap)
     l2n.connect(v2_cap, R["metal3"])
     l2n.connect(R["metal3"], R["via3"])
     l2n.connect(R["via3"], R["metal4"])
     l2n.connect(R["metal4"], v4_ncap)
     l2n.connect(v4_ncap, R["metal5"])
-    l2n.connect(R["fusetop"], v4_cap)
+    l2n.connect(ft_b, v4_cap)
     l2n.connect(v4_cap, R["metal5"])
     l2n.extract_netlist()
     return Extraction(l2n=l2n, layers=layers, dbu=ly.dbu, labels=labels_of(ly, top))

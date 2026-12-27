@@ -55,8 +55,8 @@ signoff result.
 >   is wired) is no longer true: the loop filter draws Metal4/Metal5/Via3/Via4,
 >   and `access.py` now treats them as obstacles;
 > * `pll_top.gds` sha256 is `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261`
->   (was `111d9ae0...`, option A). Limitations 1 and 2 below are superseded by
->   that record's; 3-9 stand.
+>   (was `fbe40013...` at the immediate option-A predecessor). The option-B
+>   record supersedes limitations 1 and 2 below. Limitations 3-9 still apply.
 
 ## What is assembled
 

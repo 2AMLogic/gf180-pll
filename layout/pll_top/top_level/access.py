@@ -189,8 +189,7 @@ def find(
     cw = R.um(column_width_um)
     _db = db()
     block_m5 = view.layers["metal5"]
-    if not block_m5.is_empty():
-        block_m5 = block_m5.sized(R.um(R.TOP_CLEAR_UM))
+    top_clear = R.um(R.TOP_CLEAR_UM)
 
     candidates = []
     for landing in LANDING_ORDER:
@@ -273,9 +272,8 @@ def find(
         if _touches(keepout, col.box()):
             reject("column crosses MIM keep-out")
             continue
-        tc = R.um(R.TOP_CLEAR_UM)
-        cb = col.box(tc)
-        if _touches(block_m5, _db.Box(cb.left, cb.bottom - tc, cb.right, cb.top + tc)):
+        clearance = col.wire_box().enlarged(top_clear, top_clear)
+        if not block_m5.overlapping(_db.Region(clearance)).is_empty():
             reject("column near a block Metal5 shape")
             continue
         if any(R.columns_conflict(col, c) for c in columns):

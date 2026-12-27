@@ -39,13 +39,11 @@ references":
   ``_instance_body`` and ``harness.spice_flatten`` use, so two blocks'
   internal nets can never merge by name collision in the flat reference.
 
-Everything else is mechanical: device cards (``M_``/``R_``/``C_`` lines)
-are retokenised with ``harness.spice_flatten``'s own tokenizer, port
-tokens are mapped to the ``pll_top`` nets the instance line names, PDK
-model names and ``KEY=value`` parameters pass through, and any other bare
-token is an internal net and is prefixed. A composed card that does not
-carry exactly one PDK model token fails loudly rather than silently
-emitting a line the deck would mis-parse.
+Each statement in a flat block subcircuit must be a supported MOSFET,
+resistor or capacitor card. ``harness.spice_flatten`` parses the subcircuit
+body and tokenizes each statement. Terminal names map to actual chip nets
+or get qualified as internal nets. The model and ``KEY=value`` parameters
+pass through after validation.
 """
 
 from __future__ import annotations
@@ -62,13 +60,8 @@ except ImportError:  # layout/tests's flat-import convention (see route.py's
     # identical fallback) resolves this package one level short of "..".
     from loop_filter import devices as dev
 
-#: The PDK device models the five blocks' references name. A bare token that
-#: is not a mapped port, not a ``KEY=value`` parameter and not in this set is
-#: an internal net and gets path-qualified; a card with zero or several
-#: model tokens is a composition bug and raises. ``cap_mim_2f0fF`` is the
-#: class the pinned runset extracts every 2 fF/um^2 MIM as, which the
-#: option-B loop-filter reference names for its C2 (``loop_filter.devices.
-#: MIM_LVS_MODELS``; PR #1157).
+#: PDK device models used by the five block references. The option-B loop
+#: filter names C2's extracted class, ``cap_mim_2f0fF`` (PR #1157).
 DEVICE_MODELS = frozenset(
     {
         "pfet_03v3",
@@ -91,7 +84,8 @@ SUBSTRATE_MERGE = {"GND_VCO": "VSS"}
 
 TOP_CELL = "pll_top"
 
-_DEVICE_CARD_PREFIXES = ("M_", "R_", "C_")
+#: Terminal counts of the supported GF180 LVS primitive cards, before the model.
+_DEVICE_TERMINALS = {"M": 4, "R": 3, "C": 2}
 
 #: subckt name (as ``design/netlist/pll_top.spice`` instantiates it) ->
 #: reference_netlist keyword arguments, for the blocks whose reference takes none.
@@ -160,38 +154,21 @@ def _block_reference_text(subckt: str) -> str:
     return module.reference_netlist(**kwargs)
 
 
-def _compose_card(line: str, prefix: str, port_map: dict[str, str], tokenize) -> str:
-    """Retokenise one device card for one flattened instance.
-
-    Device name keeps its letter prefix (``M_``/``R_``/``C_``) and gains the
-    instance prefix; ports map to ``pll_top`` nets; models and parameters
-    pass through; any other bare token is an internal net and gains the
-    prefix. Raises on a card whose model-token count is not exactly one --
-    that is a composition bug (an unmapped net that happens to equal a model
-    name, or a card type this module does not know), not something to emit
-    and let the deck mis-read.
-    """
-    tokens = tokenize(line)
-    name, rest = tokens[0], tokens[1:]
-    renamed = f"{name[0]}_{prefix}_{name[2:]}"
-    out = [renamed]
-    models = 0
-    for token in rest:
-        if token in port_map:
-            out.append(port_map[token])
-        elif "=" in token:
-            out.append(token)
-        elif token in DEVICE_MODELS:
-            out.append(token)
-            models += 1
-        else:
-            out.append(f"{prefix}_{token}")
-    if models != 1:
-        raise ValueError(
-            f"card {renamed!r} carries {models} PDK model tokens (need exactly 1); "
-            f"the composed line would not parse as one device"
-        )
-    return " ".join(out)
+def _compose_card(tokens: list[str], prefix: str, port_map: dict[str, str]) -> str:
+    """Qualify a supported device's instance name and map its terminal nets."""
+    name, *args = tokens
+    kind = name[0].upper()
+    if kind not in _DEVICE_TERMINALS:
+        raise ValueError(f"{prefix}: unsupported statement {' '.join(tokens)!r}")
+    n_terminals = _DEVICE_TERMINALS[kind]
+    if len(args) <= n_terminals or args[n_terminals] not in DEVICE_MODELS:
+        raise ValueError(f"{prefix}.{name}: expected {n_terminals} terminals followed by a PDK model")
+    nets, model, params = args[:n_terminals], args[n_terminals], args[n_terminals + 1:]
+    if any("=" in net for net in nets) or any("=" not in param for param in params):
+        raise ValueError(f"{prefix}.{name}: expected terminal nets before the model and parameters after it")
+    renamed = f"{kind}_{prefix}{name[1:]}"
+    mapped_nets = [port_map.get(net, f"{prefix}_{net}") for net in nets]
+    return " ".join([renamed, *mapped_nets, model, *params])
 
 
 def top_reference_netlist() -> str:
@@ -205,14 +182,17 @@ def top_reference_netlist() -> str:
             raise ValueError(
                 f"pll_top.spice instantiates {inst.subckt!r}, which has no block reference"
             )
-        port_map = dict(zip(inst.ports, inst.nets))
-        port_map.update(SUBSTRATE_MERGE)
-        ref_text = _block_reference_text(inst.subckt)
-        cards = [line for line in ref_text.splitlines() if line.startswith(_DEVICE_CARD_PREFIXES)]
-        if not cards:
-            raise ValueError(f"{inst.subckt}'s reference_netlist() emitted no device cards")
+        port_map = {port: SUBSTRATE_MERGE.get(net, net) for port, net in inst.port_net().items()}
+        subckts = sf.parse_subckts(_block_reference_text(inst.subckt))
+        if len(subckts) != 1:
+            raise ValueError(f"{inst.name}: {inst.subckt}'s reference must contain one flat subcircuit")
+        (ref,) = subckts.values()
+        if set(ref.ports) != port_map.keys():
+            raise ValueError(f"{inst.name}: reference ports {ref.ports} differ from schematic ports {inst.ports}")
+        if not ref.lines:
+            raise ValueError(f"{inst.name}: {inst.subckt}'s reference emitted no device cards")
         body.extend(
-            _compose_card(line, inst.name, port_map, sf._tokenize) for line in cards
+            _compose_card(sf._tokenize(line), inst.name, port_map) for line in ref.lines
         )
     lines = [
         f"* Flat LVS reference for the assembled pll_top (issues #237, #149, #753),",

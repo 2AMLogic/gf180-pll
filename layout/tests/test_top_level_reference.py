@@ -21,12 +21,15 @@ Run:
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from collections import Counter
+from pathlib import Path
 from unittest import mock
 
 from _env import HAVE_KLAYOUT, LAYOUT_DIR  # noqa: F401
 
+from harness.spice_flatten import parse_subckts  # noqa: E402
 from pll_top.loop_filter import devices as dev  # noqa: E402
 from pll_top.top_level import assemble  # noqa: E402
 from pll_top.top_level import netlist as NL  # noqa: E402
@@ -41,7 +44,7 @@ class CompositionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = REF.top_reference_netlist()
         cls.lines = cls.text.splitlines()
-        cls.cards = [line for line in cls.lines if line.startswith(REF._DEVICE_CARD_PREFIXES)]
+        cls.cards = parse_subckts(cls.text)["pll_top"].lines
         cls.nl = NL.read()
 
     def test_header_is_the_schematic_pins(self):
@@ -53,10 +56,32 @@ class CompositionTests(unittest.TestCase):
         per_block = {}
         for inst in self.nl.instances:
             ref = REF._block_reference_text(inst.subckt)
-            per_block[inst.subckt] = sum(
-                1 for line in ref.splitlines() if line.startswith(REF._DEVICE_CARD_PREFIXES)
-            )
+            per_block[inst.subckt] = sum(len(subckt.lines) for subckt in parse_subckts(ref).values())
         self.assertEqual(len(self.cards), sum(per_block.values()), per_block)
+
+    def _compose_with_loop_filter_statement(self, statement):
+        original = REF._block_reference_text
+
+        def reference_with_statement(subckt):
+            text = original(subckt)
+            if subckt == "loop_filter":
+                body, ends = text.rsplit(".ENDS", 1)
+                return body + statement + "\n.ENDS" + ends
+            return text
+
+        with mock.patch.object(REF, "_block_reference_text", side_effect=reference_with_statement):
+            return REF.top_reference_netlist()
+
+    def test_composes_normal_spice_instance_name_and_continuation(self):
+        text = self._compose_with_loop_filter_statement("  Rextra VCTRL VSS VSS ppolyf_u W=1u\n+ L=10u")
+        cards = parse_subckts(text)["pll_top"].lines
+        self.assertEqual(len(cards), len(self.cards) + 1)
+        self.assertIn("R_XLFextra VCTRL VSS VSS ppolyf_u W=1u L=10u", cards)
+
+    def test_rejects_unsupported_block_statements(self):
+        for statement in ("Vextra VCTRL VSS 0", ".param extra=1"):
+            with self.subTest(statement=statement), self.assertRaisesRegex(ValueError, "XLF.*unsupported"):
+                self._compose_with_loop_filter_statement(statement)
 
     def test_every_card_names_exactly_one_model(self):
         for card in self.cards:
@@ -79,6 +104,19 @@ class CompositionTests(unittest.TestCase):
         joined = "\n".join(self.cards)
         self.assertIn("VDD_VCO", joined)
         self.assertTrue(any(card.split()[0].startswith("C_XVCO_") for card in self.cards))
+
+    def test_vco_ground_terminal_follows_rewired_chip_net(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pll_top.spice"
+            text = NL.NETLIST.read_text()
+            actuals = "CLK VDD_VCO GND_VCO vco"
+            self.assertIn(actuals, text)
+            path.write_text(text.replace(actuals, "CLK VDD_VCO VDD_VCO vco", 1))
+            rewired = NL.read(path)
+        with mock.patch.object(NL, "read", return_value=rewired):
+            cards = parse_subckts(REF.top_reference_netlist())["pll_top"].lines
+        resistor = next(card for card in cards if card.startswith("R_XVCO_RCG "))
+        self.assertEqual(resistor.split()[1:4], ["XVCO_NC", "VDD_VCO", "VDD_VCO"])
 
     def test_loop_filter_is_the_ratified_option_b_device(self):
         self.assertEqual(REF.loop_filter_mim_option(), "B")
