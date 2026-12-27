@@ -596,6 +596,10 @@ CORNER_POINTS=(
   "sf 125 2.97"
   "sf 125 3.63"
 )
+# Order-independent identity of a grid, to name the sample record that drew at
+# it (see SAMPLE_RECORD below).
+grid_key() { printf '%s\n' "$@" | LC_ALL=C sort | tr '\n' ';'; }
+DEFAULT_GRID_KEY="$(grid_key "${CORNER_POINTS[@]}")"
 if [ -n "${MCCP_CORNER_POINTS:-}" ]; then
   # Parse into the array WITHOUT touching the positional parameters: this
   # script re-executes itself per sample (`--one-dc` and friends through
@@ -642,6 +646,31 @@ for __point in "${CORNER_POINTS[@]}"; do
   fi
 done
 unset __point __pc __pt __pv
+
+# The --control record's grid-dependent prose, derived from the grid actually
+# run: a narrowed grid must not claim to match the 21-point sample record.
+case "$(grid_key "${CORNER_POINTS[@]}")" in
+  "${DEFAULT_GRID_KEY}") SAMPLE_RECORD=20260927-102154-d004d5b ;;
+  "$(grid_key "typical 27 3.30")") SAMPLE_RECORD=20260731-212614-640560e ;;
+  "$(grid_key "typical 27 3.30" "ss 125 2.97" "ff -40 3.63")")
+    SAMPLE_RECORD=20260923-095854-1655e11 ;;
+  *) SAMPLE_RECORD="" ;;
+esac
+if [ -n "${SAMPLE_RECORD}" ]; then
+  SAMPLE_RECORD_MD="\`sim/mc-cp-mismatch/records/${SAMPLE_RECORD}.md\`"
+  GRID_JUSTIFICATION_MD="a negative control's job is to validate the sample
+  campaign it belongs to, so its grid is that campaign's grid, point for
+  point (${SAMPLE_RECORD_MD}) -- a control at corners the
+  samples never visited would validate nothing, and one at fewer would leave
+  a sampled corner unvalidated. The grid's own justification (which points,
+  and why not all 45) is \`run.sh\`'s header comment and that record's
+  Corner-matrix field, unchanged by this record."
+else
+  SAMPLE_RECORD_MD="(none -- no committed sample record drew at exactly this grid)"
+  GRID_JUSTIFICATION_MD="this grid was set with \`MCCP_CORNER_POINTS\` and matches
+  no committed sample record's grid, so this control validates the draws at
+  the listed points only."
+fi
 
 # ===========================================================================
 # Negative control (#602) -- committed evidence, not a sentence
@@ -1440,26 +1469,15 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     \`sw_stat_mismatch = 0\` (design.ngspice's default) -- comparing the two
     is the measurement. \`sw_stat_global\` stays 0 throughout, with
     \`.option rndseed\` set per run")
-- **Corner matrix run**: the campaign's ${NUM_CORNERS}-point corner grid, the
-  same \`CORNER_POINTS\` array the sample records draw at, listed exactly as
-  \`run.sh\` holds it so this field cannot drift from what ran:
+- **Corner matrix run**: a ${NUM_CORNERS}-point corner grid, the
+  \`CORNER_POINTS\` array \`run.sh\` held for this run, listed exactly so this
+  field cannot drift from what ran:
 
 ${CORNER_LIST_MD}
   Passive corner sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
   \`nfet_03v3\`/\`pfet_03v3\` only.
   **Justification** (sim/README.md's "Default corner matrix" rule requires one
-  for any subset): a negative control's job is to validate the sample
-  campaign it belongs to, so its grid is that campaign's grid, point for
-  point -- a control at corners the samples never visited would validate
-  nothing, and one at fewer would leave a sampled corner unvalidated. The
-  grid's own justification (which points, and why not all 45) is
-  \`run.sh\`'s header comment and the sample records' Corner-matrix field,
-  unchanged by this record. The default grid is #597's: nominal plus every
-  vertex of the process x temperature x supply box. \`MCCP_CORNER_POINTS\`
-  narrows a run to the points of an earlier, narrower sample record; the
-  list above is what this record ran.
-  Note the control covers a STRICTLY WIDER set than the prose it replaced
-  (#602), which checked one corner (\`ff_-40c_3.63v\`) and one stage (\`dc\`).
+  for any subset): ${GRID_JUSTIFICATION_MD}
 - **Methodology / criteria / limitations**:
   - **Five runs per (stage, corner)**, three legs derived from them. See
     \`sim/lib/simenv.sh\`'s "Monte Carlo negative control" section for the
@@ -1485,7 +1503,7 @@ ${CORNER_LIST_MD}
     is about the draw, not about the three-point detector-gain reduction);
     \`dff\` -> \`tcq_r\`/\`tcq_f\`.
   - **What this record does NOT establish**: that the campaign's sample COUNT
-    is adequate, or that its 3-of-45 corner subset is (item 6's
+    is adequate, or that this ${NUM_CORNERS}-of-45 corner grid is (item 6's
     sub-criterion (d), tracked as #597). A control validates that the samples
     are what they claim to be; it says nothing about how many of them there
     are.
@@ -1526,7 +1544,7 @@ ${CONTROL_ROWS}
   - Raw logs and CSVs: \`${EVIDENCE_LINK}\`
   - Extracted metrics: \`negative_control.csv\`
   - Sample campaign this control belongs to:
-    \`sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md\`
+    ${SAMPLE_RECORD_MD}
   - Sibling campaign's own control (same three legs, same schema):
     \`sim/vco-tuning-range/records/\`
 - **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#602})

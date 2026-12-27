@@ -1263,49 +1263,63 @@ stamp, stdout sha256), and fixed two transport defects it hit on the way:
   worker's own `unit.json` by equality. Since klayout-tools#10397 the
   report row carries fields the worker record does not, so every collected
   unit failed verification with the job, deck and worker unchanged. The
-  check now requires every field the worker recorded to agree with the
-  row; a contradicting row still fails (klayout-tools#11510).
-- An unpinned deck pool oversubscribed the job's cores: a switching unit
+  check now requires a worker completion record (unit id, status, exit
+  code, deck digest) with every recorded field present in the row and
+  agreeing, and the received stdout to match the worker's digest where one
+  is supplied (klayout-tools#11510). The 200 receipts below were collected
+  before those two requirements were added, and have not been re-collected
+  under them.
+- Fleet units ran far slower than the pinned local ones: a switching unit
   measured 1238–1535 s on the fleet and a PFD unit 534–772 s, against
-  ~10 s and ~26 s under the campaign's own OMP pin, so each 20-unit corner
-  job ran 17–28 minutes. Requests now set `options.threads_per_worker: 1`,
-  the documented pin for a deck list and also how every predecessor record
-  of this campaign executed. **Measured effect on the fleet: none.** The
+  ~10 s and ~26 s recorded for this campaign under its own OMP pin, so each
+  20-unit corner job ran 17–28 minutes. Thread oversubscription is the
+  suspected cause, not an established one. Requests now set
+  `options.threads_per_worker: 1`, the documented pin for a deck list. The
   one request submitted with it ran to the 3600 s whole-job ceiling with
-  51 of 220 units done, and its worker report shows `threads_per_worker`
-  and `ngspice_init` both `null` — the batch image's runner did not apply
-  the option, and the unit durations match the unpinned jobs
-  (klayout-tools#11552). The digits are unaffected either way: the
-  fleet's unpinned output and the pinned local probes agree on every
-  digit at the shared corner.
+  51 of 220 units done. Its worker report shows `threads_per_worker` and
+  `ngspice_init` both `null`, but timeout recovery can report `null` for
+  both even when the worker applied the pin (klayout-tools#11552), so **the
+  effective thread count of that job is unknown**, and so is whether the
+  pin changes unit duration on the fleet.
 
-**Controls.** The issue's literal PDK-only probe, re-run on the dispatch
+**Controls.** The issue's literal PDK-only probe, re-run on a dispatch
 worker under both simulators it has — `/usr/bin/ngspice` (ngspice-42) and
-the host pin (ngspice-47) — at `typical`/27 °C/3.30 V, seed 1, through the
-campaign's own `--one-*` entries (single-unit local runs):
+the host pin `~/.local/bin/ngspice` (ngspice-47) — at `typical`/27 °C/3.30 V,
+seed 1, through the campaign's own `--one-*` entries (single-unit local
+runs) on the predecessor control's frozen DUT snapshots. The `--one-*`
+entries resolve `ngspice` on `PATH` (they exit before the pin that
+`SIM_NGSPICE_BIN` controls is applied), so the simulator is selected with
+`PATH` and read back from each unit's banner:
 
 ```bash
-cd sim/mc-cp-mismatch/testbench
+cd sim/mc-cp-mismatch
+P=netlist-snapshots/20260927-093235-b994116
+mkdir -p work; cp $P-cppfd.spice work/dut.spice; cp $P-dff.spice work/dut_dff.sp
 export SIM_CORNER=typical SIM_TEMP=27 SIM_VDD=3.30
-SIM_NGSPICE_BIN=/usr/bin/ngspice ./run.sh --one-dc 1 /tmp/p42dc.csv   # and --one-sw/--one-pfd/--one-dff
-./run.sh --one-dc 1 /tmp/p47dc.csv                                   # ditto, host ngspice-47
+PATH=/usr/bin:$PATH testbench/run.sh --one-dc 1 /tmp/p42dc.csv          # and --one-sw/--one-pfd/--one-dff
+grep -h 'ngspice-' work/dc_typical_27c_3.30v_seed001/stdout.log         # ** ngspice-42 : ...
+PATH=$HOME/.local/bin:$PATH testbench/run.sh --one-dc 1 /tmp/p47dc.csv  # ditto, ngspice-47
 ```
 
-| stage | ngspice-42 + `f6eeac7` | ngspice-47 + `f6eeac7` | predecessor control `20260927-093235` (ngspice-46 Linux + `c6d73a3`), `typical_27c_3.30v`, `mc1_seedA_run1` |
+| stage | ngspice-42 + `f6eeac7` (banner `ngspice-42`) | ngspice-47 + `f6eeac7` (banner `ngspice-47`) | predecessor control `20260927-093235` (ngspice-46 Linux + `c6d73a3`), `typical_27c_3.30v`, `mc1_seedA_run1` |
 |---|---|---|---|
-| dc | `MCDC_LO iup=5.33332e-06 idn=5.16066e-06`; MID and HI likewise | same | identical, every digit |
-| sw | `wskew` −1.49573E-10 | same | identical |
-| pfd | `qnet` −1.90962E-15 | same | identical |
-| dff | `tcq_r` 2.37496e-10, `tcq_f` 2.04972e-10 | same | identical |
+| dc | `MCDC_LO iup=5.33332E-06 idn=5.16066E-06`; MID and HI likewise | same | identical to both |
+| sw | `wskew` −1.50757E-10 | `wskew` −1.49573E-10 | `wskew` −1.49573E-10 (matches 47) |
+| pfd | `qnet` −1.93085E-15 | `qnet` −1.90962E-15 | `qnet` −1.90962E-15 (matches 47) |
+| dff | `tcq_r` 2.37496e-10, `tcq_f` 2.04972e-10 | same | identical to both |
 
-Both local builds reproduce the Linux-lineage predecessor **bit-for-bit on
-all four stages**. The 2026-11-20 controls above read 0.8–1.1 % residue on
-`sw` and `pfd`; today's read none, so that residue belonged to the earlier
-session's recording environment, not to the models. The PDK re-pin is a
-no-op on these decks.
+ngspice-47 on the re-pinned PDK reproduces the Linux-lineage predecessor
+**bit-for-bit on all four stages**, so the PDK re-pin is a no-op on these
+decks. ngspice-42 reproduces it on `dc` and `dff` and reads the same `sw`
+and `pfd` values as the 2026-11-20 controls above (0.8 % and 1.1 % off):
+with the PDK and decks held fixed, that residue follows the simulator
+build.
+The `pfd` row is the `dphi=0` unit, the point the control reads; its
+ngspice-47 value came from one `ngspice -b` of the same composed deck the
+ngspice-42 unit ran.
 
 **Fleet, attested.** The first ten control corners to complete (200 units,
-unpinned, one job per corner) were collected with a per-unit receipt, every
+no thread count requested, one job per corner) were collected with a per-unit receipt, every
 one reading open_pdks `f6eeac7` at `stamp_scope: executed` and ngspice-47
 across ten jobs. Three of those corners — `typical`/27 °C/3.30 V,
 `ss`/125 °C/2.97 V and `ff`/−40 °C/3.63 V — are the predecessor control's
@@ -1333,7 +1347,7 @@ committed, manifest-backed claim when the control record is minted.
 on 2026-12-27 it held 17–46 waiting launches for most of the session: the
 first eleven of the control grid's 21 corner jobs took 70 minutes to admit
 under `--wait-for-capacity 600`, one was reclaimed by Spot mid-run, and
-each admitted job then ran 17–28 minutes unpinned. The remaining eleven
+each admitted job then ran 17–28 minutes. The remaining eleven
 corners were re-composed into one 220-unit request so the grid needed
 one admission rather than eleven; it was admitted at 17:19 UTC, ran to
 the fleet's 3600 s whole-job ceiling and was killed with 51 of 220 units
@@ -1346,8 +1360,8 @@ receipts, where a later session on the same host reuses them through
 `run_batch.sh compose` — a cached unit is eligible only when its
 receipt, input digests and log agree. Twenty-unit corner jobs are the
 only form that fits under the ceiling at today's unit cost, so the grid
-needs eleven admissions; the next attempt is those per-corner requests
-on a quieter fleet, or the pin once the fleet's runner honours it.
+needs eleven admissions; the next attempt is those per-corner requests,
+with the pin requested, on a quieter fleet.
 
 ### `20261120-024846-61c1dc6` vs `20260927-102154-d004d5b` (corner-combined)
 

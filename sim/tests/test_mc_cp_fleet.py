@@ -146,6 +146,51 @@ class Transport(unittest.TestCase):
                 fleet.main("collect", self.batch)
         self.assertFalse((self.work / self.tags[0] / "fleet.json").exists())
 
+    def collect_one(self, edit_result=None, row_extra=None):
+        """Collect one passing unit, after damaging the worker's record."""
+        fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        fleet.save(self.batch / "accepted.json", dict(zip(names, ["job-1", "job-2"])))
+        def attach(cmd):
+            out = Path(cmd[cmd.index("-o") + 1])
+            tag = fleet.load(Path(cmd[2]))["decks"][0]["id"]
+            key = self.units[tag]["key"]
+            data = b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n"
+            result = {"id": tag, "deck_sha256": key["deck_sha256"], "status": "pass",
+                      "exit_code": 0, "stdout_sha256": fleet.sha(data)}
+            row = dict(result, **(row_extra or {}))
+            (out / tag).mkdir(parents=True, exist_ok=True)
+            (out / tag / "stdout.bin").write_bytes(data)
+            if edit_result:
+                edit_result(result, out / tag)
+            fleet.save(out / tag / "unit.json", {"key": key, "result": result})
+            return json.dumps({"backend": "batch", "status": "pass", "units": [row],
+                               "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
+        with patch.object(subprocess, "check_output", side_effect=attach):
+            fleet.collect(self.batch, names[0], "job-1", self.units)
+
+    def assert_no_receipt(self):
+        self.assertFalse((self.work / self.tags[0] / "fleet.json").exists())
+
+    def test_collect_requires_a_worker_completion_record(self):
+        cases = {"empty": lambda result, _: result.clear()}
+        for field in ("id", "status", "exit_code", "deck_sha256"):
+            cases[f"no {field}"] = lambda result, _, field=field: result.pop(field)
+        # A recorded null is not satisfied by a report row lacking the field.
+        cases["null absent from row"] = lambda result, _: result.update(engine_version=None)
+        for name, edit in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(ValueError, "mismatched completion record"):
+                    self.collect_one(edit)
+                self.assert_no_receipt()
+
+    def test_collect_rejects_stdout_that_differs_from_the_worker_digest(self):
+        def replace(_, directory):
+            (directory / "stdout.bin").write_bytes(b"tcq_r = 9e-9\ntcq_f = 9e-9\n")
+        with self.assertRaisesRegex(ValueError, "worker's digest"):
+            self.collect_one(replace)
+        self.assert_no_receipt()
+
     def test_nominal_csv_selects_only_its_stage_corner_and_seed(self):
         (self.work / "negative_control.csv").write_text(
             "stage,corner,run\ndc,typical,mc1_seedA_run1\ndc,typical,mc1_seedA_run1\n")
@@ -189,6 +234,62 @@ class Transport(unittest.TestCase):
             stored.write_bytes(b"unrelated archive")
             with self.assertRaisesRegex(ValueError, "checksum"):
                 fleet_archive.restore(rid, self.work / "corrupt")
+
+
+class ControlRecordGrid(unittest.TestCase):
+    """The --control record's prose describes the grid actually run."""
+
+    def render(self, points):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            runner = repo / "sim/mc-cp-mismatch/testbench/run.sh"
+            runner.parent.mkdir(parents=True)
+            shutil.copyfile(BENCH / "run.sh", runner)
+            (runner.parent / "tb_mc_dff_ctq.sp").touch()
+            lib = repo / "sim/lib/simenv.sh"
+            lib.parent.mkdir()
+            # Production runner and heredoc; only tools and engine are stubbed.
+            lib.write_text((SIM / "lib/simenv.sh").read_text() + """
+simenv_require_tools() { :; }
+simenv_apply_omp_pin() { :; }
+simenv_record_id() { echo fixture; }
+simenv_git_state() { echo clean; }
+simenv_env_block() { :; }
+simenv_xschem_version() { :; }
+simenv_emit_control_evidence() { :; }
+simenv_control_md_rows() { :; }
+simenv_control_report() { :; }
+""")
+            netlist = repo / "design/netlist.sh"
+            netlist.parent.mkdir()
+            netlist.write_text('#!/bin/sh\ntouch "$3/dut.spice"\n')
+            netlist.chmod(0o755)
+            (repo / "design/netlist").mkdir()
+            (repo / "design/netlist/dff_tg_3v3.spice").touch()
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("MCCP_CORNER_POINTS", "SIM_FLEET_REPLAY")}
+            if points:
+                env["MCCP_CORNER_POINTS"] = points
+            proc = subprocess.run(["bash", str(runner), "--control"], text=True,
+                                  capture_output=True, check=False, timeout=30, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return (repo / "sim/mc-cp-mismatch/records/fixture.md").read_text()
+
+    def test_default_nominal_and_unmatched_grids(self):
+        for points, count, sample in [
+            (None, 21, "20260927-102154-d004d5b"),
+            ("typical 27 3.30", 1, "20260731-212614-640560e"),
+            ("ss 125 2.97", 1, None),
+        ]:
+            with self.subTest(points=points):
+                text = self.render(points)
+                self.assertIn(f"a {count}-point corner grid", text)
+                self.assertIn(f"this {count}-of-45 corner grid", text)
+                self.assertNotIn("3-of-45", text)
+                belongs = text.split("Sample campaign this control belongs to:")[1]
+                belongs = belongs.split("Sibling campaign")[0]
+                self.assertIn(f"{sample}.md" if sample else "(none", belongs)
+                self.assertEqual("point for\n  point" in text, sample is not None)
 
 
 class ReplayGuard(unittest.TestCase):
