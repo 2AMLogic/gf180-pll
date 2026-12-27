@@ -134,8 +134,11 @@ def compose(batch, units, jobs):
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
     for decks in by_corner.values():
+        # One thread per unit, as the predecessor records ran under run.sh's
+        # OMP pin. Without a pin, oversubscription is the suspected cause of
+        # fleet units running far slower than pinned local ones.
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800},
+                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)
@@ -186,11 +189,23 @@ def collect(batch, name, job_id, units):
             f"{job_id}: returned unit IDs differ from request")
     for tag in tags:
         record = load(out / tag / "unit.json")
-        row = returned[tag]
-        require(row == record["result"] and row["status"] == "pass"
-                and row["exit_code"] == 0 and row["deck_sha256"] == units[tag]["key"]["deck_sha256"],
+        result, row = record["result"], returned[tag]
+        # The attached report's row can carry fields the worker's own
+        # unit.json predates (the client adds them). The reverse is not
+        # allowed: the worker must have recorded a completion, and every
+        # field it recorded must be present in the row and agree.
+        require({"id", "status", "exit_code", "deck_sha256"} <= result.keys()
+                and all(field in row and row[field] == value for field, value in result.items())
+                and result["id"] == tag and result["status"] == "pass"
+                and result["exit_code"] == 0
+                and result["deck_sha256"] == units[tag]["key"]["deck_sha256"],
                 f"{tag}: unsuccessful or mismatched completion record")
         data = (out / tag / "stdout.bin").read_bytes()
+        # The receipt digests the bytes received here, so compare them with
+        # the worker's (or report's) own digest before that one is replaced.
+        digest = result.get("stdout_sha256", row.get("stdout_sha256"))
+        require(digest is None or digest == sha(data),
+                f"{tag}: stdout differs from the worker's digest")
         receipt = {"id": tag, "job_id": job_id, "key": record["key"],
                    "worker_environment": worker, "stdout_sha256": sha(data)}
         check_unit(tag, units[tag], receipt, data)

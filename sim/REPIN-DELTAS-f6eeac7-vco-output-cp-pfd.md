@@ -1251,6 +1251,118 @@ legacy campaign's records carry statistics tables over fresh draws —
 there is no per-row identity to grade. The tables below are the
 campaign-form equivalents, each carrying the command that produced it.
 
+### Attested re-run of the negative control (2026-12-27)
+
+The 2026-11-20 replicates lost their receipts because the job ledger was an
+untracked file and no artifact manifest was published. The 2026-12-27 session
+re-ran the negative-control grid through the same transport with every
+unit's receipt kept (`work/<tag>/fleet.json`: job id, worker environment
+stamp, stdout sha256), and fixed two transport defects it hit on the way:
+
+- `fleet_batch.collect` held each unit's attached report row against the
+  worker's own `unit.json` by equality. Since klayout-tools#10397 the
+  report row carries fields the worker record does not, so every collected
+  unit failed verification with the job, deck and worker unchanged. The
+  check now requires a worker completion record (unit id, status, exit
+  code, deck digest) with every recorded field present in the row and
+  agreeing, and the received stdout to match the worker's digest where one
+  is supplied (klayout-tools#11510). The 200 receipts below were collected
+  before those two requirements were added, and have not been re-collected
+  under them.
+- Fleet units ran far slower than the pinned local ones: a switching unit
+  measured 1238–1535 s on the fleet and a PFD unit 534–772 s, against
+  ~10 s and ~26 s recorded for this campaign under its own OMP pin, so each
+  20-unit corner job ran 17–28 minutes. Thread oversubscription is the
+  suspected cause, not an established one. Requests now set
+  `options.threads_per_worker: 1`, the documented pin for a deck list. The
+  one request submitted with it ran to the 3600 s whole-job ceiling with
+  51 of 220 units done. Its worker report shows `threads_per_worker` and
+  `ngspice_init` both `null`, but timeout recovery can report `null` for
+  both even when the worker applied the pin (klayout-tools#11552), so **the
+  effective thread count of that job is unknown**, and so is whether the
+  pin changes unit duration on the fleet.
+
+**Controls.** The issue's literal PDK-only probe, re-run on a dispatch
+worker under both simulators it has — `/usr/bin/ngspice` (ngspice-42) and
+the host pin `~/.local/bin/ngspice` (ngspice-47) — at `typical`/27 °C/3.30 V,
+seed 1, through the campaign's own `--one-*` entries (single-unit local
+runs) on the predecessor control's frozen DUT snapshots. The `--one-*`
+entries resolve `ngspice` on `PATH` (they exit before the pin that
+`SIM_NGSPICE_BIN` controls is applied), so the simulator is selected with
+`PATH` and read back from each unit's banner:
+
+```bash
+cd sim/mc-cp-mismatch
+P=netlist-snapshots/20260927-093235-b994116
+mkdir -p work; cp $P-cppfd.spice work/dut.spice; cp $P-dff.spice work/dut_dff.sp
+export SIM_CORNER=typical SIM_TEMP=27 SIM_VDD=3.30
+PATH=/usr/bin:$PATH testbench/run.sh --one-dc 1 /tmp/p42dc.csv          # and --one-sw/--one-pfd/--one-dff
+grep -h 'ngspice-' work/dc_typical_27c_3.30v_seed001/stdout.log         # ** ngspice-42 : ...
+PATH=$HOME/.local/bin:$PATH testbench/run.sh --one-dc 1 /tmp/p47dc.csv  # ditto, ngspice-47
+```
+
+| stage | ngspice-42 + `f6eeac7` (banner `ngspice-42`) | ngspice-47 + `f6eeac7` (banner `ngspice-47`) | predecessor control `20260927-093235` (ngspice-46 Linux + `c6d73a3`), `typical_27c_3.30v`, `mc1_seedA_run1` |
+|---|---|---|---|
+| dc | `MCDC_LO iup=5.33332E-06 idn=5.16066E-06`; MID and HI likewise | same | identical to both |
+| sw | `wskew` −1.50757E-10 | `wskew` −1.49573E-10 | `wskew` −1.49573E-10 (matches 47) |
+| pfd | `qnet` −1.93085E-15 | `qnet` −1.90962E-15 | `qnet` −1.90962E-15 (matches 47) |
+| dff | `tcq_r` 2.37496e-10, `tcq_f` 2.04972e-10 | same | identical to both |
+
+ngspice-47 on the re-pinned PDK reproduces the Linux-lineage predecessor
+**bit-for-bit on all four stages**, so the PDK re-pin is a no-op on these
+decks. ngspice-42 reproduces it on `dc` and `dff` and reads the same `sw`
+and `pfd` values as the 2026-11-20 controls above (0.8 % and 1.1 % off):
+with the PDK and decks held fixed, that residue follows the simulator
+build.
+The `pfd` row is the `dphi=0` unit, the point the control reads; its
+ngspice-47 value came from one `ngspice -b` of the same composed deck the
+ngspice-42 unit ran.
+
+**Fleet, attested.** The first ten control corners to complete (200 units,
+no thread count requested, one job per corner) were collected with a per-unit receipt, every
+one reading open_pdks `f6eeac7` at `stamp_scope: executed` and ngspice-47
+across ten jobs. Three of those corners — `typical`/27 °C/3.30 V,
+`ss`/125 °C/2.97 V and `ff`/−40 °C/3.63 V — are the predecessor control's
+whole grid, and their sixty collected logs reproduce the predecessor's
+committed ones exactly, as text, on every marker line — the three legs'
+structure included (`mc1_seedA_run1` ≡ `mc1_seedA_run2`, `mc1_seedB`
+differs, `mc0_seedA` ≡ `mc0_seedB`):
+
+```bash
+W=sim/mc-cp-mismatch/work; P=sim/mc-cp-mismatch/corners/20260927-093235-b994116
+for f in "$P"/ctl_*.log; do b=$(basename "$f" .log)
+  diff <(grep -E '^(MCDC|MCSW|MCPFD|tcq_)' "$f") \
+       <(grep -E '^(MCDC|MCSW|MCPFD|tcq_)' "$W/$b/ngspice.log"); done   # -> empty, 60 of 60
+```
+
+That is the **entire 3-corner overlap** the 2026-11-20 section compares,
+covering the re-pin, the 46→47 bump and the local→fleet move at once, on
+every stage's deterministic readout — now on receipts rather than on a
+session's report. The receipts live in the recording worktree's
+git-ignored `work/`, not in the tree, so unlike the tables below this
+comparison is re-runnable only where that scratch survives; it becomes a
+committed, manifest-backed claim when the control record is minted.
+
+**Capacity, recorded.** The batch fleet's 640-vCPU budget is shared, and
+on 2026-12-27 it held 17–46 waiting launches for most of the session: the
+first eleven of the control grid's 21 corner jobs took 70 minutes to admit
+under `--wait-for-capacity 600`, one was reclaimed by Spot mid-run, and
+each admitted job then ran 17–28 minutes. The remaining eleven
+corners were re-composed into one 220-unit request so the grid needed
+one admission rather than eleven; it was admitted at 17:19 UTC, ran to
+the fleet's 3600 s whole-job ceiling and was killed with 51 of 220 units
+done (`batch_job_timeout`). So **the control record is not minted**:
+`20260927-093235-b994116` remains current, the negative control stays
+owed under #826 with the two sample records, and every figure above is a
+control for the re-run that will supersede it, not a re-qualification.
+The 200 collected units are banked in the recording worktree with their
+receipts, where a later session on the same host reuses them through
+`run_batch.sh compose` — a cached unit is eligible only when its
+receipt, input digests and log agree. Twenty-unit corner jobs are the
+only form that fits under the ceiling at today's unit cost, so the grid
+needs eleven admissions; the next attempt is those per-corner requests,
+with the pin requested, on a quieter fleet.
+
 ### `20261120-024846-61c1dc6` vs `20260927-102154-d004d5b` (corner-combined)
 
 Every term's binding corner is unchanged; all four PASS in both records.
