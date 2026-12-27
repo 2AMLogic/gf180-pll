@@ -8,12 +8,12 @@ contains one JSON object, that the entry and its `SessionStart` hook are
 enabled, and that the command reaches the handoff hook from `.agents/`.
 Copy installs use the bridge and its sibling handoff script. Linked
 installs use the recorded channel's dispatcher to verify the bridge,
-handoff script, and minimum version. Check that `.claude/handoff.md` is
-gitignored.
+handoff script, and minimum version. Run the preflight at the checkout root
+so the helper can resolve the durable save path.
 
 ```bash
 (
-  git check-ignore -q .claude/handoff.md || exit 1
+  python3 -I .repo/read-handoff.py --path >/dev/null || exit 1
   # Select enabled entries explicitly because jq's // treats false as absent.
   AGY_CMDS="$(jq -sre '
     select(length == 1 and (.[0] | type == "object"))

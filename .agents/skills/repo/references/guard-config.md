@@ -45,7 +45,7 @@ See `hooks/repo/guard-destructive.sh` for the full stable interface (JSON I/O co
 
 ## Handoff-note hook (`session-start-handoff.sh`) details
 
-Startup emits a fixed notice. Run `python3 -I .repo/read-handoff.py` from the checkout root to read the local note. The reader checks the opened file and rejects symlinked note paths. It warns when the note is at least seven days old.
+Startup emits a fixed notice. Run `python3 -I .repo/read-handoff.py` from the checkout root to read the local note. New notes are saved in the common Git directory under a checkout-specific name. The reader also recognizes legacy `.claude/handoff.md` files and checks the opened file before reading. From a surviving checkout, use `--recover "/original/checkout/path"` to read a saved note after worktree removal. It warns when the note is at least seven days old.
 
 For sibling visibility, export `REPO_HANDOFF_SIBLING_ROOT=<dir of checkouts>`. When the local note is absent, the reader lists paths and ages for pending notes among the first 64 sibling directories.
 

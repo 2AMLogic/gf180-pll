@@ -7,7 +7,7 @@
 # .claude/settings.json under hooks.SessionStart (matchers "startup" and
 # "resume").
 #
-# WHY: /repo:handoff writes .claude/handoff.md and adds a pointer line to the
+# WHY: /repo:handoff saves a checkout-specific note and adds a pointer to the
 # agent's memory index. That makes the note findable, but nothing announces it,
 # and the command's one-shot contract ("read it, then delete it") means a note
 # that never gets absorbed lingers silently. handoff.md calls a stale note "a

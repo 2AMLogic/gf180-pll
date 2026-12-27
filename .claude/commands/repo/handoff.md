@@ -142,8 +142,8 @@ test -x .claude/skills/repo/hooks/session-start-handoff.sh
 #     3: expand ${CLAUDE_PROJECT_DIR} to the repo root, THEN test it.
 test -x "$D" && test -x "$(dirname "$(dirname "$D")")/skills/repo/hooks/session-start-handoff.sh"
 
-# 4. Is the note safe from being committed?
-git check-ignore -q .claude/handoff.md
+# 4. Can the helper resolve this checkout's durable save location?
+python3 -I .repo/read-handoff.py --path
 ```
 
 The rules that make those checks correct — each guards a branch, so keep its
@@ -184,9 +184,9 @@ sentence here even when compressing:
   `./install.sh` is the wrong repair: it only ever copies to
   `.claude/skills/repo/hooks/`, and 2b makes it defer on the wiring, so the
   dangling entry survives. Fix or delete the foreign entry by hand first.
-- **Check 4 auto-fixes** rather than blocks — adding the entry is the
-  archetypal safe fix and step 4 would have done it anyway. Say that it was
-  added. Under `--dry-run`, report it and add nothing.
+- **Check 4** prints a path in the repository's common Git directory. Run it
+  from the checkout root. If a legacy `.claude/handoff.md` is still pending,
+  read and consume it before reset. Keep it out of commits.
 - **Check 1b picks the checks by mode.** `"mode": "linked"` in
   `.repo/install-metadata.json` is a linked consumer: run 2L and 3L and skip
   2a, 2b and the first line of 3. A linked consumer has no
@@ -277,7 +277,7 @@ Three advisories that never block:
   hook that predates a fix still runs and still announces the note, so mention
   `/repo:update-tools` as a follow-up if the version matters and move on.
 - Under `--dry-run`, run every check for real and report the verdict, but
-  apply no repair, not even the gitignore one: that flag writes nothing.
+  leave repairs for a live run.
 
 ### 1. File follow-ups first (see [[followups]])
 
@@ -321,37 +321,40 @@ suggest `/compact` instead), or **unknown** (say so plainly — do not guess).
 Written last because it must record what followups actually filed and what
 reset actually did — any earlier and it is speculative.
 
-**Where it lives (both halves required):**
+**Save from the checkout root.** Replace the placeholder with the complete
+note. Choose a delimiter that does not appear on a line of its own in the note.
 
-1. `.claude/handoff.md` in this repo — repo-scoped and discoverable. Ensure
-   it is gitignored (step 0 already checked this; add a `.claude/handoff.md`
-   entry if not already covered) — the note is session state, never a commit.
-2. **Claude Code only:** a pointer in the agent's auto-memory index
-   (`MEMORY.md` in the memory directory, when one exists): a single line —
-   `- Handoff note at .claude/handoff.md — READ FIRST, then delete note + this line.`
-   The memory index is read automatically at session start, but it arrives as
-   passive background context, not an instruction — so the pointer is a
-   *best-effort backup*, not a guarantee the note is read (a live handoff has
-   been observed to slip past it). The mechanism that actively announces the
-   note is the `session-start-handoff.sh` **SessionStart hook** — whose
-   presence and wiring step 0 has already verified rather than assumed —
-   which announces a pending note on startup and resume. Run
-   `python3 -I .repo/read-handoff.py` from the checkout root to read it as
-   repository data.
+```bash
+python3 -I .repo/read-handoff.py --save <<'HANDOFF'
+<complete handoff note>
+HANDOFF
+```
 
-**Both halves are repo-scoped, and that is the point** — a note belongs to the
-repo it was written in, and is invisible from any other one. The cost is that
-"no note in this repo" and "no note anywhere" look identical at session start,
-which has already lost a real handoff (a note in a sibling checkout, found only
-after minutes of searching). The optional remedy is an environment variable read
-by the same hook:
+Proceed to restart after the save succeeds. Include the absolute recovery path
+it prints in step 5.
+
+The helper stores the note in the repository's common Git directory, keyed by
+the checkout's physical path (`pwd -P`). A pending save at that path must be
+read and consumed before another save can replace it. After worktree removal,
+read the note from another checkout of this repository with
+`python3 -I .repo/read-handoff.py --recover "/original/checkout/path"`.
+
+**Claude Code only:** when an auto-memory index (`MEMORY.md`) exists, add a
+pointer to the printed recovery path. The SessionStart hook announces a
+pending handoff on startup and resume. From the checkout root,
+`python3 -I .repo/read-handoff.py` reads the note as repository data.
+
+**Finding a handoff.** The reader selects the current checkout's saved note,
+then falls back to a legacy `.claude/handoff.md`. To discover pending notes
+in sibling checkouts, set:
 
 ```bash
 export REPO_HANDOFF_SIBLING_ROOT="$HOME/GitHub"   # where your checkouts live
 ```
 
 When the variable is set and the current repo has no pending note, the hook
-announces pending sibling handoffs. The reader lists their paths and ages.
+announces pending sibling handoffs. The reader lists their checkout paths,
+note paths and ages.
 Start a session in the corresponding checkout to read its note. The scan
 checks up to 64 sibling directories.
 
@@ -375,9 +378,9 @@ note short enough to be read.
 is worse than none, because the next session builds on it.
 
 **One-shot contract:** the note describes a single moment. The next session
-reads it, absorbs it, then deletes both the note and the memory pointer —
-promoting anything durable into real memory files or issues. A stale handoff
-lying around is a trap of its own.
+reads it, absorbs it, then deletes the file identified on the reader's
+standard error and its memory pointer. Promote durable items into memory
+or issues.
 
 Under `--dry-run`, print the note to the conversation instead of writing it.
 

@@ -38,35 +38,53 @@ class ScratchRepo(unittest.TestCase):
         self.root = Path(temporary.name)
         self.repo = self.root / "checkout"
         self.repo.mkdir()
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "LOOM_"))}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
                         GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid")
-        self.env.pop("LOOM_ROLE", None)
         self.env.pop("REPO_HANDOFF_SIBLING_ROOT", None)
         self.run_command(["git", "init", "-q", "-b", "main"])
 
-    def run_command(self, args, *, check=True, **kwargs):
-        return subprocess.run(args, cwd=self.repo, env=self.env, capture_output=True,
+    def run_command(self, args, *, cwd=None, check=True, **kwargs):
+        return subprocess.run(args, cwd=cwd or self.repo, env=self.env, capture_output=True,
                               text=True, timeout=15, check=check, **kwargs)
 
 
-class WorktreePruningTests(ScratchRepo):
-    def test_prune_keeps_pending_handoff_then_removes_clean_worktree(self):
-        shutil.copy(TOOLS.parent / ".gitignore", self.repo)
-        self.run_command(["git", "add", ".gitignore"])
-        self.run_command(["git", "commit", "-qm", "Use the repository ignore rules"])
+RUNTIME_DOCS = {
+    "claude": ".claude/commands/repo/{}.md",
+    "codex": ".agents/skills/repo-{}/SKILL.md",
+}
 
-        for runtime, doc in (
-            ("claude", ".claude/commands/repo/branches.md"),
-            ("codex", ".agents/skills/repo-branches/SKILL.md"),
-        ):
+
+def command_block(runtime, command, needle):
+    doc = TOOLS.parent / RUNTIME_DOCS[runtime].format(command)
+    blocks = re.findall(r"^```bash\n(.*?)^```$", doc.read_text(), re.MULTILINE | re.DOTALL)
+    block, = (block for block in blocks if needle in block)
+    return block
+
+
+class WorktreePruningTests(ScratchRepo):
+    def setUp(self):
+        super().setUp()
+        shutil.copy(TOOLS.parent / ".gitignore", self.repo)
+        (self.repo / ".repo").mkdir()
+        shutil.copy(TOOLS / "read-handoff.py", self.repo / ".repo")
+        self.run_command(["git", "add", ".gitignore", ".repo/read-handoff.py"])
+        self.run_command(["git", "commit", "-qm", "Install the handoff helper and ignore rules"])
+
+    def add_worktree(self, path, branch):
+        self.run_command(["git", "worktree", "add", "-qb", branch, str(path)])
+        return path
+
+    def test_prune_keeps_pending_handoff_then_removes_clean_worktree(self):
+        # Older worktrees can still ignore the legacy file.
+        with (self.repo / ".gitignore").open("a") as rules:
+            rules.write(".claude/handoff.md\n")
+        self.run_command(["git", "commit", "-qam", "Use the old handoff ignore rule"])
+        for runtime in RUNTIME_DOCS:
             with self.subTest(runtime=runtime):
-                blocks = re.findall(r"^```bash\n(.*?)^```$", (TOOLS.parent / doc).read_text(),
-                                    re.MULTILINE | re.DOTALL)
-                prune, = (block for block in blocks if "git worktree remove " in block)
-                worktree = self.root / f"{runtime} worktree"
-                self.run_command(["git", "worktree", "add", "-qb", runtime, str(worktree)])
+                prune = command_block(runtime, "branches", "git worktree remove ")
+                worktree = self.add_worktree(self.root / f"{runtime} worktree", runtime)
                 self.env["wt"] = str(worktree)
                 note = worktree / ".claude/handoff.md"
                 note.parent.mkdir()
@@ -84,6 +102,67 @@ class WorktreePruningTests(ScratchRepo):
                 self.assertFalse(worktree.exists())
                 self.assertNotIn(str(worktree), self.run_command(["git", "worktree", "list"]).stdout)
                 self.run_command(["git", "show-ref", "--verify", f"refs/heads/{runtime}"])
+
+    def test_save_after_prune_check_survives_removal(self):
+        expected_notes = {}
+        for runtime in RUNTIME_DOCS:
+            with self.subTest(runtime=runtime):
+                # Two same-named checkouts in different directories share a Git store.
+                parent = self.root / runtime
+                parent.mkdir()
+                worktree = self.add_worktree(parent / "linked checkout", runtime)
+                self.env["wt"] = str(worktree)
+                contents = f"{runtime} handoff with literal $HOME and quotes ' \""
+                save = command_block(runtime, "handoff", "read-handoff.py --save")
+                self.env["save"] = save.replace("<complete handoff note>", contents)
+                # Start a real writer after the command has decided to remove
+                # the tree and just before Git performs the removal.
+                interleave = """git() {
+                    if [[ $1 == worktree && $2 == remove ]]; then
+                        (cd -- "$wt" && bash -ec "$save") || return 1
+                    fi
+                    command git "$@"
+                }
+"""
+                prune = command_block(runtime, "branches", "git worktree remove ")
+                result = self.run_command(["bash", "-c", interleave + prune])
+                self.assertFalse(worktree.exists())
+                saved = Path(result.stdout.rstrip("\n"))
+                self.assertEqual(saved.read_bytes(), (contents + "\n").encode())
+                self.assertEqual(self.run_command(READER + ["--status"]).stdout, "")
+                expected_notes[worktree] = contents + "\n"
+                self.run_command(["git", "show-ref", "--verify", f"refs/heads/{runtime}"])
+
+        for removed, contents in expected_notes.items():
+            recovered = self.run_command(READER + ["--recover", str(removed)])
+            self.assertEqual(recovered.stdout, contents)
+
+    @unittest.skipUnless(shutil.which("loom-daemon") or shutil.which("loom-tools"),
+                         "Loom worktree remover is not installed")
+    def test_loom_remove_preserves_legacy_and_saved_handoffs(self):
+        scripts = self.repo / ".loom/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy(TOOLS.parent / ".loom/scripts/worktree.sh", scripts)
+        shutil.copytree(TOOLS.parent / ".loom/scripts/lib", scripts / "lib")
+        worktree = self.add_worktree(self.repo / ".loom/worktrees/issue-17", "feature/issue-17")
+        (worktree / ".loom-managed").touch()
+        legacy = worktree / ".claude/handoff.md"
+        legacy.parent.mkdir()
+        legacy.write_text("old handoff\n")
+        remove = [scripts / "worktree.sh", "remove", "17", "--keep-branch", "--json"]
+
+        refused = self.run_command(remove, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertFalse(json.loads(refused.stdout)["removed"])
+        self.assertEqual(self.run_command(READER, cwd=worktree).stdout, "old handoff\n")
+        legacy.unlink()
+
+        self.run_command(READER + ["--save"], input="new handoff\n", cwd=worktree)
+        result = self.run_command(remove)
+        self.assertTrue(json.loads(result.stdout)["removed"])
+        self.assertFalse(worktree.exists())
+        recovered = self.run_command(READER + ["--recover", str(worktree)])
+        self.assertEqual(recovered.stdout, "new handoff\n")
 
 
 class HandoffTests(ScratchRepo):
@@ -153,9 +232,26 @@ class HandoffTests(ScratchRepo):
         self.run_command(["git", "init", "-q", str(other)])
         self.assertEqual([self.hook(cwd=other), self.hook(bridge=True, cwd=other)], [{}, {}])
 
-    def test_repository_ignores_the_handoff_note(self):
+    def test_legacy_handoff_is_visible_to_git_cleanup(self):
         shutil.copy(TOOLS.parent / ".gitignore", self.repo)
-        self.run_command(["git", "check-ignore", "-q", ".claude/handoff.md"])
+        self.note.write_text("legacy note\n")
+        status = self.run_command(["git", "status", "--porcelain", "--", ".claude/handoff.md"])
+        self.assertEqual(status.stdout, "?? .claude/handoff.md\n")
+
+    def test_saved_note_is_private_announced_and_never_overwritten(self):
+        contents = "pending work\n"
+        saved = Path(self.run_command(READER + ["--save"], input=contents).stdout.rstrip("\n"))
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.run_command(READER + ["--path"]).stdout, f"{saved}\n")
+        self.assertFalse(self.note.exists())
+        self.assertIn("injectSteps", self.hook(bridge=True))
+        for notice in (self.hook(), self.hook(bridge=True)):
+            self.assertNotIn(contents.strip(), json.dumps(notice))
+        self.assertEqual(self.run_command(READER).stdout, contents)
+        second = self.run_command(READER + ["--save"], input="later work\n", check=False)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertEqual(saved.read_text(), contents)
+        self.assertEqual(list(saved.parent.iterdir()), [saved])
 
     def test_fifo_and_absent_note_are_silent(self):
         self.assertEqual(self.hook(bridge=True), {})
@@ -172,7 +268,18 @@ class HandoffTests(ScratchRepo):
         self.assertNotIn("another checkout", notice)
         self.assertNotIn("sibling note body", notice)
         self.assertEqual(json.loads(self.run_command(READER).stdout),
-                         {"path": str(sibling), "age_hours": 0})
+                         {"checkout": str(sibling.parent.parent), "path": str(sibling), "age_hours": 0})
+        # After an upgrade, a sibling's note lives outside its checkout.
+        checkout = sibling.parent.parent
+        self.run_command(["git", "init", "-q", "-b", "main", str(checkout)])
+        helper = [sys.executable, "-I", TOOLS / "read-handoff.py"]
+        saved = self.run_command(helper + ["--save"], cwd=checkout, input="new sibling note\n")
+        self.assertEqual(json.loads(self.run_command(READER).stdout),
+                         {"checkout": str(checkout), "path": saved.stdout.strip(), "age_hours": 0})
+        self.env["GIT_DIR"] = str(checkout / ".git")
+        cross_repo = self.run_command(READER + ["--recover", str(checkout)], check=False)
+        self.assertNotEqual(cross_repo.returncode, 0)
+        self.assertEqual(cross_repo.stdout, "")
 
 
 if __name__ == "__main__":

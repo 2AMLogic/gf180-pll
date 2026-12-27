@@ -396,9 +396,9 @@ already turned it into a zero count, which is not 5c.
 
 For each idle worktree confirmed for removal, set `wt` to its absolute path
 from the inventory.
-A pending `.claude/handoff.md` is unique local work even when the ignore rule
-makes Git report a clean tree. Check the handoff path in that worktree before
-removal. An unreadable status or handoff path is UNKNOWN / KEEP. Include the
+New handoffs survive removal in the common Git directory. Check for a
+legacy `.claude/handoff.md` as well, including in worktrees with older
+ignore rules. An unreadable status or handoff path is UNKNOWN / KEEP. Include the
 reason for each retained worktree in the report.
 
 ```bash
