@@ -92,7 +92,8 @@ class Transport(unittest.TestCase):
             (out / tag).mkdir(parents=True, exist_ok=True)
             (out / tag / "stdout.bin").write_text("tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n")
             fleet.save(out / tag / "unit.json", {"key": key, "result": row})
-            return json.dumps({"backend": "batch", "status": "pass", "units": [row],
+            # klt's attached report carries a field the worker's unit.json lacks.
+            return json.dumps({"backend": "batch", "status": "pass", "units": [dict(row, output_sha256={})],
                                "environment": {"remote": {"job_id": job, "worker_environment": self.worker}}})
         with patch.object(subprocess, "check_output", side_effect=attach):
             fleet.main("collect", self.batch)
@@ -124,6 +125,26 @@ class Transport(unittest.TestCase):
             (root / "dut_dff.spice").write_text("different DUT")
         with self.assertRaisesRegex(ValueError, "deck/DUT"):
             fleet.cached(self.work, self.tags[1], fleet.expected_units(self.batch)[self.tags[1]])
+
+    def test_collect_rejects_a_report_row_that_contradicts_the_worker_record(self):
+        fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        fleet.save(self.batch / "accepted.json", dict(zip(names, ["job-1", "job-2"])))
+        def attach(cmd):
+            out = Path(cmd[cmd.index("-o") + 1])
+            tag = fleet.load(Path(cmd[2]))["decks"][0]["id"]
+            key = self.units[tag]["key"]
+            row = {"id": tag, "deck_sha256": key["deck_sha256"], "status": "pass", "exit_code": 0,
+                   "duration_s": 10.5}
+            (out / tag).mkdir(parents=True, exist_ok=True)
+            (out / tag / "stdout.bin").write_text("tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n")
+            fleet.save(out / tag / "unit.json", {"key": key, "result": dict(row, duration_s=99.0)})
+            return json.dumps({"backend": "batch", "status": "pass", "units": [row],
+                               "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
+        with patch.object(subprocess, "check_output", side_effect=attach):
+            with self.assertRaisesRegex(ValueError, "mismatched completion record"):
+                fleet.main("collect", self.batch)
+        self.assertFalse((self.work / self.tags[0] / "fleet.json").exists())
 
     def test_nominal_csv_selects_only_its_stage_corner_and_seed(self):
         (self.work / "negative_control.csv").write_text(

@@ -187,8 +187,12 @@ def collect(batch, name, job_id, units):
     for tag in tags:
         record = load(out / tag / "unit.json")
         row = returned[tag]
-        require(row == record["result"] and row["status"] == "pass"
-                and row["exit_code"] == 0 and row["deck_sha256"] == units[tag]["key"]["deck_sha256"],
+        # The attached report's row can carry fields the worker's own
+        # unit.json predates (the client adds them); every field the worker
+        # recorded must still agree with the row.
+        require(all(row.get(field) == value for field, value in record["result"].items())
+                and row["status"] == "pass" and row["exit_code"] == 0
+                and row["deck_sha256"] == units[tag]["key"]["deck_sha256"],
                 f"{tag}: unsuccessful or mismatched completion record")
         data = (out / tag / "stdout.bin").read_bytes()
         receipt = {"id": tag, "job_id": job_id, "key": record["key"],

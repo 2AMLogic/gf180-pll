@@ -1402,7 +1402,7 @@ if [ "${1:-}" = "--control" ]; then
   (#602). It reports no mismatch statistic and moves no budget verdict: every
   number this campaign checks against \`design/README.md\`'s "Up/down mismatch
   budget" table stays where
-  \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` left it. What
+  \`sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md\` left it. What
   changes is that the validity leg underneath those numbers can now be
   re-derived by a reader from \`negative_control.csv\`
   (\`./run.sh --recheck-control ${RID}\`, no simulator required) rather than
@@ -1440,24 +1440,26 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     \`sw_stat_mismatch = 0\` (design.ngspice's default) -- comparing the two
     is the measurement. \`sw_stat_global\` stays 0 throughout, with
     \`.option rndseed\` set per run")
-- **Corner matrix run**: the same 3-point subset of \`sim/README.md\`'s
-  45-point default grid this campaign's sample records use --
-  \`typical\`/27C/3.30V (-> \`.lib\` section \`typical\`), \`ss\`/125C/2.97V
-  (-> \`ss\`), \`ff\`/-40C/3.63V (-> \`ff\`). **Axes not swept**: \`fs\`/\`sf\`
-  MOS corners, the two off-diagonal ss/ff x temp/supply crossings and the
-  intermediate temperature/supply grid points are not visited; passive corner
-  sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
+- **Corner matrix run**: the campaign's ${NUM_CORNERS}-point corner grid, the
+  same \`CORNER_POINTS\` array the sample records draw at, listed exactly as
+  \`run.sh\` holds it so this field cannot drift from what ran:
+
+${CORNER_LIST_MD}
+  Passive corner sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
   \`nfet_03v3\`/\`pfet_03v3\` only.
   **Justification** (sim/README.md's "Default corner matrix" rule requires one
   for any subset): a negative control's job is to validate the sample
   campaign it belongs to, so its grid is that campaign's grid, point for
   point -- a control at corners the samples never visited would validate
   nothing, and one at fewer would leave a sampled corner unvalidated. The
-  3-point subset's own justification (wall clock on a shared host) is
+  grid's own justification (which points, and why not all 45) is
   \`run.sh\`'s header comment and the sample records' Corner-matrix field,
-  unchanged by this record; extending it is #597's scope, not this record's.
-  Note the control covers a STRICTLY WIDER set than the prose it replaces,
-  which checked one corner (\`ff_-40c_3.63v\`) and one stage (\`dc\`).
+  unchanged by this record. The default grid is #597's: nominal plus every
+  vertex of the process x temperature x supply box. \`MCCP_CORNER_POINTS\`
+  narrows a run to the points of an earlier, narrower sample record; the
+  list above is what this record ran.
+  Note the control covers a STRICTLY WIDER set than the prose it replaced
+  (#602), which checked one corner (\`ff_-40c_3.63v\`) and one stage (\`dc\`).
 - **Methodology / criteria / limitations**:
   - **Five runs per (stage, corner)**, three legs derived from them. See
     \`sim/lib/simenv.sh\`'s "Monte Carlo negative control" section for the
@@ -1524,10 +1526,10 @@ ${CONTROL_ROWS}
   - Raw logs and CSVs: \`${EVIDENCE_LINK}\`
   - Extracted metrics: \`negative_control.csv\`
   - Sample campaign this control belongs to:
-    \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\`
+    \`sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md\`
   - Sibling campaign's own control (same three legs, same schema):
     \`sim/vco-tuning-range/records/\`
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #602)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#602})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
   echo "mc-cp-mismatch: wrote ${RECORD}"
