@@ -15,11 +15,14 @@ with a pad on each metal in between. That point has to satisfy, all at once:
 * every via keeps :data:`route.VIA_CLEAR_UM` from every via already on its
   layer, the block's and the top level's;
 * nothing comes within :data:`route.FUSETOP_KEEPOUT_UM` of a MIM top plate --
-  a Via2 inside ``FuseTop`` would land on the capacitor's top plate, and the
-  loop filter's limitations (variant-D ``MIMTM.3``) are carried forward, not
-  edited around;
+  a via inside ``FuseTop`` would land on the capacitor's top plate;
+* the Metal4 pad and the Via4 above it clear every other-net Metal4 and Via4
+  the block itself draws (the loop filter's option-B MIM is between Metal4 and
+  Metal5, DR-042), and the pad either overlaps or keeps its clearance from the
+  port net's own Metal4, like the pads below it;
 * the Metal5 column the wire then needs, from the point to its channel or to
-  the chip edge, does not cross a column another net has already reserved.
+  the chip edge, neither crosses a column another net has already reserved
+  nor comes within :data:`route.TOP_CLEAR_UM` of any Metal5 the block draws.
 
 :func:`find` searches the port net's own shapes for such a point, nearest to
 a caller-given preference first, and raises :class:`NoAccess` if there is
@@ -44,6 +47,10 @@ LANDING_PENALTY_UM = {"metal3": 0.0, "metal2": 3.0, "metal1": 8.0}
 
 class NoAccess(RuntimeError):
     pass
+
+
+#: the block layers a stack or column can collide with, read per placed block
+BLOCK_LAYERS = ("metal1", "metal2", "metal3", "metal4", "metal5", "via1", "via2", "via3", "via4", "fusetop")
 
 
 @dataclass
@@ -72,7 +79,7 @@ class BlockView:
             if net is None:
                 raise NoAccess(f"{self.name}.{port}: label at ({lab.x}, {lab.y}) on {lab.layer} lands on no shape")
             self._port_cache[port] = {
-                m: self.ex.shapes(net, m).transformed(self.trans) for m in ("metal1", "metal2", "metal3")
+                m: self.ex.shapes(net, m).transformed(self.trans) for m in R.METALS
             }
         return self._port_cache[port]
 
@@ -81,7 +88,7 @@ def make_view(name: str, layout, cell, trans) -> BlockView:
     _db = db()
     ex = X.extract_layout(layout, cell)
     layers = {}
-    for lname in ("metal1", "metal2", "metal3", "via1", "via2", "fusetop"):
+    for lname in BLOCK_LAYERS:
         idx = layout.find_layer(*X.LAYER[lname])
         r = _db.Region() if idx is None else _db.Region(cell.begin_shapes_rec(idx))
         r.merge()
@@ -178,9 +185,12 @@ def find(
     land = R.um(R.LAND_ENC_UM)
     clear = R.um(R.METAL_CLEAR_UM)
     vclear = R.um(R.VIA_CLEAR_UM)
-    others = {m: view.layers[m] - regs[m] for m in ("metal1", "metal2", "metal3")}
+    others = {m: view.layers[m] - regs[m] for m in R.METALS}
     cw = R.um(column_width_um)
     _db = db()
+    block_m5 = view.layers["metal5"]
+    if not block_m5.is_empty():
+        block_m5 = block_m5.sized(R.um(R.TOP_CLEAR_UM))
 
     candidates = []
     for landing in LANDING_ORDER:
@@ -244,7 +254,17 @@ def find(
                 break
         if not ok:
             continue
+        if _touches(view.layers["via4"], _db.Box(x - half, y - half, x + half, y + half).enlarged(vclear, vclear)):
+            reject("via4 near a block via")
+            continue
         m4 = R.pad_box(x, y, n_via).enlarged(max(0, cw // 2 - R.pad_box(x, y, n_via).width() // 2), max(0, cw // 2 - R.pad_box(x, y, n_via).height() // 2))
+        grown4 = m4.enlarged(clear, clear)
+        if _touches(others["metal4"], grown4):
+            reject("metal4 pad near another net")
+            continue
+        if _touches(regs["metal4"], grown4) and not _touches(regs["metal4"], m4):
+            reject("metal4 pad near-miss on its own net")
+            continue
         if board.conflicts("metal4", m4, key):
             reject("metal4 pad conflict")
             continue
@@ -252,6 +272,11 @@ def find(
         col = R.Column(key, x, y0, y1, cw)
         if _touches(keepout, col.box()):
             reject("column crosses MIM keep-out")
+            continue
+        tc = R.um(R.TOP_CLEAR_UM)
+        cb = col.box(tc)
+        if _touches(block_m5, _db.Box(cb.left, cb.bottom - tc, cb.right, cb.top + tc)):
+            reject("column near a block Metal5 shape")
             continue
         if any(R.columns_conflict(col, c) for c in columns):
             reject("column conflict")

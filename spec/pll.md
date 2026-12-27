@@ -1196,8 +1196,9 @@ size (`sim/devchar-passives/records/20261204-080655-79cf7a7.md`): `C2_B / C2_A` 
 passive points and three biases, and no excess voltage coefficient. The latter is an identity of the
 model cards, neither of which applies a bias dependence, not a measured property of either device.
 No number has been edited for option B. DR-042 is ratified (2026-12-24, PR #1201), by the two reviewer
-keys and not by an operator approval. The row names the schematic device: the assembled `pll_top` layout
-and its committed GDS still carry the option-A C2 (DR-042 Consequences), and ratification is not signoff.
+keys and not by an operator approval. The row names the schematic device, which the assembled `pll_top`
+layout and its committed GDS have carried since the 2026-12-27 re-assembly (#753; the option-A GDS that
+preceded them is history in DR-042 Consequences), and ratification is not signoff.
 
 `C1/C2 ≈ 60`, **not** DR-001's placeholder `C1/C2 = 10`, which does not clear
 45° of phase margin at the top of the reference range (DR-006 Decision 2).

@@ -902,6 +902,16 @@ OFF_PIN_DISCLOSED = {
         "VCTRL landing control rerun on hashed input with KLayout 0.30.12 (issue #753)",
     "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/replay/lvs.stdout.log":
         "plate-short control rerun on hashed input with KLayout 0.30.12 (issue #753)",
+    # The option-B pll_top re-assembly's stock variant-D DRC/LVS record (issue
+    # #753, DR-042 Consequences): the top level's first 0-violation DRC and
+    # first LVS match. Same engine situation as the loop-filter record above
+    # (no 0.28.16 binary on the capturing host; apt and the KLayout GitHub
+    # releases carry none), so 0.30.12, not reproduced on the pin, and not
+    # citable as T1 item 3/4 evidence until it is (DR-042 Decision 5).
+    "pll-top-layout/optionB-20261227/drc-variant-D/drc.stdout.log":
+        "stock variant-D DRC of the option-B pll_top (issue #753); KLayout 0.30.12, no 0.28.16 binary on the capturing host, not reproduced on the pin",
+    "pll-top-layout/optionB-20261227/lvs-variant-D/lvs.stdout.log":
+        "stock variant-D LVS of the option-B pll_top against its composed flat reference (issue #753); KLayout 0.30.12, no 0.28.16 binary on the capturing host, not reproduced on the pin",
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts
@@ -913,6 +923,13 @@ OFF_PIN_TOPCELL_DISCLOSED = {
     "cp_leg_n": "leaf-cell generator proof, not a block verdict or its warrant",
     "cp_leg_p": "leaf-cell generator proof, not a block verdict or its warrant",
     "inv_tb": "DRC/LVS harness bring-up proof (not a PLL block), incl. its fault controls",
+    # The assembled top level (issue #753). Its DRC-clean and LVS-match verdicts
+    # exist only as the 0.30.12 logs disclosed above; the pin binary is
+    # unobtainable on every capturing host. The four sub-blocks it assembles
+    # each keep their own on-pin verdicts. The exemption records that the top
+    # level's verdicts are not graded on the pin -- it does not make them T1
+    # item 3/4 evidence (DR-042 Decision 5: not citable until reproduced).
+    "pll_top": "assembled top level; its only DRC-clean/LVS-match logs are 0.30.12 (pll-top-layout/optionB-20261227/), no 0.28.16 binary on the capturing host",
 }
 
 DRC_CLEAN = "Klayout DRC run is clean."

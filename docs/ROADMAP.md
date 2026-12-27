@@ -45,12 +45,13 @@ This page says what comes next and why. It does not restate status: the machine 
   (PR #1204) run from batch manifests. `output-range` ran its full 90-row grid there: 83/90
   measured, NO-GO against the proposed tolerances (#878 closed on 2026-12-06).
 - **Layout.** All four sub-blocks are drawn, DRC-clean and LVS-matched on the foundry decks
-  (generated table in `layout/STATUS.md`). The assembled `pll_top` GDS is committed with one
-  inherited DRC violation (`MIMTM.3` on the option-A C2), no top-level LVS on `main`, and
-  0.4078 mm² against the ratified 0.30 mm² area row (DR-041). The option-B loop filter that
-  removes `MIMTM.3` is drawn and checked on its own
-  ([`PROOF.md`](../layout/evidence/loop-filter-optionB-variantD/PROOF.md): DRC-clean,
-  LVS-matched, on a KLayout newer than the repository pin) but is not yet assembled into `pll_top`.
+  (generated table in `layout/STATUS.md`). The assembled `pll_top` GDS is committed —
+  since 2026-12-27 with the option-B loop filter (#753) — and on the stock variant-D decks
+  it is DRC-clean (the `MIMTM.3` the option-A C2 carried is gone) and LVS-matched against a
+  composed flat reference
+  ([`PROOF.md`](../layout/evidence/pll-top-layout/optionB-20261227/PROOF.md)), both on a
+  KLayout (0.30.12) newer than the repository pin and not reproduced on it; and it measures
+  0.4078 mm² against the ratified 0.30 mm² area row (DR-041).
 - **PDK pin.** The repo is on open_pdks `f6eeac7` (#789). Re-qualifying the cited records (#790)
   is done for device characterization (#825) and lock-detector/divider (#827); the ledgers
   `sim/REPIN-DELTAS-f6eeac7-*.md` list what is still owed under #826 and #828.
@@ -62,8 +63,8 @@ This page says what comes next and why. It does not restate status: the machine 
 |---|---|---|
 | 1 Design sources | met | — |
 | 2 Layout | met | pins the committed GDS by content hash; a GDS change (the option-B reassembly) re-stales this row until re-attested |
-| 3 DRC clean | unmet | block-level clean report on the foundry deck; `MIMTM.3` (#753, then #149) |
-| 4 LVS clean | unmet | no `pll_top` LVS record on `main` (PR #981, #987, #149) |
+| 3 DRC clean | unmet | block-level clean report on the foundry deck; the option-B `pll_top` is clean only on KLayout 0.30.12 (#149, #753) |
+| 4 LVS clean | unmet | the option-B `pll_top` matches only on KLayout 0.30.12 (#987, #149, #753) |
 | 5 Corner verification vs ratified spec | unmet | digital: `partial_coverage` — three cited `klt sim` artifacts grade met (#1083, #1090); the lock-detector row is unratified. Analog: `no_evidence`, no campaign cited as a `klt sim` envelope |
 | 6 Monte Carlo evidence | unmet (digital: N/A) | analog `undersized_sample`: n < 183 per corner on the four budget terms (#1092) |
 | 7 Post-layout verification | unmet | needs a clean block layout to extract (#18) |
@@ -80,10 +81,12 @@ This page says what comes next and why. It does not restate status: the machine 
    of 2026-12-19 accepted the off-pin (KLayout 0.30.12) physical-verification run as recorded and
    returned DR-042 for ratification; DR-042 was ratified on 2026-12-24 by the two reviewer keys
    (PR #1201, merged as `dce6541f`, with no operator sign-off). Ratification decided the device
-   and is not signoff: the assembled `pll_top` still holds the option-A filter, post-layout
-   equivalence is unmeasured, and the DRC/LVS verdicts are still off the KLayout pin. What is
-   left is the option-B `pll_top` reassembly with formal DRC and LVS (#149, #987) and post-layout
-   equivalence (#18), and each needs its own scoped authorization, as #753's hold note asks.
+   and is not signoff: post-layout equivalence is unmeasured, and the DRC/LVS
+   verdicts are still off the KLayout pin. The option-B `pll_top` reassembly
+   with its DRC and LVS run landed on 2026-12-27 (#753, under the operator's
+   2026-12-24 ruling); what is left is its on-pin reproduction (#149, #987)
+   and post-layout equivalence (#18), which needs its own scoped authorization
+   with a cost cap, as the 2026-12-24 ruling says.
    *Done when* the formal DRC and LVS reports are committed and post-layout equivalence is
    recorded. Everything in layout signoff waits on that authorization.
 2. **Finish re-qualification under `f6eeac7` (#826, #828).** Owed per the ledgers: under #826 the
