@@ -192,7 +192,7 @@ class Transport(unittest.TestCase):
         name, = fleet.load(self.batch / "requests.json")["requests"]
         request = fleet.load(self.batch / name)
         self.assertEqual([d["id"] for d in request["decks"]], self.tags)
-        self.assertEqual(request["options"], {"timeout_s": 1800, "threads_per_worker": 1})
+        self.assertEqual(request["options"], {"timeout_s": 1800})
         self.assertEqual(request["batch"]["capacity_wait_s"], 600)
         fleet.save(self.batch / "accepted.json", {name: "job-1"})
         with patch.object(subprocess, "check_output", side_effect=self.attach):

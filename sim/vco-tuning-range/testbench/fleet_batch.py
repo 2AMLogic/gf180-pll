@@ -171,8 +171,12 @@ def compose(batch, units, jobs):
         # One thread per unit, as the predecessor records ran under run.sh's
         # OMP pin. Without a pin, oversubscription is the suspected cause of
         # fleet units running far slower than pinned local ones.
+        # The thread pin travels inside each deck (run_batch.sh); the request
+        # option is omitted: the fleet runner does not apply it
+        # (klayout-tools#11552) and klt 0.10.14.dev1524 refuses a request that
+        # carries it (batch_runner_feature_unsupported).
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
+                   "options": {"timeout_s": 1800},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)
