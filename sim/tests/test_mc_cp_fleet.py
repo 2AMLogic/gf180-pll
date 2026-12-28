@@ -243,7 +243,8 @@ class Transport(unittest.TestCase):
                        "exit_code": 0 if status == "pass" else 1}
                 (out / tag).mkdir(parents=True, exist_ok=True)
                 (out / tag / "stdout.bin").write_bytes(
-                    b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n" if status == "pass" else log)
+                    b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n" if status == "pass" else b"")
+                (out / tag / "stderr.bin").write_bytes(b"" if status == "pass" else log)
                 fleet.save(out / tag / "unit.json", {"key": key, "result": row})
                 rows.append(row)
             return json.dumps({"backend": "batch", "status": job_status, "units": rows,
@@ -261,7 +262,7 @@ class Transport(unittest.TestCase):
             receipt = fleet.load(self.work / bad / "errored.json")
             self.assertEqual((receipt["job_id"], receipt["status"]), ("job-1", "error"))
             self.assertIn("vod#branch", receipt["reason"])
-            self.assertEqual((self.work / bad / "ngspice.log").read_bytes(), stall)
+            self.assertEqual((self.work / bad / "stderr.log").read_bytes(), stall)
             # The attempt counts as made; a changed deck tries the draw again.
             fleet.main("compose", self.batch)
             self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [])

@@ -149,7 +149,8 @@ def cached(work, tag, unit):
         data = (directory / "ngspice.log").read_bytes()
         require(receipt["id"] == tag and receipt["key"] == unit["key"]
                 and receipt["status"] == "error" and bool(receipt["job_id"])
-                and receipt["stdout_sha256"] == sha(data),
+                and receipt["stdout_sha256"] == sha(data)
+                and receipt["stderr_sha256"] == sha((directory / "stderr.log").read_bytes()),
                 f"{tag}: errored attempt differs from the grid")
         fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
         return receipt
@@ -299,17 +300,20 @@ def collect(batch, name, job_id, units):
         directory = batch.parent.parent / tag
         if tag in failed:
             data = (out / tag / "stdout.bin").read_bytes()
-            evidence = data.decode(errors="replace") + json.dumps([returned[tag], record])
+            # ngspice reports the stall on stderr; keep it with the attempt.
+            stderr = (out / tag / "stderr.bin").read_bytes()
+            evidence = (data + stderr).decode(errors="replace")
             require(SOLVER_ERROR in evidence, f"{tag}: error is not a solver non-convergence")
             require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
-            reason = re.search(rf"{SOLVER_ERROR}[^\n\\\"]*", evidence)[0]
+            reason = re.search(rf"{SOLVER_ERROR}[^\r\n]*", evidence)[0]
             directory.mkdir(exist_ok=True)
             (directory / "fleet.json").unlink(missing_ok=True)
             (directory / "ngspice.log").write_bytes(data)
+            (directory / "stderr.log").write_bytes(stderr)
             save(directory / "errored.json",
                  {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                   "worker_environment": worker, "stdout_sha256": sha(data),
-                  "status": "error", "reason": reason})
+                  "status": "error", "reason": reason, "stderr_sha256": sha(stderr)})
             continue
         # The receipt digests the bytes received here, so the shared check
         # compares them with the worker's (or report's) own digest first.

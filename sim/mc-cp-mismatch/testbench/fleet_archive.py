@@ -70,6 +70,8 @@ def members(directory, grid, rid):
         if archived.exists():
             require(archived.read_bytes() == log, f"{rid}: {tag} differs from recorded output")
         yield f"{tag}.log", log
+        if "stderr_sha256" in receipt:
+            yield f"{tag}.stderr.log", (WORK / tag / "stderr.log").read_bytes()
     split = split_groups(receipts)
     require(not split, f"{rid}: PFD seeds split across jobs: {split[:5]}")
     for name in sorted(csvs):
