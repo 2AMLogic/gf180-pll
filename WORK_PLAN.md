@@ -8,12 +8,13 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-27T06:26:27Z (snapshot; compare against live labels)_
+_Generated: 2026-12-28T10:53:44Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
 - **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
+- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Very Important
 
@@ -25,16 +26,16 @@ Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human 
 
 `loom:important`; taken before unlabelled work.
 
+- **#149**: Layout: commit formal DRC-clean and LVS-clean reports for the PLL-block GDS *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(held)*
+- **#1092**: sim(mc-cp-mismatch): raise the per-corner draw count to klt yield's sample-size bar (n>=183) for budget terms 1-4
 
 ## Ready
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -47,6 +48,7 @@ Human-approved issues (`loom:issue`) ready for implementation — excluding held
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## PRs Awaiting Review
 
@@ -56,9 +58,10 @@ _None._
 
 ## Approved (Awaiting Merge)
 
-PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
+PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
 - **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
+- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -71,7 +74,6 @@ Issues carrying `loom:curated`.
 - **#549**: sim: bound the batch-vs-pinned ngspice divergence with a cross-version overlap measurement on a shared operating point *(curated)* *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot *(curated)*
 - **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)*
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) *(curated)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
@@ -86,15 +88,15 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 2 |
 | Very important | 1 |
-| Important | 3 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 12 |
+| Important | 4 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 10 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 9 |
+| Approved PRs awaiting merge | 2 |
+| Curated | 8 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |
 <!-- guide:plan-body:end -->
