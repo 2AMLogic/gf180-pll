@@ -109,8 +109,12 @@ def write_limits(path: Path, groups: list[str], spec_row: str,
 
 def errored_draws(stage: str) -> list[tuple[str, str]]:
     """(corner, seed) of the record's draws that ended in a solver error. They
-    are written with an empty value, which `klt yield-csv` counts as errored."""
-    _, rows = read_record_rows(Path(MC_RECORD) / "mc_cp_errored.csv")
+    are written with an empty value, which `klt yield-csv` counts as errored.
+    A record minted before the errored list existed has no such file."""
+    rel = Path(MC_RECORD) / "mc_cp_errored.csv"
+    if not (REPO_ROOT / rel).exists():
+        return []
+    _, rows = read_record_rows(rel)
     return [(r["corner"], r["seed"]) for r in rows if r["stage"] == stage]
 
 
