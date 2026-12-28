@@ -1102,6 +1102,32 @@ class SupplySensitivityRepin(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source digest mismatch"):
                 self.repin.crossing_rows(str(folder), tables)
 
+    def test_crossing_wiring_distinguishes_missing_and_unrecognized_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "record.spice"
+            self.assertIsNone(self.repin._trim_msb_node(snapshot))
+            top = (".subckt pll_top\n"
+                   "XLD up dn lock vwin ldt0 ldt1 ldt2\n"
+                   "+\tLDT3 vdd vss lock_detector\n"
+                   ".ends\n")
+            other = top.replace("pll_top", "other").replace("LDT3", "net1")
+            snapshot.write_text(other + top)
+            self.assertEqual(self.repin._trim_msb_node(snapshot), "ldt3")
+            snapshot.write_text(other + top.replace("LDT3", "new_pin LDT3"))
+            with self.assertRaisesRegex(ValueError, r"record\.spice.*XLD"):
+                self.repin._trim_msb_node(snapshot)
+
+    def test_crossing_code_requires_a_valid_supply_voltage(self):
+        tables = self.repin.new_tables(self.STEADY)
+        for voltage in ("nan", "inf", "", "0"):
+            with self.subTest(voltage=voltage):
+                for table in ("supply_steady", "window_crossing"):
+                    for row in tables[table]:
+                        row["vdd_v"] = voltage
+                rows = self.repin.crossing_rows(self.STEADY, tables)
+                self.assertTrue(rows)
+                self.assertTrue(all(row["effective_trim_code"] is None for row in rows.values()))
+
     def test_both_grids_use_band_five_on_all_three_slow_cold_rails(self):
         for record in (self.PREDECESSOR, self.STEADY):
             bands = {(r["vdd_v"], r["band"]) for r in self._csv(record, "supply_steady")

@@ -39,7 +39,9 @@ HERE = Path(__file__).resolve().parent
 EXP = HERE.parent
 SIM = EXP.parent
 sys.path.insert(0, str(SIM))
+sys.path.insert(0, str(SIM.parent / "lib"))
 
+from checklib.spice import instance_nodes, join_continuations  # noqa: E402
 from harness.derived import JoinTable, load_module  # noqa: E402
 from harness.runner import parse_measurements  # noqa: E402
 
@@ -404,6 +406,29 @@ def _saved_crossing_levels(folder: Path) -> dict:
     return readings
 
 
+def _trim_msb_node(snapshot: Path) -> str | None:
+    """Find the DC node for pll_top.XLD's trim MSB in this record's circuit."""
+    if not snapshot.is_file():
+        return None
+    lines = snapshot.read_text().lower().splitlines()
+    in_pll_top = False
+    for i, line in enumerate(lines):
+        fields = line.split()
+        if fields[:1] == [".subckt"]:
+            in_pll_top = fields[1:2] == ["pll_top"]
+        elif fields[:1] == [".ends"]:
+            in_pll_top = False
+        elif in_pll_top and fields[:1] == ["xld"]:
+            logical, _ = join_continuations(lines, i)
+            nodes, model = instance_nodes(logical)
+            for terminal, dc_node in (("ldt3", "ldt3"), ("net1", "xdut.net1")):
+                if model == "lock_detector" and nodes == [
+                        "up", "dn", "lock", "vwin", "ldt0", "ldt1", "ldt2", terminal, "vdd", "vss"]:
+                    return dc_node
+            break
+    raise ValueError(f"{snapshot}: cannot identify the trim wiring of pll_top.XLD")
+
+
 def crossing_rows(record: str, tables: dict) -> dict:
     """Attach the detector's effective trim to each measured corner and hold.
 
@@ -413,11 +438,7 @@ def crossing_rows(record: str, tables: dict) -> dict:
     """
     folder = record_folder(record).resolve()
     snapshot = folder.parent.parent / "netlist-snapshots" / f"{folder.name}.spice"
-    wiring = None
-    if snapshot.is_file():
-        netlist = snapshot.read_text().expandtabs()
-        wiring = re.search(r"^ *XLD +UP +DN +LOCK +VWIN +LDT0 +LDT1 +LDT2 +(LDT3|net1) +VDD +VSS +lock_detector *$",
-                           netlist, re.MULTILINE | re.IGNORECASE)
+    msb = _trim_msb_node(snapshot)
     fields = ("bundle", "temp_c", "vdd_v", "window")
     corners = {tuple(row[f] for f in fields): row["corner_id"]
                for row in tables["supply_steady"] if row.get("corner_id")}
@@ -428,7 +449,8 @@ def crossing_rows(record: str, tables: dict) -> dict:
         key = tuple(row[f] for f in fields)
         corner = corners.get(key)
         rows[key] = dict(row, effective_trim_code=None)
-        if not wiring or not corner:
+        vdd = _num(row["vdd_v"])
+        if msb is None or not corner or vdd is None or vdd <= 0:
             continue
         reading = readings.get(corner)
         if reading is None:
@@ -436,10 +458,9 @@ def crossing_rows(record: str, tables: dict) -> dict:
             if not log.is_file():
                 continue
             reading = crossing_levels.log_levels(log)
-        msb = "ldt3" if wiring[1].lower() == "ldt3" else "xdut.net1"
         levels = [_num(reading[node]) for node in ("ldt0", "ldt1", "ldt2", msb)]
         if all(level is not None for level in levels):
-            threshold = float(row["vdd_v"]) / 2
+            threshold = vdd / 2
             rows[key]["effective_trim_code"] = sum(1 << bit for bit, level in enumerate(levels) if level > threshold)
     return rows
 
