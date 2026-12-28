@@ -83,7 +83,7 @@ def members(directory, grid, rid):
     workers = {}
     receipts = {}
     for source in GRIDS:
-        for tag in sorted(tags[source]):
+        for tag in sorted(tags.get(source, ())):
             receipt = cached(work_root(source), tag, expected_units(work_root(source) / "batch")[tag])
             worker = receipt.pop("worker_environment")
             job = receipt["job_id"]
