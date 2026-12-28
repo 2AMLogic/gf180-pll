@@ -571,7 +571,7 @@ run_dff() {
 # ONE point at per-corner sample counts of 200/40/40/50:
 #   MCCP_CORNER_POINTS="typical 27 3.30" N_DC=200 N_SW=40 N_PFD=40 N_DFF=50 \
 #     SIM_FLEET_REPLAY=1 ./run.sh
-# Everything downstream (CORNER_LIST_MD, NUM_VERTICES, the loops, the row-count
+# Everything downstream (CORNER_LIST_MD, the loops, the row-count
 # assertions) derives from the array, so an override cannot drift from what ran.
 CORNER_POINTS=(
   "typical 27 3.30"
@@ -596,6 +596,10 @@ CORNER_POINTS=(
   "sf 125 2.97"
   "sf 125 3.63"
 )
+# Order-independent identity of a grid, to name the sample record that drew at
+# it (see SAMPLE_RECORD below).
+grid_key() { printf '%s\n' "$@" | LC_ALL=C sort | tr '\n' ';'; }
+DEFAULT_GRID_KEY="$(grid_key "${CORNER_POINTS[@]}")"
 if [ -n "${MCCP_CORNER_POINTS:-}" ]; then
   # Parse into the array WITHOUT touching the positional parameters: this
   # script re-executes itself per sample (`--one-dc` and friends through
@@ -623,25 +627,48 @@ if [ -n "${MCCP_CORNER_POINTS:-}" ]; then
 fi
 NUM_CORNERS=${#CORNER_POINTS[@]}
 
-# Markdown rendering of the grid above, plus the count of non-nominal points,
+# Markdown rendering of the grid above,
 # built from the SAME array the run loop and `--restat` iterate. The minted
 # record interpolates these rather than carrying a hand-written corner list, so
 # the record's "Corner matrix run" field cannot drift from the points that
 # actually ran (which is exactly how the 3-point list survived two records).
 CORNER_LIST_MD=""
-NUM_VERTICES=0
 for __point in "${CORNER_POINTS[@]}"; do
   read -r __pc __pt __pv <<<"${__point}"
-  if [ "${__pt}" = "27" ] && [ "${__pv}" = "3.30" ]; then
+  if [ "${__point}" = "typical 27 3.30" ]; then
     CORNER_LIST_MD="${CORNER_LIST_MD}  - \`${__pc}/${__pt}C/${__pv}V\` (nominal)
 "
   else
-    NUM_VERTICES=$(( NUM_VERTICES + 1 ))
     CORNER_LIST_MD="${CORNER_LIST_MD}  - \`${__pc}/${__pt}C/${__pv}V\`
 "
   fi
 done
 unset __point __pc __pt __pv
+
+# The --control record's grid-dependent prose, derived from the grid actually
+# run: a narrowed grid must not claim to match the 21-point sample record.
+case "$(grid_key "${CORNER_POINTS[@]}")" in
+  "${DEFAULT_GRID_KEY}") SAMPLE_RECORD=20260927-102154-d004d5b ;;
+  "$(grid_key "typical 27 3.30")") SAMPLE_RECORD=20260731-212614-640560e ;;
+  "$(grid_key "typical 27 3.30" "ss 125 2.97" "ff -40 3.63")")
+    SAMPLE_RECORD=20260923-095854-1655e11 ;;
+  *) SAMPLE_RECORD="" ;;
+esac
+if [ -n "${SAMPLE_RECORD}" ]; then
+  SAMPLE_RECORD_MD="\`sim/mc-cp-mismatch/records/${SAMPLE_RECORD}.md\`"
+  GRID_JUSTIFICATION_MD="a negative control is run on the corners whose
+  draws it is meant to speak for, so this grid is taken point for
+  point from a sample record used as the grid reference (${SAMPLE_RECORD_MD}). The reference
+  supplies the corner list only; this control verifies the execution archived
+  here, not the reference's own runs. The grid's own justification (which
+  points, and why not all 45) is \`run.sh\`'s header comment and that record's
+  Corner-matrix field, unchanged by this record."
+else
+  SAMPLE_RECORD_MD="(none -- no committed sample record drew at exactly this grid)"
+  GRID_JUSTIFICATION_MD="this grid was set with \`MCCP_CORNER_POINTS\` and matches
+  no committed sample record's grid, so this control verifies its own draws at
+  the listed points only."
+fi
 
 # ===========================================================================
 # Negative control (#602) -- committed evidence, not a sentence
@@ -855,6 +882,87 @@ dc_worst() {
 # construction, so the same helper also gives `mean(|x|) + 3*sd(|x|)`.
 sig3() { awk -v m="$1" -v s="$2" 'BEGIN{printf "%.6g", (m<0?-m:m)+3*s}'; }
 
+# Adapt the original nominal CSV layout for the same reducers used today.
+# The corner must be declared in its provenance when there is no corner column.
+nominal_comparison_csv() {
+  local file="$1" header="$2"
+  if ! grep -q '^# corners: typical/27C/3\.30V,' "${file}" ||
+     ! grep -Fxq "${header#corner,}" "${file}"; then
+    echo "Unrecognized nominal schema in ${file}" >&2
+    return 1
+  fi
+  echo "${header}"
+  simenv_datarows "${file}" | sed 's/^/typical_27c_3.30v,/'
+}
+
+comparison_sig3() {
+  local mean sd n
+  read -r mean sd n
+  [ "${n}" -gt 0 ] || { echo "No samples for the shared-corner statistic" >&2; return 1; }
+  sig3 "${mean}" "${sd}"
+}
+
+comparison_row() {
+  local rid="$1" dir="$2" corner="$3" points dc sw q t
+  local OUT_DC="${dir}/mc_cp_dc.csv"  # dc_worst reads this path
+  points=$(awk -F, -v c="${corner}" '$1==c && $2==1 {v[$3]=$6; n++}
+    END {
+      if (n!=3 || !("0.9" in v && "1.65" in v && "2.4" in v)) exit 1
+      printf "%+.4f%% | %+.4f%% | %+.4f%%", v["0.9"], v["1.65"], v["2.4"]
+    }' "${OUT_DC}") || { echo "Incomplete seed 1 at ${corner} in ${OUT_DC}" >&2; return 1; }
+  dc=$(dc_worst signed "${corner}" | simenv_stats_from_values | comparison_sig3)
+  sw=$(stats_corner "${dir}/mc_cp_switch.csv" 4 "${corner}" | comparison_sig3)
+  q=$(stats_corner "${dir}/mc_pfd_cp.csv" 3 "${corner}" | comparison_sig3)
+  t=$(stats_corner "${dir}/mc_pfd_cp.csv" 7 "${corner}" | comparison_sig3)
+  echo "    | \`${rid}\` | ${points} | ${dc} | ${sw} | ${q} | ${t} |"
+}
+
+# Use the declared predecessor's evidence and the CSVs about to be archived.
+sample_comparison() (
+  set -e
+  local prior="${SIM_SUPERSEDES:-}" dir scratch corner
+  [ -n "${prior}" ] || return 0
+  [[ "${prior}" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$ ]] || {
+    echo "Invalid predecessor record ID: ${prior}" >&2; return 1
+  }
+  scratch=$(mktemp -d)
+  trap 'rm -rf "${scratch}"' EXIT
+  dir="${EXP}/corners/${prior}"
+  if [ -f "${REPO}/manifests/artifacts/mc-cp-mismatch-${prior}.manifest.json" ]; then
+    dir="${scratch}/prior"
+    python3 "${HERE}/fleet_archive.py" restore "${dir}" "${prior}" >&2
+  fi
+  if grep -Fxq "${DC_HEADER#corner,}" "${dir}/mc_cp_dc.csv"; then
+    mkdir "${scratch}/nominal"
+    nominal_comparison_csv "${dir}/mc_cp_dc.csv" "${DC_HEADER}" >"${scratch}/nominal/mc_cp_dc.csv"
+    nominal_comparison_csv "${dir}/mc_cp_switch.csv" "${SW_HEADER}" >"${scratch}/nominal/mc_cp_switch.csv"
+    nominal_comparison_csv "${dir}/mc_pfd_cp.csv" "${PFD_HEADER}" >"${scratch}/nominal/mc_pfd_cp.csv"
+    dir="${scratch}/nominal"
+  fi
+
+  # Keep the historical ff example when both grids measured it. Otherwise
+  # use the first shared corner in the sorted sample CSV, if there is one.
+  corner=$(awk -F, '
+    $2 != 1 {next}
+    NR == FNR {old[$1]=1; next}
+    $1 in old {if (!first) first=$1; if ($1=="ff_-40c_3.63v") ff=$1}
+    END {print ff ? ff : first}' "${dir}/mc_cp_dc.csv" "${OUT_DC}")
+  echo "  - **Comparison with predecessor \`${prior}\`**."
+  if [ -z "${corner}" ]; then
+    echo "    The recorded grids have no shared seed-1 DC corner."
+    return
+  fi
+  echo "    At \`${corner}\`, each row uses its own archived CSVs. The Vctrl columns"
+  echo "    show seed 1's signed DC mismatch. The remaining"
+  echo "    columns summarize all samples at that corner as the absolute mean"
+  echo "    plus three sample standard deviations."
+  echo
+  echo '    | Record | 0.9 V | 1.65 V | 2.4 V | Term 1 (%) | Term 2/2a (s) | Term 3 (C) | Term 4 (s) |'
+  echo '    |---|---|---|---|---|---|---|---|'
+  comparison_row "${prior}" "${dir}" "${corner}"
+  comparison_row "${RID}" "${CORNERSDIR}" "${corner}"
+)
+
 # Term 1's budget, in percent, and the ONLY place it is written down in this
 # script. DR-018 (#483) sets it at 20%, derived from the ratified <= -55 dBc
 # reference-spur line rather than from headroom over the systematic value; it
@@ -1024,40 +1132,6 @@ compute_term_stats() {
     WORST_PFDT_3S=$(awk -v a="${WORST_PFDT_3S}" -v b="${c_pfdt_3s}" 'BEGIN{print (a>b)?a:b}')
     WORST_DFF_3S=$(awk -v a="${WORST_DFF_3S}" -v b="${c_dff_3s}" 'BEGIN{print (a>b)?a:b}')
   done
-
-  # The figures at the SHARED corner `ff_-40c_3.63v` -- the 3-point subset's own
-  # binding corner, present in both this grid and the superseded record's.
-  # #597's re-grading table uses it to separate the EXECUTION-HOST effect (same
-  # corner, two hosts, different `agauss()` stream -- see the record's
-  # cross-host bullet) from the CORNER-AXIS effect (this host, old binding
-  # corner vs new one). Derived here rather than written into the record text,
-  # so a re-run cannot leave a stale number behind; empty if the reference
-  # corner is not in the grid, in which case the table below is suppressed.
-  REF_CORNER="ff_-40c_3.63v"
-  REF_DCS_3S=""; REF_SW_3S=""; REF_PFDQ_3S=""; REF_PFDT_3S=""
-  # Terms 3 and 4 come out of the same sub-campaign and often, but not always,
-  # bind at the same corner. Build the phrase here rather than in the record
-  # heredoc: a conditional inside the heredoc has to emit its own backticks
-  # through `printf`, where a backtick is not an escape and survives with the
-  # backslash still attached.
-  if [ "${WORST_PFDQ_CORNER}" = "${WORST_PFDT_CORNER}" ]; then
-    WORST_QT_CORNER_PHRASE="\`${WORST_PFDQ_CORNER}\` (both terms)"
-  else
-    WORST_QT_CORNER_PHRASE="\`${WORST_PFDQ_CORNER}\` and \`${WORST_PFDT_CORNER}\` respectively"
-  fi
-  if printf '%s\n' "${CORNER_POINTS[@]}" | awk -v c="${REF_CORNER}" '
-      { split($0, f, " "); if (f[1] "_" f[2] "c_" f[3] "v" == c) found = 1 }
-      END { exit !found }'; then
-    local r
-    r=$(dc_worst signed "${REF_CORNER}" | simenv_stats_from_values)
-    REF_DCS_3S=$(sig3 "$(echo "${r}" | awk '{print $1}')" "$(echo "${r}" | awk '{print $2}')")
-    r=$(stats_corner "${OUT_SW}" 4 "${REF_CORNER}")
-    REF_SW_3S=$(sig3 "$(echo "${r}" | awk '{print $1}')" "$(echo "${r}" | awk '{print $2}')")
-    r=$(stats_corner "${OUT_PFD}" 3 "${REF_CORNER}")
-    REF_PFDQ_3S=$(sig3 "$(echo "${r}" | awk '{print $1}')" "$(echo "${r}" | awk '{print $2}')")
-    r=$(stats_corner "${OUT_PFD}" 7 "${REF_CORNER}")
-    REF_PFDT_3S=$(sig3 "$(echo "${r}" | awk '{print $1}')" "$(echo "${r}" | awk '{print $2}')")
-  fi
 
   # Term 1's standard error of the MEAN at its binding (worst) corner, and the
   # raw budget margin expressed in units of that SE -- issue #482's
@@ -1344,8 +1418,9 @@ record_evidence_dir() {
 
 finalize_evidence() {
   local grid="$1"
+  FLEET_PROVENANCE=""
   if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-    python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}"
+    FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}")
     EVIDENCE_LINK="manifests/artifacts/mc-cp-mismatch-${RID}.manifest.json"
   else
     if [ "${grid}" != control ]; then
@@ -1399,14 +1474,16 @@ if [ "${1:-}" = "--control" ]; then
   \`sw_stat_mismatch\` rather than by the seed? This is T1/bronze checklist
   item 6's "deterministic negative control" sub-criterion (#127), for this
   campaign, as committed and re-checkable evidence instead of a sentence
-  (#602). It reports no mismatch statistic and moves no budget verdict: every
-  number this campaign checks against \`design/README.md\`'s "Up/down mismatch
-  budget" table stays where
-  \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` left it. What
-  changes is that the validity leg underneath those numbers can now be
-  re-derived by a reader from \`negative_control.csv\`
-  (\`./run.sh --recheck-control ${RID}\`, no simulator required) rather than
-  taken on the earlier records' word.
+  (#602). It reports no mismatch statistic and moves no budget verdict: the
+  numbers checked against \`design/README.md\`'s "Up/down mismatch budget" table
+  stay in the sample records. **The execution this control verifies is its
+  own**: the five runs per (stage, corner) archived with this record, on the
+  PDK and simulator identified in Environment provenance. It is not a
+  re-run of an earlier record's samples, and does not by itself validate
+  measurements made on another simulator or PDK. A sample record that reuses
+  these run logs says so itself. The verdicts can be re-derived by a reader
+  from \`negative_control.csv\`
+  (\`./run.sh --recheck-control ${RID}\`, no simulator required).
 - **Model-capability gate**: this record IS the gate, re-derived rather than
   cited. \`sim/mc-cp-mismatch/records/20260731-212614-640560e.md\` established
   the underlying finding (\`nfet_03v3_dss\`/\`pfet_03v3_dss\` carry
@@ -1439,25 +1516,16 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     at BOTH \`sw_stat_mismatch = 1\` (the campaign's own override) and
     \`sw_stat_mismatch = 0\` (design.ngspice's default) -- comparing the two
     is the measurement. \`sw_stat_global\` stays 0 throughout, with
-    \`.option rndseed\` set per run")
-- **Corner matrix run**: the same 3-point subset of \`sim/README.md\`'s
-  45-point default grid this campaign's sample records use --
-  \`typical\`/27C/3.30V (-> \`.lib\` section \`typical\`), \`ss\`/125C/2.97V
-  (-> \`ss\`), \`ff\`/-40C/3.63V (-> \`ff\`). **Axes not swept**: \`fs\`/\`sf\`
-  MOS corners, the two off-diagonal ss/ff x temp/supply crossings and the
-  intermediate temperature/supply grid points are not visited; passive corner
-  sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
+    \`.option rndseed\` set per run" "${FLEET_PROVENANCE}")
+- **Corner matrix run**: a ${NUM_CORNERS}-point corner grid, the
+  \`CORNER_POINTS\` array \`run.sh\` held for this run, listed exactly so this
+  field cannot drift from what ran:
+
+${CORNER_LIST_MD}
+  Passive corner sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
   \`nfet_03v3\`/\`pfet_03v3\` only.
   **Justification** (sim/README.md's "Default corner matrix" rule requires one
-  for any subset): a negative control's job is to validate the sample
-  campaign it belongs to, so its grid is that campaign's grid, point for
-  point -- a control at corners the samples never visited would validate
-  nothing, and one at fewer would leave a sampled corner unvalidated. The
-  3-point subset's own justification (wall clock on a shared host) is
-  \`run.sh\`'s header comment and the sample records' Corner-matrix field,
-  unchanged by this record; extending it is #597's scope, not this record's.
-  Note the control covers a STRICTLY WIDER set than the prose it replaces,
-  which checked one corner (\`ff_-40c_3.63v\`) and one stage (\`dc\`).
+  for any subset): ${GRID_JUSTIFICATION_MD}
 - **Methodology / criteria / limitations**:
   - **Five runs per (stage, corner)**, three legs derived from them. See
     \`sim/lib/simenv.sh\`'s "Monte Carlo negative control" section for the
@@ -1483,7 +1551,7 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     is about the draw, not about the three-point detector-gain reduction);
     \`dff\` -> \`tcq_r\`/\`tcq_f\`.
   - **What this record does NOT establish**: that the campaign's sample COUNT
-    is adequate, or that its 3-of-45 corner subset is (item 6's
+    is adequate, or that this ${NUM_CORNERS}-of-45 corner grid is (item 6's
     sub-criterion (d), tracked as #597). A control validates that the samples
     are what they claim to be; it says nothing about how many of them there
     are.
@@ -1523,11 +1591,11 @@ ${CONTROL_ROWS}
     \`sim/mc-cp-mismatch/netlist-snapshots/${RID}-dff.spice\`
   - Raw logs and CSVs: \`${EVIDENCE_LINK}\`
   - Extracted metrics: \`negative_control.csv\`
-  - Sample campaign this control belongs to:
-    \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\`
+  - Grid reference (sample record):
+    ${SAMPLE_RECORD_MD}
   - Sibling campaign's own control (same three legs, same schema):
     \`sim/vco-tuning-range/records/\`
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #602)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#602})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
   echo "mc-cp-mismatch: wrote ${RECORD}"
@@ -1711,17 +1779,22 @@ else
   SE ${WORST_DCS_SE}%), i.e. the budget line sits
   ${WORST_DC_MARGIN_SE} standard errors of the mean ABOVE the measured
   statistic, and the measurement uses ${TERM1_UTIL_SIGNED}% of the budget.
-  Readers comparing this against
-  \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` -- which reports a
-  FAIL on the same design -- should note that TWO things changed between the
-  two records and NEITHER is the measurement: the BUDGET (#483/DR-018, +-12%
-  -> +-${TERM1_BUDGET_PCT}%) and the STATISTIC this campaign reports term 1 as
-  (#487, the folded \`mean(|x|)+3*sd(|x|)\` that record quotes -> the signed
-  \`|mean|+3sigma\` above, which is LARGER on the same samples:
-  ${WORST_DC_3S}% -> ${WORST_DCS_3S}% at this run's binding corner).
 "
 fi
 
+SAMPLE_COMPARISON_MD=$(sample_comparison)
+case "$(grid_key "${CORNER_POINTS[@]}")" in
+  "${DEFAULT_GRID_KEY}")
+    SAMPLE_GRID_NOTE="The grid covers nominal plus the 20 vertices of the five MOS bundles
+  crossed with the two temperature and two supply extremes. This samples
+  the mixed bundles and both temperature/supply diagonals. Interior points
+  can bind if dispersion is non-monotonic between the measured vertices." ;;
+  "$(grid_key "typical 27 3.30")")
+    SAMPLE_GRID_NOTE="This nominal-only distribution measures mismatch at the design operating
+  point. Temperature, supply and MOS bundle are fixed throughout." ;;
+  *)
+    SAMPLE_GRID_NOTE="The budget verdicts cover only the points listed above." ;;
+esac
 if [ "${NUM_CORNERS}" -eq 1 ]; then
   finalize_evidence nominal
 else
@@ -1732,49 +1805,11 @@ cat >"${RECORD}" <<EOF
 # Record ${RID}
 
 - **Record ID**: ${RID}
-- **Claim**: design/README.md's "Up/down mismatch budget" table (not yet a
-  ratified spec line -- #1 is open) -- does RANDOM gf180mcu device mismatch,
-  COMBINED WITH the repo's PVT process/temperature/supply corner grid (not
-  just at nominal), on top of the SYSTEMATIC values \`cp-compliance\` and
-  \`pfd-deadzone\` measure, fit inside the budget column that table states for
-  terms 1, 2/2a, 3 and 4; and, separately, what is the divider-retiming flop's
-  own clk->Q mismatch contribution to static phase offset, ALSO combined with
-  the corner grid. Closes the T1/bronze checklist gap (#127, item 6:
-  "Statistical claims / Monte Carlo evidence") the nominal-only record
-  \`20260731-212614-640560e\` left open -- that record stands unmodified as
-  historical evidence (append-only); this one adds the corner dimension on
-  top of the same claim, it does not supersede or invalidate it.
-  **This specific record widens the CORNER AXIS itself (issue #597)**, from the
-  3-point diagonal subset \`sim/mc-cp-mismatch/records/20260817-135712-0e9cfc9.md\`
-  (#146) chose and \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\`
-  (#482) inherited, to the ${NUM_CORNERS} points listed in the Corner-matrix
-  field: nominal plus every vertex of the process x temperature x supply box,
-  with the MOS-bundle axis swept in full. #482 raised the per-corner SAMPLE
-  COUNTS and closed T1/bronze item 6's (#127) sub-criteria (a)-(c), but left
-  the corner-combination sub-criterion (d) at three points, offering either a
-  wider axis or a ratified justification for the subset; this record takes the
-  wider axis, for the two reasons the Corner-matrix field's "What this grid
-  replaced" note states -- both of them about what the 3-point set could not
-  bound, not about its cost. \`fs\` and \`sf\`, absent from every prior record
-  of this campaign, are measured here for the first time. It SUPERSEDES
-  \`20260923-095854-1655e11\` for this claim (see Supersedes field) -- that
-  record's bytes remain committed, unedited, as historical evidence, and its
-  own per-corner numbers at the three shared points remain readable beside
-  this record's.
-  **Term 1 at the widened axis**: it measures ${WORST_DCS_3S}% at
-  \`${WORST_DCS_CORNER}\` against the +-${TERM1_BUDGET_PCT}% budget in force
-  (verdict **${V1}**), where the superseded record read 17.4798% at
-  \`ff_-40c_3.63v\` on the same statistic and the same budget. The binding
-  corner is the figure to compare between the two records, because the whole
-  point of a widened axis is that the worst corner may not be a corner the
-  narrower grid visited. Note also that BOTH term 1's budget (DR-018, #483:
-  +-12% -> +-${TERM1_BUDGET_PCT}%) and the STATISTIC term 1 is reported as
-  (#487: the signed \`|mean|+3sigma\`, replacing a folded
-  \`mean(|x|)+3*sd(|x|)\` that earlier records mislabelled as
-  \`|mean|+3sigma\`) changed before this record, so a difference against the
-  OLDEST records is not necessarily a measurement difference. On THIS run's
-  samples the two readings are ${WORST_DCS_3S}% (signed, the verdict) and
-  ${WORST_DC_3S}% (folded, reported beside it).
+- **Claim**: Check the statistical contribution of device mismatch to terms
+  1, 2/2a, 3 and 4 of design/README.md's "Up/down mismatch budget" over the
+  measured grid, and quantify the divider-retiming flop's clk->Q dispersion.
+  Term 1 measures ${WORST_DCS_3S}% at \`${WORST_DCS_CORNER}\` against
+  +-${TERM1_BUDGET_PCT}% (verdict **${V1}**).
 - **Model-capability gate**: unchanged from the nominal-only record -- see
   \`sim/mc-cp-mismatch/records/20260731-212614-640560e.md\`'s "Model-capability
   gate" and "What did NOT work" notes for the full \`agauss()\`/parse-time-seed
@@ -1788,11 +1823,8 @@ cat >"${RECORD}" <<EOF
   host is an independent replicate, not a reproduction of the same sample --
   see sim/README.md's "Statistical convention" field. This record does not
   take that finding on the earlier record's word: it re-derives it at EVERY
-  (stage, corner) sampled here -- including \`fs_125c_2.97v\`, the mixed
-  bundle issue #597's own record checked by hand -- as committed evidence
-  rather than prose (#602). See the Methodology field's negative-control
-  bullet and the Result field's control table, and
-  \`negative_control.csv\` for the bytes.
+  (stage, corner) sampled here. See the negative-control table and its source,
+  \`negative_control.csv\`.
 - **Netlist provenance**:
   - \`cp\`/\`pfd_cp\`: schematic (\`design/cp.sch\`, \`design/pfd_cp.sch\` and
     the cells below them) exported by \`design/netlist.sh --top pfd_cp\` ->
@@ -1817,73 +1849,14 @@ $(simenv_env_block "$(simenv_xschem_version) (batch netlist export of
     (\`sw_stat_global\` stays at the design.ngspice default 0 -- mismatch
     only, global process variation off, exactly sim/README.md's worked
     distribution example), with \`.option rndseed\` set per sample (see the
-    Statistical convention field)")
+    Statistical convention field)" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: ${NUM_CORNERS}-point subset of \`sim/README.md\`'s
   45-point default grid, combined with Monte Carlo sampling at each point.
   The points, listed exactly as \`run.sh\`'s \`CORNER_POINTS\` array holds them
   so this field cannot drift from what ran:
 
 ${CORNER_LIST_MD}
-  The set is \`typical/27C/3.30V\` (nominal) plus **all ${NUM_VERTICES}
-  vertices of the process x temperature x supply box** -- each of the five MOS
-  bundles \`sim/README.md\` defines (\`typical\`, \`ss\`, \`ff\`, \`fs\`,
-  \`sf\`) crossed with both temperature extremes (-40 C, 125 C) and both
-  supply extremes (2.97 V, 3.63 V). The MOS-bundle axis is swept in FULL.
-  **Axes not swept**: the $(( 45 - NUM_CORNERS )) remaining default-grid points
-  are exactly those interior on the temperature axis (27 C) and/or the supply
-  axis (3.30 V) at a non-nominal bundle -- every one of them lies between two
-  visited vertices at the same MOS bundle on each continuous axis. Passive
-  corner sections (\`res_*\`, \`mimcap_*\`, \`moscap_*\`) N/A -- the DUTs are
-  \`nfet_03v3\`/\`pfet_03v3\` only, same as every prior record of this
-  campaign.
-  **Justification** (sim/README.md's "Default corner matrix" rule requires
-  one for any subset): the omitted points are interior to the measured box on
-  the two continuous axes, and the per-corner breakdown table below is the
-  evidence a reader grades that against -- for an omitted point to bind, its
-  dispersion would have to exceed BOTH bracketing vertices at the same MOS
-  bundle, i.e. behave non-monotonically in temperature or supply between two
-  measured values. This record states that bracketing and shows the table; it
-  does not assert monotonicity as a physical law.
-  **What this grid replaced, and why (issue #597)**: records
-  \`sim/mc-cp-mismatch/records/20260817-135712-0e9cfc9.md\` (#146) and
-  \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` (#482) ran THREE
-  points -- \`typical/27C/3.30V\`, \`ss/125C/2.97V\`, \`ff/-40C/3.63V\` -- and
-  #482 explicitly left the corner axis as the open half of T1/bronze item 6's
-  corner-combination sub-criterion (#127), offering either a wider axis or a
-  ratified justification for the 3-point set. The wider axis is what ran here,
-  because the 3-point set's bounding argument does not hold on this repo's own
-  evidence, in two independent ways:
-  1. **\`fs\`/\`sf\` were absent and are structurally the worst case for this
-     measurement.** Term 1 is an UP/DN match between a PMOS source and an NMOS
-     sink; \`ss\`/\`ff\` skew both flavours the same way and largely preserve
-     that ratio, while \`fs\`/\`sf\` skew them oppositely and attack it
-     directly. This repo has already measured that asymmetry binding at a
-     mixed bundle elsewhere: \`sim/cp-compliance\`'s switching bench binds at
-     \`fs\`/125C/3.63V (3.68 fC worst-corner \`wskew\`, the figure
-     \`spec/pll.md\`'s reference-spur derivation consumes), and
-     \`sim/lock-window-sizing\`'s two window edges bind at \`fs\` and \`ss\`.
-  2. **The temp/supply axis was sampled on one diagonal only.** (125C, 2.97V)
-     and (-40C, 3.63V) were visited; the anti-diagonal (-40C, 2.97V) and
-     (125C, 3.63V) were not. Mirror mismatch dispersion scales with
-     \`gm/I * sigma(Vth)\`, largest at least overdrive -- cold AND low supply
-     -- which is precisely the vertex the diagonal omitted.
-  **Why ${NUM_CORNERS} and not 45**: the cost analysis in \`run.sh\`'s header
-  comment still rules out the full grid; what it no longer rules out is the
-  vertex set. #146's own build discovered, mid-build, that this host's ngspice
-  is compiled with OpenMP-parallel BSIM evaluation, so \`simenv_jobs\`
-  process-level parallelism was compounding with per-process thread
-  parallelism -- fixed via \`export OMP_NUM_THREADS=1\`, measured ~44x
-  wall-clock improvement on one isolated \`sw\` invocation (7m48s -> 10.7s for
-  essentially unchanged CPU-seconds). That fix arrived too late to be priced
-  into #146's own grid decision, and it is what moved the affordable corner
-  count by roughly an order of magnitude. Re-measured for THIS grid on this
-  host (isolated invocations, fix applied, host load ~12 of 18 cores): dc
-  1.2 s, sw 30 s, pfd 57 s per seed (three sequential transients), dff 2.3 s.
-  The shared-host variance #146 documented (the same isolated \`sw\`
-  invocation measuring 10.7 s, 1m40s and 57 min on different occasions, purely
-  from other tenants' load) is unchanged and is still why 45 points is not
-  attempted: a campaign whose per-invocation cost can swing ~300x cannot
-  budget a fixed sample count against a fixed wall-clock target.
+  ${SAMPLE_GRID_NOTE}
 - **Methodology / criteria / limitations**:
   - **dc** (term 1): \`alter\`+\`op\` at Vctrl = 0.9/1.65/2.4 V, \`N_DC=${N_DC}\`
     single-instance invocations PER CORNER (\`$(( N_DC * NUM_CORNERS ))\` total),
@@ -1915,12 +1888,8 @@ ${CORNER_LIST_MD}
     reduction reach for a magnitude in the first place. The divider-retiming
     flop's figure is \`3*sigma\` with no \`|mean|\` term (see its own bullet
     below) and is likewise unfolded.
-  - **Term 1's margin, re-measured at raised n (issue #482)**: the prior
-    record (n=20/corner) passed term 1 at 11.7211% against the +-12% budget
-    in force at that time, at its binding corner (\`ff\`/-40C/3.63V) -- a 2.3%
-    relative margin, the thinnest of the four budget terms, and one that
-    record's own text called out as too close to call from n=20 alone. At
-    \`N_DC=${N_DC}\`/corner, the binding corner for the verdict statistic is
+  - **Term 1 sampling uncertainty**. At \`N_DC=${N_DC}\` per corner,
+    the binding corner for the verdict statistic is
     \`${WORST_DCS_CORNER}\`, whose signed worst-point samples have mean
     ${WORST_DCS_MEAN}% and sample standard deviation ${WORST_DCS_SD}%
     (n=${WORST_DCS_N}) -> standard error of the mean ${WORST_DCS_SE}%. The
@@ -1952,55 +1921,19 @@ ${CORNER_LIST_MD}
   - **dff** (divider-retiming flop): single clean 0->1 / 1->0 capture per
     invocation, \`N_DFF=${N_DFF}\` invocations PER CORNER x 2 directions
     (\`$(( N_DFF * NUM_CORNERS * 2 ))\` total samples). Same one-for-one
-    phase-offset conversion as the nominal-only record. **The reported
-    statistic changed in this record (issue #482)**: the flop's contribution is
-    now quoted as \`3sigma\` (mismatch dispersion ONLY, no \`|mean|\` term),
-    with the mean clk->Q delay reported beside it rather than folded into it.
+    phase-offset conversion as the nominal-only record. Following #482,
+    the flop contribution is \`3sigma\` (mismatch dispersion), with
+    mean clk->Q reported alongside it.
     The earlier \`|mean|+3sigma\` form is the correct worst-case magnitude for
     terms 1-4, whose means are errors centred near zero, but for a
     propagation delay it reports mostly the delay itself -- a quantity
     \`sim/divider-ratio-dff\` already sweeps over the full 45-point grid and
     checks against the divider chain's retiming margin. See the Result field
-    for the numbers and the resulting budget-line decision. The pooled
-    all-corner \`sigma\` for this sub-campaign is deliberately NOT used as the
-    flop's dispersion figure for the same reason: pooling across corners mixes
-    the systematic corner-to-corner delay spread (${DFF_MEAN_MIN} s to
-    ${DFF_MEAN_MAX} s across this record's ${NUM_CORNERS} corners, a span the
-    widened axis makes larger still than the 3-point subset's) into what is
-    supposed to be a within-corner mismatch sigma, inflating it by roughly an
-    order of magnitude.
-  - **Per-corner sample sizes are unchanged from
-    \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` (issue #482's
-    raise) and are still short of the nominal-only record's n=40**
-    (n=${N_SW}/corner for sw, n=${N_PFD}/corner for pfd, n=${N_DC}/corner for
-    dc, n=${N_DFF}/corner for dff -- see this file's header comment for the
-    timing measurement that motivated that raise and the reasoning for not
-    going further). #597 spent its wall-clock budget on the CORNER axis rather
-    than on n, which is the tradeoff \`run.sh\`'s header comment names
-    explicitly: at these per-corner counts the breakdown table below answers
-    "is any corner's dispersion qualitatively worse than nominal's" -- which is
-    what a corner-combination criterion asks -- but not "what is corner X's
-    sigma to two significant figures". The pooled (all-corners) statistic
-    reported above the table now rests on ${NUM_CORNERS} corners' samples
-    rather than 3, so it is a tighter combined-distribution estimate than any
-    prior record's, but it is NOT the verdict statistic, for the
-    corner-mixing reason the dff bullet above gives. A future pass wanting
-    tighter PER-corner sigmas would need to either shrink the corner set again
-    or accept a larger total wall clock; this record does not attempt that
-    tradeoff.
-  - **Negative control: committed, not described (#602).** Earlier records of
-    this campaign carried this as prose -- a manual re-check "not part of
-    \`run.sh\`, to avoid adding wall clock to every future run", at one corner
-    and one stage, with no artifact anyone could re-run or regress against
-    (issue #597's own record repeated that prose form once more, at a newly
-    added mixed bundle, before this fix existed). It is now a stage of this
-    script, run at EVERY (stage, corner) this campaign samples -- all
-    ${NUM_CORNERS} corners of the widened axis, not only the one #597's prose
-    check visited -- and recorded as \`negative_control.csv\`
-    plus one raw log per run. The wall-clock argument did not survive
-    measurement: 5 runs x ${#CONTROL_STAGES[@]} stages x ${NUM_CORNERS}
-    corners is a few minutes against this campaign's own
-    $(( (N_DC + N_SW + N_PFD * 3 + N_DFF) * NUM_CORNERS )) sample invocations.
+    for the numbers and the budget-line decision. Per-corner mean delays
+    range from ${DFF_MEAN_MIN} s to ${DFF_MEAN_MAX} s. The budget uses
+    within-corner dispersion to keep systematic corner differences separate.
+  - **Negative control (#602)**. Five runs at each measured (stage, corner)
+    provide the raw logs and \`negative_control.csv\`.
     Three legs per (stage, corner), each derived from the recorded CSV
     rather than asserted here -- \`repeat\` (\`sw_stat_mismatch=1\`, seed
     ${CONTROL_SEED_A}, twice) identical; \`vary\` (\`sw_stat_mismatch=1\`,
@@ -2012,100 +1945,9 @@ ${CORNER_LIST_MD}
     see the Result field's control table, and re-derive it with
     \`./run.sh --recheck-control ${RID}\` (recorded bytes only, no
     simulator).
-  - **THE SAME SEED DOES NOT PRODUCE THE SAME DRAW ON A DIFFERENT HOST, and
-    this record is the first in this campaign to be able to show it (issue
-    #597).** Every prior record of this campaign states that
-    \`.option rndseed=N\` makes the draws reproducible, and that is true --
-    but only within one build on one machine. The superseded record
-    \`20260923-095854-1655e11\` was taken with ngspice-46 on Linux/x86_64; this
-    one uses the simulator reported in its Environment provenance field. Both cover \`ff\`/-40C/3.63V at seeds 1..100, from the same deck and
-    the same committed CSV schema, so the two can be compared row for row --
-    and seed 1 is a DIFFERENT DRAW, not a slightly different numerical answer
-    to the same one:
-
-    | corner=\`ff_-40c_3.63v\`, seed 1 | Vctrl 0.9 V | 1.65 V | 2.4 V |
-    |---|---|---|---|
-    | \`20260923-095854-1655e11\` (Linux/x86_64) | +6.4859% | +5.9503% | +5.2664% |
-    | this record | +3.7754% | +3.1553% | +2.3918% |
-
-    Those differ by ~2.7 percentage points on a quantity whose whole
-    per-corner sd is ~4%, which is a different sample from the same
-    distribution rather than solver noise -- \`agauss()\` is drawing off a
-    different random stream. Read together with **DR-028**, which measured
-    this repo's same-version CROSS-HOST reproducibility floor on a
-    DETERMINISTIC quantity (period jitter, +3.71% and +9.31% relative), the
-    distinction matters: for a deterministic measurement a cross-host re-run
-    is a reproducibility CHECK, and for a Monte Carlo one it is an independent
-    REPLICATE. So a per-seed comparison across hosts is meaningless and a
-    DISTRIBUTION-level comparison is the only one available -- which is what
-    the re-grading bullet below does, and why it separates the two effects
-    instead of attributing the whole difference to the widened axis. The
-    campaign's reproducibility claim should be read as "same host, same build,
-    same seed -> same draw", which is what the negative control above actually
-    verifies. Nothing here weakens \`--restat\`: it re-reduces COMMITTED
-    samples and is exactly reproducible anywhere.
-  - **Re-grading the terms whose binding corner or figure moved, with the host
-    effect separated from the corner effect (issue #597).** Two things changed
-    between \`20260923-095854-1655e11\` and this record -- the corner axis
-    (3 -> ${NUM_CORNERS} points) and the execution host (see the bullet above)
-    -- so a bare difference between the two records attributes nothing. Both
-    records cover \`ff\`/-40C/3.63V, the old grid's binding corner, so that
-    shared corner isolates the host effect and the rest is the axis:
-
-    | Term | old record @ \`${REF_CORNER}\` | this record @ \`${REF_CORNER}\` | host effect | this record's WORST corner | axis effect |
-    |---|---|---|---|---|---|
-    | 1, signed \`\|mean\|+3sigma\` | 17.4798% | ${REF_DCS_3S}% | $(awk -v a="${REF_DCS_3S}" 'BEGIN{printf "%+.4f", a-17.4798}') pt | **${WORST_DCS_3S}%** at \`${WORST_DCS_CORNER}\` | $(awk -v a="${WORST_DCS_3S}" -v r="${REF_DCS_3S}" 'BEGIN{printf "%+.4f", a-r}') pt |
-    | 2/2a, \`\|mean\|+3sigma\` | 2.75395e-10 s | ${REF_SW_3S} s | $(awk -v a="${REF_SW_3S}" 'BEGIN{printf "%+.1f", (a-2.75395e-10)*1e12}') ps | **${WORST_SW_3S} s** at \`${WORST_SW_CORNER}\` | $(awk -v a="${WORST_SW_3S}" -v r="${REF_SW_3S}" 'BEGIN{printf "%+.1f", (a-r)*1e12}') ps |
-    | 3, \`\|mean\|+3sigma\` | 4.25246e-15 C | ${REF_PFDQ_3S} C | $(awk -v a="${REF_PFDQ_3S}" 'BEGIN{printf "%+.3f", (a-4.25246e-15)*1e15}') fC | **${WORST_PFDQ_3S} C** at \`${WORST_PFDQ_CORNER}\` | $(awk -v a="${WORST_PFDQ_3S}" -v r="${REF_PFDQ_3S}" 'BEGIN{printf "%+.3f", (a-r)*1e15}') fC |
-    | 4, \`\|mean\|+3sigma\` | 8.64436e-10 s | ${REF_PFDT_3S} s | $(awk -v a="${REF_PFDT_3S}" 'BEGIN{printf "%+.1f", (a-8.64436e-10)*1e12}') ps | **${WORST_PFDT_3S} s** at \`${WORST_PFDT_CORNER}\` | $(awk -v a="${WORST_PFDT_3S}" -v r="${REF_PFDT_3S}" 'BEGIN{printf "%+.1f", (a-r)*1e12}') ps |
-
-    The "old record" column is that record's own committed figures, quoted
-    verbatim; every other number is derived from this record's CSVs at record
-    time. The "host effect" column is the same corner on two hosts and the
-    "axis effect" column is this host's old binding corner against its new
-    one, so the two columns add to the total difference by construction.
-
-    Three findings follow, and all four terms still PASS:
-
-    1. **A NEWLY ADDED MIXED BUNDLE now binds term 1.** The worst corner is
-       \`${WORST_DCS_CORNER}\` -- an \`sf\` point, a bundle no prior record of
-       this campaign visited. That is the prediction \`run.sh\`'s header comment
-       makes about why \`fs\`/\`sf\` could not be assumed bounded by \`ss\`/\`ff\`,
-       confirmed rather than asserted. The margin it moves the figure by is
-       small -- the axis-effect column above -- which is the honest size of the
-       finding: the 3-point subset was not wildly wrong about term 1's
-       magnitude, it was unable to say so.
-    2. **The binding corner for terms 3 and 4 moved to ${WORST_QT_CORNER_PHRASE}, also new, and by a
-       margin that is NOT small.** Term 3 rises from ${REF_PFDQ_3S} C at the old
-       binding corner to ${WORST_PFDQ_3S} C, i.e. most of its increase over the
-       superseded record is the corner axis, not the host.
-       **This matters beyond this record**, because term 3's statistical
-       residual is an input to \`spec/pll.md\`'s reference-spur derivation:
-       DR-018 priced that stack with term 3 at 4.25246 fC, and the worst
-       corner of the widened grid reads higher. That does not change the
-       verdict here (term 3's own budget is +-20 fC and it uses
-       $(awk -v x="${WORST_PFDQ_3S}" 'BEGIN{printf "%.1f", 100*x/20e-15}')% of
-       it) and this record does NOT re-derive the spur stack or touch
-       DR-018 -- per CLAUDE.md a spec change goes through \`spec/\` with a
-       decision record, and re-pricing a ratified derivation is not something a
-       campaign runner does as a side effect. What this record owes is the
-       measurement and the flag, and both are here.
-    3. **Term 2/2a's worst corner also moved to a new point** and roughly
-       doubled over the superseded record (${WORST_SW_3S} s at
-       \`${WORST_SW_CORNER}\`, against 2.75395e-10 s). It still uses
-       $(awk -v x="${WORST_SW_3S}" 'BEGIN{printf "%.1f", 100*x/3e-9}')% of its
-       +-3 ns budget, so this is headroom consumed rather than a verdict
-       changed -- but it is the clearest single illustration of why an interior
-       diagonal is not a bound: nothing in the 3-point subset hinted at it.
-  - **Closed-loop reference-spur check: NOT performed, honest gap, not
-    fabricated.** Unchanged from the nominal-only record -- #12's
-    lock-time/output-range bench has since landed on \`main\`, but wiring a
-    closed-loop conversion of these open-loop terms into a spur estimate is a
-    separate, already-tracked gap (#127's checklist), not this issue's (#146)
-    scope, which is specifically the MC-combined-with-corners extension and
-    the VCO band-select mirror characterization. The open-loop terms above
-    (1-4) are fully substantiated, now combined with the corner grid; the
-    closed-loop conversion remains deferred.
+${SAMPLE_COMPARISON_MD}
+  - The four measured terms describe open-loop behavior. A closed-loop
+    conversion to reference spur is outside this measurement.
   - Bias generation is out of scope and idealized, exactly as the
     nominal-only record and \`cp-compliance\`/\`pfd-deadzone\`/\`devchar-cp\`.
 - **Statistical convention**: \`sw_stat_global = 0\`, \`sw_stat_mismatch = 1\`
@@ -2131,10 +1973,10 @@ ${CORNER_LIST_MD}
   | # | Term | Statistical, worst-corner \|mean\|+3sigma (signed samples) | Budget (design/README.md) | Verdict |
   |---|---|---|---|---|
   | 1 | DC UP/DN mismatch, worst of 0.9/1.65/2.4 V | ${WORST_DCS_3S}% (folded \`mean(\|x\|)+3*sd(\|x\|)\`: ${WORST_DC_3S}%) | +-${TERM1_BUDGET_PCT}% (DR-018) | **${V1}** |
-  | 2 | Switching-time skew, whole window (assessed at mid-window) | ${WORST_SW_3S} s | +-3 ns | **${V2}** |
-  | 2a | Switching-time skew, mid-window (Vctrl=1.65 V) | ${WORST_SW_3S} s | +-2 ns | **${V2A}** |
-  | 3 | Residual net charge at zero phase error | ${WORST_PFDQ_3S} C | +-20 fC | **${V3}** |
-  | 4 | Static phase offset, q_zero / Kd | ${WORST_PFDT_3S} s | +-3 ns | **${V4}** |
+  | 2 | Switching-time skew, whole window (assessed at mid-window) | ${WORST_SW_3S} s at \`${WORST_SW_CORNER}\` | +-3 ns | **${V2}** |
+  | 2a | Switching-time skew, mid-window (Vctrl=1.65 V) | ${WORST_SW_3S} s at \`${WORST_SW_CORNER}\` | +-2 ns | **${V2A}** |
+  | 3 | Residual net charge at zero phase error | ${WORST_PFDQ_3S} C at \`${WORST_PFDQ_CORNER}\` | +-20 fC | **${V3}** |
+  | 4 | Static phase offset, q_zero / Kd | ${WORST_PFDT_3S} s at \`${WORST_PFDT_CORNER}\` | +-3 ns | **${V4}** |
 ${TERM1_NOTE}
   **Divider-retiming flop clk->Q mismatch, worst corner -- now checked against
   something (issue #482).** The flop's mismatch-driven clk->Q DISPERSION is
@@ -2145,30 +1987,9 @@ ${TERM1_NOTE}
   ${DFF_PLUS_T4} s against term 4's stated +-3 ns envelope: **${V4C}**. The
   flop contributes ${DFF_T4_SHARE}% of that sum.
 
-  **This is why the flop does NOT get its own budget-table line**, which is
-  the question issue #482 asked. Two reasons, both measured rather than
-  asserted:
-
-  1. It is not an up/down mismatch term and not a charge-pump/PFD block term.
-     design/README.md's table already applies exactly this exclusion to the
-     bias generator ("it is a separate block ... the budget must be re-derived
-     rather than silently absorbed").
-  2. The number that made it look budget-sized was the wrong statistic. Prior
-     records quoted the flop's \`|mean|+3sigma\` (${WORST_DFF_3S} s at its
-     worst corner) alongside terms 1-4's, but those terms' means are ERRORS
-     centred near zero while the flop's mean is a nominal PROPAGATION DELAY.
-     At this campaign's worst corner the mean is
-     $(awk -v m="${WORST_DFF_SIG3_MEAN}" -v t="${WORST_DFF_3S}" 'BEGIN{printf "%.3g", (t>0)? 100*m/t : 0}')% of that figure -- i.e. it was reporting a
-     systematic delay, not a mismatch contribution, and that systematic delay
-     is already swept over the full 45-point grid by
-     \`sim/divider-ratio-dff\` (record \`20260801-125114-3f883e3\`, worst-case
-     \`tcq_r\` 3.70952e-10 s at \`ss\`/125C/2.97V -- which this campaign's own
-     worst-corner mean reproduces) and already checked there, against the
-     divider chain's retiming setup/hold margin. A budget line here would
-     double-count it.
-
-  What was genuinely unchecked was the DISPERSION, and the combined-offset
-  check above is now its verdict.
+  The mean clk->Q is a propagation delay. The retiming check in
+  \`sim/divider-ratio-dff\` covers that delay, while the combined offset above
+  includes the flop's within-corner mismatch dispersion.
 
 - **Result -- negative control (#602) -- ${CONTROL_VERDICT}**:
 
@@ -2184,10 +2005,8 @@ ${CONTROL_ROWS}
   | Corner | Term 1 \|mean\|+3sigma (signed; verdict) | Term 1 \`mean(\|x\|)+3*sd(\|x\|)\` (folded) | Term 2/2a \|mean\|+3sigma | Term 3 \|mean\|+3sigma | Term 4 \|mean\|+3sigma | DFF clk->Q mismatch 3sigma (and mean delay) |
   |---|---|---|---|---|---|---|
 ${PERCORNER_ROWS}
-- **Result -- pooled (all ${NUM_CORNERS} corners combined; reported for
-  completeness, NOT the verdict statistic -- pooling across corners mixes the
-  systematic corner-to-corner spread into a within-corner mismatch sigma, which
-  is the same reason the dff bullet gives for not pooling there)**:
+- **Result -- pooled across the measured grid** (the budget verdicts above
+  use the worst measured corner):
 
   | # | Term | Pooled mean / sd / \|mean\|+3sigma (n) |
   |---|---|---|
@@ -2201,8 +2020,8 @@ ${PERCORNER_ROWS}
   the nominal-only record): design/README.md's "Systematic (measured, all 45
   PVT corners)" column (terms 1-4) is the corner-swept MEAN (\`sw_stat_mismatch
   = 0\`). This record's numbers are the ADDITIONAL statistical dispersion
-  \`sw_stat_mismatch = 1\` adds on top, now itself corner-swept over the
-  ${NUM_CORNERS}-point vertex set named in the Corner-matrix field. They are
+  \`sw_stat_mismatch = 1\` adds on top, measured over the
+  ${NUM_CORNERS}-point grid named in the Corner-matrix field. They are
   not interchangeable and this record does not add them together.
 - **Links**:
   - Testbenches: \`sim/mc-cp-mismatch/testbench/tb_mc_cp_dc.sp\`,
@@ -2216,19 +2035,7 @@ ${PERCORNER_ROWS}
   - Raw logs and CSVs: \`${EVIDENCE_LINK}\`
   - Extracted metrics: \`mc_cp_dc.csv\`,
     \`mc_cp_switch.csv\`, \`mc_pfd_cp.csv\`, \`mc_dff_ctq.csv\`
-  - Prior record (nominal-only MC, not superseded, historical evidence):
-    \`sim/mc-cp-mismatch/records/20260731-212614-640560e.md\`
-  - Prior corner-combined records, at the 3-point diagonal subset this record's
-    axis replaces (both keep their bytes; the later one is superseded by this
-    record for this claim): \`sim/mc-cp-mismatch/records/20260817-135712-0e9cfc9.md\`
-    (#146), \`sim/mc-cp-mismatch/records/20260923-095854-1655e11.md\` (#482)
-  - Reduced-corner-grid precedent this record's axis exceeds:
-    \`sim/lock-detector/testbench/run.sh\` (\`WINDOW_CORNERS\`, 5 points)
-  - Mixed-bundle binding precedent cited in the Corner-matrix field:
-    \`sim/cp-compliance/records/20260802-061841-c24ee3a.md\` (worst-corner
-    \`wskew\` at \`fs\`/125C/3.63V), \`sim/lock-window-sizing/\` (window edges
-    binding at \`fs\` and \`ss\`)
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #597)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#597})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
 

@@ -8,26 +8,28 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-25T13:01:12Z (snapshot; compare against live labels)_
+_Generated: 2026-12-28T10:53:44Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
+- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Very Important
 
 `loom:very-important` (one counts per workspace); every stage takes these first.
 
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(held)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## Important
 
 `loom:important`; taken before unlabelled work.
 
+- **#149**: Layout: commit formal DRC-clean and LVS-clean reports for the PLL-block GDS *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(held)*
+- **#1092**: sim(mc-cp-mismatch): raise the per-corner draw count to klt yield's sample-size bar (n>=183) for budget terms 1-4
 
 ## Ready
 
@@ -40,28 +42,26 @@ _None._
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
 - **#237**: [Epic #542] 3A — gf180-pll maturation + Challenge #5 brief — open PR #981 (held)
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) — open PR #1074 (held)
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#1220**: Share check_riser_columns between cp_dumpbuf and cp_array, and drop the repeated declutter_riser_x tests
-- **#1228**: Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held)*
-- **#1231**: Use TreeTestCase in test_claim_checker_inventory instead of its copied setUp and assert helpers
+_None._
 
 ## Approved (Awaiting Merge)
 
-PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
+PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
-- **#1230**: cp_dumpbuf: share cp_array.check_riser_columns and drop repeated declutter tests — closes #1220
+- **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
+- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -73,8 +73,7 @@ Issues carrying `loom:curated`.
 - **#499**: sim: the Reference input contract (levels, edge rate, duty) is budget with no measurement and no owner — spec names a closed issue *(curated)* *(held)*
 - **#549**: sim: bound the batch-vs-pinned ngspice divergence with a cross-version overlap measurement on a shared operating point *(curated)* *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot *(curated)*
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)* *(held)*
-- **#826**: Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790) *(curated)*
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
@@ -89,15 +88,15 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 2 |
 | Very important | 1 |
-| Important | 3 |
+| Important | 4 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 3 |
-| Held, no other bucket | 12 |
-| PRs awaiting review | 2 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 9 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 10 |
+| PRs awaiting review | 0 |
+| Approved PRs awaiting merge | 2 |
+| Curated | 8 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |
 <!-- guide:plan-body:end -->

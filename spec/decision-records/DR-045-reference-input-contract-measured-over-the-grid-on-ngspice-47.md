@@ -114,7 +114,7 @@ edge occupies 12.5 % of the 40 ns period at 25 MHz and 0.5 % of the
 or 15.625 % and 0.625 % of those periods, respectively. The grid ran
 at 25 MHz only.
 
-**Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured shift is 0.5198 ns, 2× inside the 1 ns bound. Duty: 0.0000 ns at 30 % and 0.0000 ns at 70 %, against the 5 ps resolution floor applied at every corner — the rising-edge-only argument holds at every corner. The `d_fb` control moved by at most 0.77 ps. `dtdv_worst` spans 2.870e-09 … 3.507e-09 s/V; the threshold model's check residual is at most 120.73 ps; `vth_off` spans -0.1399 … +0.1880 V.
+**Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured shift is 0.5198 ns, 2× inside the 1 ns bound. Duty: 0.0000 ns at 30 % and 0.0000 ns at 70 %, against the 5 ps resolution floor applied at every corner — the rising-edge-only argument holds at every corner. The `d_fb` control moved by at most 0.77 ps. `dtdv_worst` spans 2.870e-09 … 3.507e-09 s/V; the threshold model's check residual (measured minus predicted `d_ref` at `wworst`) is negative at all 44 measured corners, from -120.73 to -73.73 ps — the model over-predicts the delay at every one of them, a systematic offset this record does not explain; `vth_off` spans -0.1399 … +0.1880 V.
 
 **Measured miss 1 — negative delay under the combined limits.** Seven of
 the nine `fs` corners have a negative `wworst/p0` delay, from -218.7 to
@@ -284,7 +284,9 @@ and by how much, is open. This record draws no loop-bandwidth, damping,
 stability or spur consequence from these ratios. Owed with #499: a near-pair
 run with `qnet` measured per cycle and the step ceiling and tolerances varied
 until the charge is resolved. #499 holds the exposure, and `spec/pll.md`'s
-period-jitter and reference-spur rows are marked accordingly.
+period-jitter and reference-spur rows are marked accordingly, as are the
+loop-bandwidth, phase-margin and lock-time rows (8, 8a, 9), which depend on
+the loop gain that `kd` scales.
 
 **3. DR-039’s cross-version comparison extends to the six pilot
 `d_ref` measurements only.** Each pilot job reproduced pinned-local

@@ -436,7 +436,7 @@ EOF
 # The "Environment provenance" block of a record, in the field order
 # sim/README.md prescribes.
 #
-# simenv_env_block [schematic-capture-note] [switches-note]
+# simenv_env_block [schematic-capture-note] [switches-note] [off-host execution summary]
 #   The first optional argument replaces the default schematic-capture
 #   sentence, for campaigns whose DUT netlist IS an xschem export
 #   (sim/README.md requires the schematic-capture version whenever the
@@ -473,6 +473,8 @@ simenv_env_block() {
   local switches="${2:-\`design.ngspice\` included first, leaving its default
     statistical switches \`sw_stat_global = sw_stat_mismatch = 0\` (nominal
     skew, no Monte Carlo)}"
+  local host_label=Host
+  if [ -n "${3:-}" ]; then host_label="Recording host"; fi
   cat <<EOF
   - PDK: \`$(simenv_pdk_variant)\`, open_pdks \`$(simenv_pdk_hash)\`
   - Models: \`libs.tech/ngspice/sm141064.ngspice\` (MIM devices via
@@ -480,8 +482,9 @@ simenv_env_block() {
     ${switches}
   - Simulator: $(simenv_ngspice_version). Schematic capture: ${capture}
   - Repo commit: \`$(simenv_git_sha)\` (${SIMENV_GIT_STATE:-$(simenv_git_state)} tree)
-  - Host: $(simenv_host)
+  - ${host_label}: $(simenv_host)
 EOF
+  if [ -n "${3:-}" ]; then printf '%s\n' "$3"; fi
 }
 
 # --------------------------------------------------------------------------

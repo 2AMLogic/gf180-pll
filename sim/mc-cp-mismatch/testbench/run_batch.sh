@@ -18,15 +18,17 @@
 # Deck bytes mirror simenv_run_deck's composition exactly -- same card order
 # (`.include design.ngspice`, `.lib <models> <section>`, `.temp`,
 # `.param sim_temp`, the kv overrides with `.option rndseed` special-cased,
-# `.include <campaign deck>`, `.end`) -- with exactly two path-spelling
-# differences the transport requires: PDK files are named through
+# `.include <campaign deck>`, `.end`) -- with exactly three differences the
+# transport requires. Two are path spellings: PDK files are named through
 # `$PDK_ROOT/...` (expanded by the executing host; the batch image pins
 # open_pdks f6eeac7) and repo files (campaign deck, dut.spice) are staged
-# relatively as unit inputs. Everything that could change a result -- corner
-# section, temp, supply, vctrl/dphi, sw_stat_mismatch, the per-sample seed --
-# is identical bytes to what simenv_run_deck writes locally. The unit id IS
-# run.sh's ${WORK} tag, so a collected log lands exactly where run.sh's
-# parsers and the record's log archiver expect it.
+# relatively as unit inputs. The third is the thread pin: a `.control` block
+# setting `num_threads=1` ahead of the campaign deck (see write_unit_deck).
+# Everything that could change a result -- corner section, temp, supply,
+# vctrl/dphi, sw_stat_mismatch, the per-sample seed -- is identical bytes to
+# what simenv_run_deck writes locally. The unit id IS run.sh's ${WORK} tag, so
+# a collected log lands exactly where run.sh's parsers and the record's log
+# archiver expect it.
 #
 # The DUT exports are the same files run.sh itself produces:
 #   design/netlist.sh --top pfd_cp ${WORK}   -> ${WORK}/dut.spice
@@ -61,7 +63,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXP="$(cd "${HERE}/.." && pwd)"
 REPO="$(cd "${EXP}/../.." && pwd)"
-WORK="${EXP}/work"
+# RUN_BATCH_WORK relocates the scratch tree for the compose test only
+# (sim/tests/test_mc_cp_fleet.py); a real run never sets it.
+WORK="${RUN_BATCH_WORK:-${EXP}/work}"
 
 GRID="${2:-}"
 BATCH_DIR="${WORK}/batch/${GRID:-<grid>}"
@@ -204,6 +208,26 @@ write_unit_deck() {
         echo ".param ${key}=${val}"
       fi
     done
+    # One OpenMP thread per ngspice process, from inside the deck. run.sh
+    # runs every local unit under `OMP_NUM_THREADS=1` (simenv_apply_omp_pin;
+    # its header records the ~44x that pin is worth on this campaign's stiff
+    # transients). A fleet worker spawns `ngspice -b` with no such pin and
+    # the request's `options.threads_per_worker` is not applied by the batch
+    # worker (klayout-tools#11552), so each unit ran on every core of its
+    # execution host: measured 2026-12-27 on a 16-vCPU host, an unpinned
+    # switching unit exceeds 420 s and a PFD unit 600 s against 17 s and
+    # 14 s pinned, which is why no 20-unit corner job fit the fleet's 3600 s
+    # ceiling. ngspice's `num_threads` shell variable is the in-deck form of
+    # the same pin: it takes effect before any analysis, is read by every
+    # stage deck alike whether that deck drives its transient from its own
+    # `.control` block (dc/sw/pfd) or relies on batch auto-run (dff), and
+    # leaves the printed values bit-for-bit identical to the env-pinned run
+    # on all four stages. It deliberately does NOT issue `run`: a control
+    # block that does re-runs an auto-run deck's analysis and prints its
+    # `.meas` rows three times.
+    echo ".control"
+    echo "  set num_threads=1"
+    echo ".endc"
     echo ".include \"${deckbase}\""
     echo ".end"
   } >"${out}"
