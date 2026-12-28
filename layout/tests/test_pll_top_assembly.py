@@ -99,6 +99,57 @@ class PlanIsTheNetlistTests(unittest.TestCase):
                 self.assemble.plan(NL.read(p))
 
 
+class NetlistReadTests(unittest.TestCase):
+    """``netlist.read`` on text other than the committed export. No KLayout needed.
+
+    The SPICE syntax rules are ``harness.spice_flatten.parse_subckts``'s, the
+    same parser the PFD/CP and lock-detector LVS references are built through
+    (issue #1245); these pin that ``read`` inherits them and keeps its own
+    top-level checks, each naming the file it read.
+    """
+
+    def test_indented_comment_before_an_instance_is_skipped(self):
+        text = NL.NETLIST.read_text().replace("XLD UP DN", "  *.probe\nXLD UP DN")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "pll_top.spice"
+            p.write_text(text)
+            self.assertEqual(NL.read(p), NL.read())
+
+    def test_missing_ends_is_refused(self):
+        text = NL.NETLIST.read_text()
+        for label, broken in (
+            ("pll_top's own .ends", text.replace(".ends", "", 1)),
+            ("the file's final .ends", text.rstrip()[: -len(".ends")] + "\n"),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / "pll_top.spice"
+                p.write_text(broken)
+                with self.assertRaises(ValueError):
+                    NL.read(p)
+
+    def test_top_level_diagnostics_name_the_file(self):
+        text = NL.NETLIST.read_text()
+        cases = {
+            "no .subckt pll_top": text.replace(".subckt pll_top ", ".subckt renamed "),
+            "unexpected top-level element 'R1'": text.replace("XLD UP DN", "R1 VDD VSS 1k\nXLD UP DN"),
+            "top-level instance XLD carries parameters ['m=1']": text.replace(
+                "VDD VSS lock_detector", "VDD VSS m=1 lock_detector"
+            ),
+            "XLD instantiates undefined subckt no_such_block": text.replace(
+                "VDD VSS lock_detector", "VDD VSS no_such_block"
+            ),
+            "XLD has 9 nets, lock_detector has 10 ports": text.replace(
+                "XLD UP DN LOCK VWIN LDT0", "XLD UP DN LOCK LDT0"
+            ),
+        }
+        for message, broken in cases.items():
+            with self.subTest(message), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / "pll_top.spice"
+                p.write_text(broken)
+                with self.assertRaisesRegex(ValueError, re.escape(f"{p}: {message}")):
+                    NL.read(p)
+
+
 def _decap_gate_regions(db, gds_path):
     """Merged ``poly2 AND comp AND mos_cap_mk`` regions of one 50 x 50 um size, plus
     the layer-(0, 0) shape count -- the physical VCO decap pair, wherever it sits."""
