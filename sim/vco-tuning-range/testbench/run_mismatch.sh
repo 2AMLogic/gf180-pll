@@ -541,7 +541,6 @@ finalize_evidence() {
     # verified receipt of this grid. Publication checks that same version and
     # the executed PDK stamp on every sample and control receipt, so it is
     # read here, at publication, after every unit has been consumed.
-    local replay_simulator
     replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${EXP}/work/${grid}/batch")
     simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
     FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}")
