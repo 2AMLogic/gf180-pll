@@ -8,7 +8,7 @@ statement about the whole PLL refers to; the skeleton's clean DRC result came
 only from every rule in the deck being silent on layer (0,0) (see that
 directory's `PROOF.md`) and says nothing about this file.
 
-**Verdict in one line:** every block is the real generator output, placed and
+**Initial option-A verdict (historical):** every block is the real generator output, placed and
 wired as the netlist says (checked from the exported GDS, with negative
 controls); the foundry DRC deck reports **1 violation on gf180mcuD: the
 `MIMTM.3` on the loop filter's C2 that `layout/evidence/loop-filter-layout/`
@@ -44,11 +44,10 @@ signoff result.
 > [`optionB-20261227/`](optionB-20261227/) (the sections below that this
 > affects are updated in place; everything else is as written):
 >
-> * the foundry DRC deck on gf180mcuD now reports **0 violations** -- the
->   `MIMTM.3` the option-A C2 carried is gone -- and a top-level LVS against a
->   composed flat reference **matches** (`optionB-20261227/PROOF.md`). Both on
->   KLayout 0.30.12, off the 0.28.16 pin, so neither is citable as a T1 item
->   3/4 result until reproduced on the pin;
+> * on 2026-12-28 a top-level LVS against a composed flat reference
+>   **matches** on KLayout 0.28.16. The stock variant-D DRC deck aborts
+>   on the pin in both deep and flat mode, so DRC closure remains owed
+>   ([`optionB-20261227/PROOF.md`](optionB-20261227/PROOF.md));
 > * the boundary, placements, tracks, 47 of 48 port accesses, the layer counts
 >   above and the area are unchanged; `loop_filter.VCTRL`'s access moved
 >   0.13 um and the `VCTRL` pin with it. "No block draws either layer" (How it
@@ -56,7 +55,7 @@ signoff result.
 >   and `access.py` now treats them as obstacles;
 > * `pll_top.gds` sha256 is `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261`
 >   (was `fbe40013...` at the immediate option-A predecessor). The option-B
->   record supersedes limitations 1 and 2 below. Limitations 3-9 still apply.
+>   record updates limitations 1 and 2 below. Limitations 3-9 still apply.
 
 ## What is assembled
 

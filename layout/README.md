@@ -344,9 +344,10 @@ own `1k`) on 2026-09-30, and the check is now **per top cell**: any cell whose
 verdicts exist only on some other engine fails the build unless it is named,
 with a reason, in the script's `OFF_PIN_TOPCELL_DISCLOSED`. Three cells are
 (`cp_leg_n`, `cp_leg_p`, `inv_tb`), none of them a PLL block or the warrant
-under one. See that same `PROOF-klayout-pin.md`, Addendum 1. The two
-2026-12-27 option-B `pll_top` logs have a separate exception tied to their
-paths, engine and verdicts. Further `pll_top` runs follow the usual pin rule.
+under one. See that same `PROOF-klayout-pin.md`, Addendum 1. The option-B
+`pll_top` LVS was reproduced on the pin on 2026-12-28. The DRC attempts
+on the pin ended in tool errors, and DRC closure is still owed. See
+[the option-B assembly proof](evidence/pll-top-layout/optionB-20261227/PROOF.md).
 
 The same check also grades the sentence above. Every version this file, the
 repository README, or `docs/chipalooza/challenge-5-proposal.md` states **as

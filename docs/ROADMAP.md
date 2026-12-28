@@ -47,10 +47,9 @@ This page says what comes next and why. It does not restate status: the machine 
 - **Layout.** All four sub-blocks are drawn, DRC-clean and LVS-matched on the foundry decks
   (generated table in `layout/STATUS.md`). The assembled `pll_top` GDS is committed —
   since 2026-12-27 with the option-B loop filter (#753) — and on the stock variant-D decks
-  it is DRC-clean (the `MIMTM.3` the option-A C2 carried is gone) and LVS-matched against a
-  composed flat reference
-  ([`PROOF.md`](../layout/evidence/pll-top-layout/optionB-20261227/PROOF.md)), both on a
-  KLayout (0.30.12) newer than the repository pin and not reproduced on it; and it measures
+  it is LVS-matched against a composed flat reference on the pinned KLayout 0.28.16
+  (2026-12-28). The DRC deck aborts on that engine in deep and flat mode
+  ([`PROOF.md`](../layout/evidence/pll-top-layout/optionB-20261227/PROOF.md)). It measures
   0.4078 mm² against the ratified 0.30 mm² area row (DR-041).
 - **PDK pin.** The repo is on open_pdks `f6eeac7` (#789). Re-qualifying the cited records (#790)
   is done for device characterization (#825) and lock-detector/divider (#827); the ledgers
@@ -63,8 +62,8 @@ This page says what comes next and why. It does not restate status: the machine 
 |---|---|---|
 | 1 Design sources | met | — |
 | 2 Layout | met | pins the committed GDS by content hash; a GDS change (the option-B reassembly) re-stales this row until re-attested |
-| 3 DRC clean | unmet | block-level clean report on the foundry deck; the option-B `pll_top` is clean only on KLayout 0.30.12 (#149, #753) |
-| 4 LVS clean | unmet | the option-B `pll_top` matches only on KLayout 0.30.12 (#987, #149, #753) |
+| 3 DRC clean | unmet | a completed clean `pll_top` run on the pinned foundry deck and engine; the pinned DRC run aborts (#149, #753) |
+| 4 LVS clean | unmet | block-level evidence envelope and citation; the option-B `pll_top` matches on the pinned engine (#987, #149, #753) |
 | 5 Corner verification vs ratified spec | unmet | digital: `partial_coverage` — three cited `klt sim` artifacts grade met (#1083, #1090); the lock-detector row is unratified. Analog: `no_evidence`, no campaign cited as a `klt sim` envelope |
 | 6 Monte Carlo evidence | unmet (digital: N/A) | analog `undersized_sample`: n < 183 per corner on the four budget terms (#1092) |
 | 7 Post-layout verification | unmet | needs a clean block layout to extract (#18) |
@@ -81,11 +80,12 @@ This page says what comes next and why. It does not restate status: the machine 
    of 2026-12-19 accepted the off-pin (KLayout 0.30.12) physical-verification run as recorded and
    returned DR-042 for ratification; DR-042 was ratified on 2026-12-24 by the two reviewer keys
    (PR #1201, merged as `dce6541f`, with no operator sign-off). Ratification decided the device
-   and is not signoff: post-layout equivalence is unmeasured, and the DRC/LVS
-   verdicts are still off the KLayout pin. The option-B `pll_top` reassembly
-   with its DRC and LVS run landed on 2026-12-27 (#753, under the operator's
-   2026-12-24 ruling); what is left is its on-pin reproduction (#149, #987)
-   and post-layout equivalence (#18), which needs its own scoped authorization
+   and is not signoff: post-layout equivalence is unmeasured, and the Decision 4
+   block-level verdicts were recorded off the pin. The option-B `pll_top` was
+   reassembled on 2026-12-27 (#753, under the operator's 2026-12-24 ruling).
+   The 2026-12-28 rerun on KLayout 0.28.16 gives an LVS match and two DRC
+   tool errors. What is left is DRC closure and the formal evidence citations
+   (#149, #987), and post-layout equivalence (#18), which needs its own scoped authorization
    with a cost cap, as the 2026-12-24 ruling says.
    *Done when* the formal DRC and LVS reports are committed and post-layout equivalence is
    recorded. Everything in layout signoff waits on that authorization.
@@ -108,11 +108,11 @@ This page says what comes next and why. It does not restate status: the machine 
 
 - **Cite the re-qualified records (#829), then item 8 (#843), then close #790 and #788** — after
   Now 2.
-- **Reassemble `pll_top` on the option-B loop filter, then formal DRC and LVS (#149, #987)** —
-  DR-042 was ratified on 2026-12-24, so this waits on the scoped authorization #753's hold note
-  asks for. PR #981 holds the first top-level LVS run (a mismatch, fully decomposed); #987 is
-  its successor run on the `f6eeac7` invocation. Done when both reports are committed and items 3
-  and 4 can be cited.
+- **Formal DRC and LVS for the reassembled option-B `pll_top` (#149, #987)** —
+  the 2026-12-28 pinned-engine LVS matches. The stock DRC deck aborts on the pinned engine;
+  compatibility must be resolved before claiming DRC closure. PR #981 holds the first
+  top-level LVS run (a mismatch, fully decomposed); #987 is its successor run on the
+  `f6eeac7` invocation. Done when both items 3 and 4 can be cited.
 - **Post-layout extracted re-run of the verification suite (#18)** — after #149. Done when
   extracted-netlist records sit beside their schematic baselines with deltas stated (item 7).
 - **Item 11 pairing.** The block-level
@@ -174,9 +174,9 @@ This page says what comes next and why. It does not restate status: the machine 
 
 ## Open direction questions
 
-1. DR-042 was ratified on 2026-12-24 (PR #1201). Is the option-B `pll_top` reassembly with
-   formal DRC and LVS (#149, #987) and the post-layout re-run (#18) authorized as the next layout
-   work, as #753's hold note asks?
+1. The option-B `pll_top` reassembly and pinned DRC/LVS attempts are recorded under #753.
+   How should the pinned-engine DRC incompatibility be resolved (#149), and when is the
+   post-layout re-run (#18) authorized?
 2. Closed-loop lock is not shown across PVT (`lock-time` 21/135 cold-start rows, `output-range`
    0/45) and no open issue owns the measurements left behind when #399, #437 and #540 closed.
    Should they be refiled, with what scope, and before or after layout signoff?

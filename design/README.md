@@ -1190,10 +1190,10 @@ data (#4 → #10), not DR-001's hand-calc placeholders:
   operator's ruling of 2026-12-19 and not reproduced on the pin
   (`layout/evidence/loop-filter-optionB-variantD/PROOF.md`). **Re-assembled
   2026-12-27** (#753): `pll_top` now carries this filter, and on the stock
-  variant-D decks it is DRC-clean and LVS-matched against a composed flat
-  reference, on the same off-pin engine and with the same not-reproduced
-  status (`layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`).
-  **Still pending:** post-layout equivalence. Ratification is
+  variant-D decks its LVS matches against a composed flat reference on the
+  pinned KLayout 0.28.16 (2026-12-28). The DRC deck aborts in deep and flat
+  mode on that engine (`layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`).
+  **Still pending:** DRC closure and post-layout equivalence. Ratification is
   not signoff; see DR-042 Decision 5 and Consequences. The pre-DR-042 `sim/`
   records measured the option-A device and are not relabelled.
 

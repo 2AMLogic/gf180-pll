@@ -23,9 +23,10 @@ submitting operator supplies outside this repository.
 This repository is, at the time of writing, **schematic-complete and at a
 first assembled top level**: each PLL sub-block's drawn, DRC-clean and
 LVS-matched state is the generated table in `layout/STATUS.md`,
-and the assembled `pll_top` GDS is committed but is not signoff — DRC-clean
-and LVS-matched since the 2026-12-27 option-B re-assembly (#753), but only on
-KLayout 0.30.12, off the pinned engine, and over the ratified area row (§6). Every §5 number is therefore a *schematic-level* simulation result:
+and the assembled `pll_top` GDS contains the option-B filter (#753). LVS
+matches on the pinned KLayout 0.28.16; DRC aborts on that engine and the
+area is over the ratified row (§6). Every §5 number is therefore a
+*schematic-level* simulation result:
 extracted-netlist re-verification of that top level is still to be run.
 This proposal documents the block honestly at that maturity: §5's
 target-specification table reports what the schematic-level `sim/` evidence
@@ -1794,11 +1795,10 @@ tell asserting it from quoting it.
   signoff.** It places the four blocks above plus the physical loop filter
   (issue #748) and wires them against `design/netlist/pll_top.spice`; its
   wiring is checked from the exported file, with negative controls. Since
-  the 2026-12-27 re-assembly with DR-042's option-B C2 (#753) the foundry
-  DRC deck reports **0 violations** — the `MIMTM.3` the option-A device
-  carried is gone — and a top-level LVS against a composed flat reference
-  **matches**; both on KLayout 0.30.12, off the 0.28.16 pin, so neither is
-  citable as a T1 item 3/4 result until reproduced on it (#149). Evidence:
+  the 2026-12-27 re-assembly with DR-042's option-B C2 (#753), top-level
+  LVS against a composed flat reference **matches** on KLayout 0.28.16
+  (2026-12-28). The stock variant-D DRC deck **aborts** on the pinned
+  engine in both deep and flat mode (#149). Evidence:
   `layout/evidence/pll-top-layout/PROOF.md`.
 - **Post-layout extracted-netlist re-verification is still to be run**
   (issue #18). Every number in §5 is a schematic-level simulation result,
@@ -2016,9 +2016,9 @@ more.
    current sources.
 7. **Top-level DRC/LVS closure and post-layout re-verification are still
    open** (§6). Block-level layout exists (per-sub-block state: the generated table in `layout/STATUS.md`) — and since issue #297 so does an assembled `pll_top` GDS,
-   with the option-B loop filter since 2026-12-27 (#753): DRC-clean and
-   LVS-matched on the stock variant-D decks, but only on KLayout 0.30.12 (off
-   the pin), and no extraction yet, so every §5 number remains
+   with the option-B loop filter since 2026-12-27 (#753): LVS-matched on
+   the pinned engine, DRC incomplete due to tool errors, and no extraction
+   yet, so every §5 number remains
    schematic-level. Tracked at issues #149 (formal DRC/LVS reporting) and #18
    (post-layout re-verification). Earlier revisions named **#17** here, the
    floorplan issue, which closed on 2026-09-08 having delivered exactly the
@@ -2239,8 +2239,8 @@ submission date.
   mismatch) and which has since been run in earnest against the PLL
   sub-blocks, with the PDK's own foundry signoff-deck and `run_lvs.py` output
   committed beside each GDS (§6; verdicts in the generated table in `layout/STATUS.md`). What remains open at the top level is DRC/LVS
-  closure and extraction: the assembled `pll_top` GDS is committed, DRC-clean
-  and LVS-matched since 2026-12-27 but only on KLayout 0.30.12, off the pin (§6). The gf180mcu PDK (`gf180mcuD`
+  closure, formal LVS citation and extraction. The assembled `pll_top` GDS is
+  committed, LVS-matched on KLayout 0.28.16, and DRC incomplete (§6). The gf180mcu PDK (`gf180mcuD`
   variant) is resolved via the standard `PDK_ROOT`/`PDK` environment convention
   this repository uses throughout. Every cited `sim/` record's own
   Environment-provenance field states the exact pinned toolchain versions

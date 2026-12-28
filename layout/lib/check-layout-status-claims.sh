@@ -189,9 +189,6 @@
 #     leaf-cell generator proofs and `inv_tb`, the DRC/LVS harness's own
 #     bring-up proof (with its two deliberate fault negative controls), none of
 #     which is a PLL block or the warrant under one.
-#   * DR-042 also discloses two dated pll_top verdicts on KLayout 0.30.12.
-#     The exception applies to those exact records. Later pll_top runs are
-#     graded against the pin as usual.
 #
 # (An eighth guard, the PIN RESTATEMENT RULE, graded what the documents say the
 # KLayout pin is. Removed in #812 stage 2: the documents now point at
@@ -798,14 +795,6 @@ def fail(msg):
     sys.stderr.write("FAIL: %s\n" % msg)
 
 
-# DR-042 records these two option-B pll_top verdicts on the available engine.
-# Each exception covers only the named result in its dated log.
-OPTION_B_ENGINE = "KLayout 0.30.12"
-OPTION_B_TOP_VERDICTS = {
-    "pll-top-layout/optionB-20261227/drc-variant-D/drc.stdout.log": "DRC-clean",
-    "pll-top-layout/optionB-20261227/lvs-variant-D/lvs.stdout.log": "LVS-match",
-}
-
 # Off-pin logs that are committed on purpose, each with the reason it is not a
 # defect. Paths are relative to layout/evidence/. Every entry is asserted to
 # exist, so a stale one fails rather than quietly widening the exemption.
@@ -913,9 +902,6 @@ OFF_PIN_DISCLOSED = {
         "VCTRL landing control rerun on hashed input with KLayout 0.30.12 (issue #753)",
     "loop-filter-optionB-variantD/lvs-variant-D-control-short-mim-plates/replay/lvs.stdout.log":
         "plate-short control rerun on hashed input with KLayout 0.30.12 (issue #753)",
-    **dict.fromkeys(
-        OPTION_B_TOP_VERDICTS, "stock variant-D option-B pll_top record (issue #753, DR-042), awaiting on-pin reproduction"
-    ),
 }
 
 # Cell-level counterpart to OFF_PIN_DISCLOSED: top cells whose graded verdicts
@@ -968,15 +954,10 @@ for rel, text, cell in deck_logs(evidence):
         verdicts.add("DRC-clean")
     if LVS_MATCH in text:
         verdicts.add("LVS-match")
-    recorded = OPTION_B_TOP_VERDICTS.get(rel)
-    if recorded and (version != OPTION_B_ENGINE or cell != "pll_top" or recorded not in verdicts):
-        fail("layout/evidence/%s must record the %s verdict for pll_top on %s"
-             % (rel, recorded, OPTION_B_ENGINE))
-        recorded = None
     if version or direct_results or verdicts:
         logs.append({
             "rel": rel, "version": version, "cell": cell,
-            "verdicts": verdicts, "dated_verdict": recorded,
+            "verdicts": verdicts,
         })
 
 on_pin = [entry for entry in logs if pin is not None and entry["version"] == pin]
@@ -1029,14 +1010,10 @@ for entry in logs:
     for what in entry["verdicts"]:
         graded_tops.setdefault((entry["cell"], what), []).append(entry)
 missing_pin = set()
-dated_only = set()
 for (top, what), entries in sorted(graded_tops.items()):
     if top in OFF_PIN_TOPCELL_DISCLOSED:
         continue
     if pin and any(e["version"] == pin for e in entries):
-        continue
-    if all(e["dated_verdict"] == what for e in entries):
-        dated_only.add(top)
         continue
     missing_pin.add(top)
     fail(
@@ -1070,13 +1047,11 @@ print(
     "pin, %d deliberately exempt (%s)"
     % (
         len(graded_cells),
-        len(graded_cells - exempt_cells - dated_only - missing_pin),
+        len(graded_cells - exempt_cells - missing_pin),
         len(exempt_cells),
         ", ".join(sorted(exempt_cells)) or "none",
     )
 )
-if dated_only:
-    print("  %s has verdicts supported only by the dated option-B record" % ", ".join(sorted(dated_only)))
 sys.exit(1 if failed else 0)
 PY
 }

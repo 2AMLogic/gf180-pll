@@ -3,19 +3,18 @@
 `pll_top.gds` was re-assembled with DR-042's ratified loop filter -- C2 drawn
 as the option-B `cap_mim_2f0_m4m5_noshield`, between Metal4 and Metal5 --
 in place of DR-006's option-A device, and run through the foundry gf180mcuD
-decks unmodified. This directory is that run. The parent record
+decks unmodified. The assembly and reference date from 2026-12-27. The
+[2026-12-28 pinned-engine run](../optionB-20261228-pin/) is the physical
+verification record for this stream. The parent record
 ([`../PROOF.md`](../PROOF.md)) covers the option-A assembly. Its 2026-10-09
 update records the VCO decap regeneration. The VCO tap strap subsequently
 changed the option-A stream in `389cf07d` before the option-B reassembly.
 
-**Verdict in one line:** on the stock variant-D decks the re-assembled
-`pll_top` is **DRC-clean (0 violations; the option-A assembly's one violation,
-`MIMTM.3` on the loop filter's C2, is gone)** and **LVS-matched** against a
-flat reference composed from the five blocks' own references
-(`Netlists match.`); both runs are on KLayout **0.30.12, not the 0.28.16 pin**,
-which is not obtainable where this ran, so neither verdict is citable as a
-T1 item 3/4 result until it is reproduced on the pin (DR-042 Decision 5). The
-post-layout extraction and simulation (#18) were not run.
+**Verdict in one line:** KLayout **0.28.16** matches the assembled
+`pll_top` against its composed flat LVS reference. The same engine aborts
+the stock variant-D DRC deck in both deep and flat mode. Top-level DRC
+closure remains unmet; the post-layout extraction and simulation (#18)
+were not run. The area remains 0.4078 mm² against the ratified ≤ 0.30 mm² row.
 
 ## What changed from the committed (option-A) assembly
 
@@ -23,8 +22,8 @@ post-layout extraction and simulation (#18) were not run.
 |---|---|---|
 | Loop filter C2 | `cap_mim_2f0_m2m3_noshield`: FuseTop under Metal3, 1604 Via2 | `cap_mim_2f0_m4m5_noshield`: FuseTop under Metal5, 1604 Via4 |
 | `loop_filter` block copy | `evidence/loop-filter-layout/loop_filter.gds` (`--mim-option A`) | `evidence/loop-filter-optionB-variantD/loop_filter.gds` (the generator's default) |
-| Foundry DRC, variant D | 1 violation, `MIMTM.3`, in the historical option-A run | **0 violations** |
-| Foundry LVS | not run | **match** against `pll_top.spice` (this directory) |
+| Foundry DRC, variant D | 1 violation, `MIMTM.3`, in the historical option-A run | **tool error on 0.28.16** (both attempts incomplete) |
+| Foundry LVS | not run | **match on 0.28.16** against `pll_top.spice` (this directory) |
 | `pll_top.gds` sha256 | `fbe4001364aa586f6bdbf1babe85cbb4d40d8fbf4560b899ee158d7f5f12b11c` (immediate predecessor) | `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261` |
 
 The 2026-10-09 option-A stream recorded in `../PROOF.md` hashes to
@@ -58,45 +57,57 @@ Via4 and 36 pin labels on Metal5 (`81/10`), top cell only.
   drawing, a Via4 bridging the plates outside FuseTop as a short, and a block
   Metal5 shape under a port's column as a refused assembly.
 
-## Foundry DRC
+## Foundry DRC (2026-12-28)
 
-```
+Set `KLAYOUT_BIN` to the standalone 0.28.16 executable (see Provenance) and
+use an interpreter that imports `klayout.db` and `docopt`.
+
+```sh
 python3 layout/run_pv.py drc layout/evidence/pll-top-layout/pll_top.gds --top pll_top \
-    --run-dir layout/evidence/pll-top-layout/optionB-20261227/drc-variant-D --offgrid
+    --run-dir layout/evidence/pll-top-layout/optionB-20261228-pin/drc-variant-D --offgrid
+python3 layout/run_pv.py drc layout/evidence/pll-top-layout/pll_top.gds --top pll_top \
+    --run-dir layout/evidence/pll-top-layout/optionB-20261228-pin/drc-variant-D-flat --offgrid --run-mode flat
 ```
 
 | Item | Value |
 |---|---|
-| Deck switches (from `drc-variant-D/drc.stdout.log`) | variant D, 5LM, METAL_TOP 11K, MIM option **B**, deep mode, off-grid checks on; every rule table the deck selects (`Selected decks:` lists all, including `mim_b`, `metal4`, `metal5`, `metaltop`, the `V3.*`/`V4.*` via tables, `pres`, `sab`); density and antenna off (the deck's defaults, not run) |
+| Deck switches | variant D, 5LM, METAL_TOP 11K, MIM option **B**, 2 threads, `decks=all,-density` (off-grid and antenna decks included) |
 | Design area the deck reports | 407,776.24 um^2 |
-| Exit | 0 |
-| Result | **`DRC RESULT: SUCCESS (0 violations)`**; `pll_top.lyrdb` carries 0 items |
+| Deep mode | runner exit 1, harness exit 2; aborts at rule `V1.1`: `Heap lost: the DeepShapeStore container no longer exists in Region::edges` |
+| Flat mode | runner exit 1, harness exit 2; aborts at rule `ANT.16_i_ANT.2`: `undefined method 'evaluate_nets'` |
+| Result | **DRC incomplete**; both logs end in a tool error before the deck emits a verdict |
 
-`MIMTM.3` was "MiM bottom plate overlap of top plate" with the bottom plate
-taken as Metal4: an option-A device on the option-B deck. With C2 drawn as the
-option-B device the rule is satisfied, and no other rule fires -- the deck's
-FEOL rules over every block, every metal and via rule including the top-level
-Metal4/Metal5/Via3/Via4 and the loop filter's new Metal4/Metal5/Via3/Via4, and
-the off-grid checks. Rule coverage is evidenced by the deck configuration
-above and the layer census below, not by a clean report listing rules.
+Both stdout logs and their partial report databases are in
+[`../optionB-20261228-pin/`](../optionB-20261228-pin/). The flat retry uses the
+deck's own execution-mode switch and selects the same 176 decks. It passes
+the deep-mode failure point but hits the missing antenna-check API. The
+partial databases cannot establish a clean result. The deck is unchanged
+and no selected rule was disabled.
 
-## Foundry LVS
+The initial 2026-12-27 off-pin DRC and LVS bundles remain inspectable at
+PR #1235's [reviewed head `e7c39fd9`](https://github.com/2AMLogic/gf180-pll/tree/e7c39fd95d098604f1a6972f62dfc398b69352b5/layout/evidence/pll-top-layout/optionB-20261227).
+The operator rejected their use as physical-verification evidence on
+2026-12-28. The proposed merge replaces those bundles with these pinned
+results and removes the special gate exception. No previously merged
+evidence is removed.
+
+## Foundry LVS (2026-12-28)
 
 ```
 PYTHONPATH=layout python3 -m pll_top.top_level.reference --outdir layout/evidence/pll-top-layout/optionB-20261227
 python3 layout/run_pv.py lvs layout/evidence/pll-top-layout/pll_top.gds \
     layout/evidence/pll-top-layout/optionB-20261227/pll_top.spice --top pll_top \
-    --run-dir layout/evidence/pll-top-layout/optionB-20261227/lvs-variant-D
+    --run-dir layout/evidence/pll-top-layout/optionB-20261228-pin/lvs-variant-D
 ```
 
 | Item | Value |
 |---|---|
-| Deck switches (from `lvs-variant-D/lvs.stdout.log`) | `SIMPLIFY option: false`, `COMBINE option: true`, deep mode, METAL_TOP 11K, METAL_STACK 5LM, POLY_RES 3k, MIM Option **B**; `--lvs-sub VSS` (the harness default) |
+| Deck switches (from [`lvs.stdout.log`](../optionB-20261228-pin/lvs-variant-D/lvs.stdout.log)) | `SIMPLIFY option: false`, `COMBINE option: true`, `TOP_LVL_PINS: false`, deep mode, METAL_TOP 11K, METAL_STACK 5LM, POLY_RES 3k, MIM Option **B**; `--lvs-sub VSS` (the harness default) |
 | Reference | `pll_top.spice`, 809 cards (799 `M`, 7 `R`, 3 `C`), composed by `layout/pll_top/top_level/reference.py` |
-| Extracted | `lvs-variant-D/pll_top.cir`: 799 `M$`, 4 `R$`, 3 `C$`; the loop filter's four series `ppolyf_u` come out as one 428 um resistor (`R$534`, the deck's `COMBINE`), the VCO's three `ppolyf_u_3k` as themselves |
-| The MIM | extracted as `C$538 VCTRL GND_VCO\|VSS cap_mim_2f0fF A=985.96P P=125.6U` -- the 31.4 x 31.4 um plate, on `VCTRL` and the deck's one substrate node |
+| Extracted | [`pll_top.cir`](../optionB-20261228-pin/lvs-variant-D/pll_top.cir): 799 `M$`, 4 `R$`, 3 `C$`; the loop filter's four series `ppolyf_u` come out as one 428 um resistor (`R$534`, the deck's `COMBINE`), the VCO's three `ppolyf_u_3k` as themselves |
+| The MIM | extracted as `C$538 VCTRL GND_VCO\|VSS 1.97192e-12 cap_mim_2f0fF A=985.96P P=125.6U` -- the 31.4 x 31.4 um plate, on `VCTRL` and the deck's one substrate node |
 | Exit | 0 |
-| Result | **`INFO : Congratulations! Netlists match.`** (7.2 s) |
+| Result | **`INFO : Congratulations! Netlists match.`** (11.2 s) |
 
 **The reference.** `reference.py` composes the flat `pll_top` reference from
 the five blocks' own `reference_netlist()` outputs, with the wiring read from
@@ -114,7 +125,9 @@ loop-filter reference names for C2 (`devices.MIM_LVS_MODELS`, PR #1157).
 top-level run (not on `main`) found the option-A C2 invisible to the
 variant-D deck: under `MIM Option selected: B` the Metal2/Metal3 device does
 not extract as a device at all. With C2 drawn option-B it extracts, as the
-card above shows, and the comparison matches.
+card above shows, and the comparison matches. The extracted `.SUBCKT pll_top`
+has no formal ports with the deck's default `TOP_LVL_PINS=false`. See the GDS
+pin walk below for top-level port verification.
 
 ## Connectivity from the exported GDS (`netcheck.py`)
 
@@ -160,20 +173,29 @@ Unchanged from the parent record: bounding box (0, -21.0)-(1317.66, 288.47) um
 | Generator | `layout/pll_top/top_level/` -- `cd layout && python3 -m pll_top.top_level.assemble --outdir evidence/pll-top-layout --check` |
 | Netlist | `design/netlist/pll_top.spice`, read by `top_level/netlist.py`; the block references from each block's `reference_netlist()` |
 | Layout writer | `klayout` Python wheel 0.30.14 |
-| PV KLayout | **0.30.12** (`/usr/bin/klayout`) -- off the 0.28.16 pin; PV python a throwaway venv in the checkout -- `check-env.txt` |
+| PV KLayout | **0.28.16**, Ubuntu Noble package `klayout_0.28.16-0ubuntu0.24.04.1_amd64.deb`, unpacked locally; see [`check-env.txt`](../optionB-20261228-pin/check-env.txt) |
+| Package SHA-256 | `9962d4c3f93ae642e0ee15f9579f7da8216c2fbcbc0f8c5edf1bb44b90da7152`, verified against the Ubuntu archive's signed `noble-updates` universe package index |
+| PV Python | Python 3.12; `klayout` wheel 0.30.14 and `docopt` 0.6.2 for the harness and LVS runner |
+| LVS reference SHA-256 | `707948bf17c0e5a79e60b489ea049fdc011a9dd88ab47e352dc70a0635468472` (`pll_top.spice`) |
 | PDK | open_pdks `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, `gf180mcuD` (repository default) |
 | klt | 0.10.14.dev890+g7f510ae0cc2a (`klt cells`/`klt stats` cross-checks only) |
 
+The Ubuntu package is available from the
+[Ubuntu archive mirror](https://mirrors.kernel.org/ubuntu/pool/universe/k/klayout/klayout_0.28.16-0ubuntu0.24.04.1_amd64.deb).
+It was extracted with `dpkg-deb -x` to a private directory; the launcher
+executes its `usr/lib/klayout/klayout` with `LD_LIBRARY_PATH` pointing to that
+same package's `usr/lib/klayout` directory. `KLAYOUT_BIN` points to this
+launcher, named `klayout` so the harness also resolves the same executable
+when the LVS runner calls it through PATH. The existing system KLayout was
+left installed.
+
 ## Limitations (stated, not papered over)
 
-1. **Off the KLayout pin.** Both verdicts are from 0.30.12. No 0.28.16 binary
-   is obtainable where this ran -- KLayout's GitHub releases have none for
-   0.28.16 and apt offers only 0.30.12 -- the same provenance
-   `../../loop-filter-optionB-variantD/PROOF.md` records for the block-level
-   run the operator accepted as recorded on 2026-12-19. `check-layout-status-claims.sh`
-   checks the path, tool version, top cell and verdict of each dated log.
-   T1 items 3 and 4 require reproduction on 0.28.16. The four sub-blocks
-   each have their own on-pin verdicts.
+1. **DRC could not complete on the pin.** KLayout 0.28.16 aborts the
+   pinned PDK's unmodified DRC deck in both deep and flat mode. The
+   operator's 2026-12-28 ruling requires on-pin DRC and LVS; only LVS is
+   reproduced. T1 item 3 remains unmet. The raw LVS match is available for
+   item 4; the block-level klt evidence envelope and citation are still owed.
 2. **The reference is composed, not the schematic.** It restates the five
    blocks' own flat references, each the one its block-level LVS was recorded
    against, and maps `GND_VCO` onto `VSS` for the deck's one substrate node.
@@ -182,9 +204,9 @@ Unchanged from the parent record: bounding box (0, -21.0)-(1317.66, 288.47) um
 3. **No post-layout extraction or simulation** (#18). The operator's ruling of
    2026-12-24 did not approve it; DR-042's post-layout equivalence item stays
    unmeasured.
-4. **No density or antenna DRC** (deck defaults off), and **ERC** was not
-   re-run on this file (the parent record's `PROOF-erc.md` is the option-A
-   assembly's).
+4. **Density DRC was excluded**. The selected antenna rules could not
+   complete on the pinned engine. **ERC** was not re-run on this file
+   (the parent record's `PROOF-erc.md` is the option-A assembly's).
 5. **Area** is over the ratified row (above).
 6. **Supply risers are mostly single vias** and are not IR-drop-analysed
    (parent record, limitation 6).

@@ -26,7 +26,7 @@ simulation only; nothing has been fabricated or measured.
 | Closed-loop bring-up | Not done. Single-corner smoke test passes; the full-grid lock-time, output-range and supply-sensitivity campaigns do not yet show sustained lock across PVT. | [`sim/STATUS.md`](sim/STATUS.md) |
 | Period jitter | Deterministic component covers 45 of the mandated 45 PVT corners; the random component is bounded, not estimated. | [`sim/STATUS.md`](sim/STATUS.md) |
 | Reference spur | Closed-loop record covers 5 of the 45 PVT corners at 150 MHz; the 200 MHz band-top sweep is measured at all 45 corners and **11 miss the −55 dBc line** (worst −49.69 dBc). | [`sim/STATUS.md`](sim/STATUS.md); [`sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md`](sim/reference-spur-band-top/records/20261122-174251-f9f5a7c.md) |
-| Layout | Per-sub-block drawn / DRC-clean / LVS-matched state is the generated table in `layout/STATUS.md`. The assembled `pll_top` GDS (all five blocks, with DR-042's option-B loop filter since 2026-12-27, #753) is committed; on the stock variant-D decks it is DRC-clean and LVS-matched, both on KLayout 0.30.12 off the 0.28.16 pin and not citable as signoff until reproduced on it, and its area is over the ratified row. | [`layout/STATUS.md`](layout/STATUS.md) |
+| Layout | Per-sub-block drawn / DRC-clean / LVS-matched state is the generated table in `layout/STATUS.md`. The assembled `pll_top` GDS (all five blocks, with DR-042's option-B loop filter since 2026-12-27, #753) is committed; the stock variant-D LVS matches on KLayout 0.28.16, the DRC deck aborts on the same pinned engine, and its area is over the ratified row. | [`layout/STATUS.md`](layout/STATUS.md) |
 | Silicon | Not started. `measurements/` stays empty until there is any. | [`measurements/`](measurements/) |
 
 The machine verdict of record is `signoff/tier-report.json`, described in
@@ -127,9 +127,9 @@ The upper bound on random jitter applies at 150 MHz. Layout has reached a
 first assembled top level — the per-sub-block drawn, DRC-clean and LVS-matched
 state is the generated table in [`layout/STATUS.md`](layout/STATUS.md)
 — and the assembled
-`pll_top` GDS is DRC-clean and LVS-matched on the stock variant-D decks since
-the 2026-12-27 option-B re-assembly (#753), but only on KLayout 0.30.12 (off the
-pinned engine), and measures 0.4078 mm² against the 0.30 mm² row, so top-level
+`pll_top` GDS with the option-B filter (#753) matches the stock variant-D
+LVS on KLayout 0.28.16 (2026-12-28). The DRC deck aborts on that engine,
+and the assembly measures 0.4078 mm² against the 0.30 mm² row. Top-level
 signoff and post-layout re-verification are both still ahead
 ([`layout/evidence/pll-top-layout/PROOF.md`](layout/evidence/pll-top-layout/PROOF.md)).
 

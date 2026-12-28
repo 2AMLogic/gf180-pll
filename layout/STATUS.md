@@ -24,12 +24,11 @@ by `layout/lib/check-layout-status-claims.sh`); the campaign-side narrative is i
   wiring checked from the exported file
   (`layout/evidence/pll-top-layout/PROOF.md`). Since the 2026-12-27
   re-assembly with DR-042's option-B filter (#753,
-  `layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`) the foundry DRC
-  deck reports **0 violations** on variant D — the `MIMTM.3` the option-A C2
-  carried is gone — and a top-level LVS against the composed flat reference
-  **matches**; both on KLayout 0.30.12, off the 0.28.16 pin and not reproduced
-  on it, so neither is citable as a T1 item 3/4 result until it is. It is
-  **not signoff**: extracted-netlist re-verification is still to run (#18);
+  `layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`), top-level LVS
+  against the composed flat reference **matches** on the pinned KLayout
+  0.28.16 (2026-12-28). The stock variant-D DRC deck **aborts** in deep and
+  flat mode on the same engine, so DRC closure remains unmet. Top-level
+  signoff is still pending: extracted-netlist re-verification is owed (#18);
   and the measured 0.4078 mm² is over the ratified 0.30 mm² area row.
 
 The table below is regenerated from the evidence tree by
