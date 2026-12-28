@@ -163,6 +163,18 @@
 #                                     # no PDK. Non-zero exit if a leg fails.
 #   SIM_JOBS=8 ./run_mismatch.sh      # cap parallelism
 #   N_SAMPLES=.. ./run_mismatch.sh    # override per-band sample count
+#   ./run_mismatch.sh --control-points
+#                                     # print CONTROL_POINTS, one row per line,
+#                                     # no simulator -- the fleet transport's
+#                                     # compose grid is checked against this
+#   SIM_FLEET_REPLAY=1 ./run_mismatch.sh [--control]
+#                                     # fleet transport (#826): consume each
+#                                     # unit's fleet-produced log, collected by
+#                                     # testbench/run_batch.sh into
+#                                     # work/nominal/<tag>/ (samples) and
+#                                     # work/control/<tag>/ (control), instead
+#                                     # of running ngspice here. A missing log
+#                                     # is a hard error, never a local fall-back.
 
 set -euo pipefail
 
@@ -191,6 +203,53 @@ simenv_apply_omp_pin
 DECK="${HERE}/tb_vco_mismatch.sp"
 DUT_SRC="${REPO}/design/netlist/vco.spice"
 WORK="${EXP}/work-mismatch"
+# Control runs share the campaign's scratch tree locally. Under fleet replay
+# each grid has its own cache root (testbench/run_batch.sh: the two
+# `band0_seedNNN` sample families of this directory must not share one), so
+# the samples read from the `nominal` root and the control from `control`.
+FLEET_GRID=nominal
+if [ "${SIM_FLEET_REPLAY:-0}" = "1" ]; then
+  WORK="${EXP}/work/${FLEET_GRID}"
+  CONTROL_WORK="${EXP}/work/control"
+else
+  CONTROL_WORK="${WORK}"
+fi
+
+# --- Fleet replay transport (#826) ------------------------------------------
+#
+# On a dispatch host KLT_SIM_BACKEND=batch selects the remote batch fleet, and
+# simenv_guard_local_grid (#740) correctly refuses this campaign's multi-unit
+# local fan-out there. The fleet's sanctioned route for a campaign that
+# composes its own decks is `klt sim`'s deck-list transport: each unit's deck
+# ships byte-for-byte, runs with `ngspice -b` on its own execution host, and
+# the raw stdout comes back. testbench/run_batch.sh composes exactly the decks
+# simenv_run_deck composes, submits them, and collects each unit's stdout to
+# <cache root>/<tag>/ngspice.log -- the path simenv_run_deck itself writes.
+# With SIM_FLEET_REPLAY=1 this file then runs its ENTIRE reduction, control,
+# statistics and record-minting path unchanged, minus the local ngspice.
+#
+# Call as:  if ! fleet_replay_skip "${tag}" [cache-root]; then simenv_run_deck_retried ...; fi
+# Returns 0 (skip the engine) when replaying and the log is present; 1 when
+# not replaying (the caller runs ngspice as before); exits 3 when replaying
+# and the log is missing.
+fleet_replay_skip() {
+  if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then return 1; fi
+  local tag="$1" root="${2:-${WORK}}"
+  if [ -s "${root}/${tag}/ngspice.log" ]; then return 0; fi
+  echo "ERROR: SIM_FLEET_REPLAY=1 but ${root}/${tag}/ngspice.log is missing." >&2
+  echo "       Refusing to fall back to a local ngspice run; collect the unit" >&2
+  echo "       first (testbench/run_batch.sh collect ${FLEET_GRID:-<grid>})." >&2
+  exit 3
+}
+
+# Tree state as the campaign STARTED, not as the record renders (#826). The
+# minting heredocs below call simenv_env_block after this run has already
+# written its artifacts, and untracked output would make a mint-time
+# `git status --porcelain` read "DIRTY" from a committed starting tree -- how
+# every record this campaign minted before #826 came to say "DIRTY tree".
+# Captured here, before any artifact is written, and handed to
+# simenv_env_block through its SIMENV_GIT_STATE override.
+SIMENV_GIT_STATE="$(simenv_git_state)"
 
 # The VCO's frequency is set in part by a poly resistor (the V->I
 # degeneration resistor and the constant-gm reference resistor) -- the MOS
@@ -262,10 +321,12 @@ run_one() {
   tsettle=$(awk -v f="${flo}" 'BEGIN{printf "%.6g", 1.2*4/f}')
   tstop=$(awk -v ts="${tsettle}" -v f="${flo}" 'BEGIN{printf "%.6g", ts + 1.2*7/f}')
   tmax=$(awk -v f="${fhi}" 'BEGIN{printf "%.6g", 1/(80*f)}')
-  simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${CORNER}" "${TEMP}" \
-    "vsup=${VDD}" "vctrl=${VCTRL}" "b0v=$((b0))*${VDD}" "b1v=$((b1))*${VDD}" "b2v=$((b2))*${VDD}" \
-    "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
-    "mc_mismatch=1" "rndseed=${seed}" >/dev/null
+  if ! fleet_replay_skip "${tag}"; then
+    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${CORNER}" "${TEMP}" \
+      "vsup=${VDD}" "vctrl=${VCTRL}" "b0v=$((b0))*${VDD}" "b1v=$((b1))*${VDD}" "b2v=$((b2))*${VDD}" \
+      "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
+      "mc_mismatch=1" "rndseed=${seed}" >/dev/null
+  fi
   local log="${WORK}/${tag}/ngspice.log" f i
   f=$(simenv_meas "${log}" f1)
   i=$(simenv_meas "${log}" i1)
@@ -362,7 +423,7 @@ control_run_one() {
   local runtag="${13}" mism="${14}" seed="${15}" sfile="${16}"
   local ctag="${cb}_${temp}c_${vdd}v"
   local tag="ctl_${stage}_${ctag}_${runtag}"
-  stage_netlist "${WORK}/${tag}"
+  stage_netlist "${CONTROL_WORK}/${tag}"
   # Identical window sizing to the sample path this point belongs to -- +/-30%
   # for the single-band scripts' points, 45%/45% for run_band_pair_worst_corner.sh's
   # (#622), carried per point in the CONTROL_POINTS row rather than hardcoded --
@@ -374,11 +435,13 @@ control_run_one() {
   tsettle=$(awk -v f="${flo}" 'BEGIN{printf "%.6g", 1.2*4/f}')
   tstop=$(awk -v ts="${tsettle}" -v f="${flo}" 'BEGIN{printf "%.6g", ts + 1.2*7/f}')
   tmax=$(awk -v f="${fhi}" 'BEGIN{printf "%.6g", 1/(80*f)}')
-  simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${libs}" "${temp}" \
-    "vsup=${vdd}" "vctrl=${vctrl}" "b0v=$((b0))*${vdd}" "b1v=$((b1))*${vdd}" "b2v=$((b2))*${vdd}" \
-    "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
-    "mc_mismatch=${mism}" "rndseed=${seed}" >/dev/null
-  local log="${WORK}/${tag}/ngspice.log" f i
+  if ! fleet_replay_skip "${tag}" "${CONTROL_WORK}"; then
+    simenv_run_deck_retried "${DECK}" "${CONTROL_WORK}" "${tag}" "${libs}" "${temp}" \
+      "vsup=${vdd}" "vctrl=${vctrl}" "b0v=$((b0))*${vdd}" "b1v=$((b1))*${vdd}" "b2v=$((b2))*${vdd}" \
+      "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
+      "mc_mismatch=${mism}" "rndseed=${seed}" >/dev/null
+  fi
+  local log="${CONTROL_WORK}/${tag}/ngspice.log" f i
   f=$(simenv_meas "${log}" f1)
   i=$(simenv_meas "${log}" i1)
   [ -n "${f}" ] && [ -n "${i}" ] || { echo "ERROR: missing f1/i1 for ${tag}" >&2; return 1; }
@@ -414,11 +477,26 @@ case "${1:-}" in
     run_one "$@"
     exit 0
     ;;
+  --control-points)
+    # The control grid, one row per point, for the transport's compose check.
+    printf '%s\n' "${CONTROL_POINTS[@]}"
+    exit 0
+    ;;
   --recheck-control)
     # The shared simenv_recheck_control (sim/lib/simenv.sh, where the
     # verdict/report machinery lives), given this script's usage name, EXP
     # root, report label and absent-artifact hint.
     shift
+    # A fleet-minted record's evidence is the checksum-verified archive named
+    # by its manifest; materialise it for this command's lifetime.
+    if [[ "${1:-}" =~ ^[0-9]{8}-[0-9]{6}-[a-f0-9]{7}$ ]] &&
+       [ -f "${REPO}/manifests/artifacts/vco-tuning-range-$1.manifest.json" ] &&
+       [ ! -d "${EXP}/corners/$1" ]; then
+      evidence_tmp=$(mktemp -d)
+      trap 'rm -rf "${evidence_tmp}"' EXIT
+      python3 "${HERE}/fleet_archive.py" restore "${evidence_tmp}" "$1"
+      set -- "$1" "${evidence_tmp}"
+    fi
     simenv_recheck_control "${1:-}" "${EXP}" "run_mismatch.sh" "vco-tuning-range negative control" \
       "that record predates this campaign's own
        committed negative control (#602) and delegated the check by
@@ -433,6 +511,41 @@ mkdir -p "${WORK}"
 [ -f "${DUT_SRC}" ] || {
   echo "ERROR: ${DUT_SRC} missing -- run design/netlist.sh --top vco" >&2
   exit 1
+}
+
+# Evidence location. A local run commits corners/<id>/; a fleet run (#826)
+# publishes one archive to the artifact store and commits its manifest. The
+# record text keeps naming `corners/<id>/…` either way; under replay those
+# paths name members of the archive.
+if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+  mkdir -p "${WORK}/batch" "${CONTROL_WORK}"
+  exec 9>"${WORK}/batch/transport.lock"
+  flock 9
+fi
+record_evidence_dir() {
+  if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then echo "${EXP}/work/evidence/$1"; else echo "${EXP}/corners/$1"; fi
+}
+set_evidence_links() {
+  EVIDENCE_LINK="sim/vco-tuning-range/corners/${RID}/"
+  EVIDENCE_LOCATION="committed under \`sim/vco-tuning-range/corners/${RID}/\`"
+  if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+    EVIDENCE_LINK="manifests/artifacts/vco-tuning-range-${RID}.manifest.json"
+    EVIDENCE_LOCATION="stored as one checksum-verified archive named by \`manifests/artifacts/vco-tuning-range-${RID}.manifest.json\` -- every \`corners/${RID}/…\` path in this record names a member of it; \`python3 sim/vco-tuning-range/testbench/fleet_archive.py restore <dir> ${RID}\` materialises it with no simulator"
+  fi
+}
+finalize_evidence() {
+  local grid="$1"
+  FLEET_PROVENANCE=""
+  if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+    # The record's simulator line is the worker's, read from the first
+    # verified receipt of this grid. Publication checks that same version and
+    # the executed PDK stamp on every sample and control receipt, so it is
+    # read here, at publication, after every unit has been consumed.
+    local replay_simulator
+    replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${EXP}/work/${grid}/batch")
+    simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
+    FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}")
+  fi
 }
 
 if [ "${1:-}" = "--check" ]; then
@@ -456,21 +569,23 @@ fi
 
 if [ "${1:-}" = "--control" ]; then
   RID=$(simenv_record_id)
+  set_evidence_links
   SNAPDIR="${EXP}/netlist-snapshots"
-  CORNERSDIR="${EXP}/corners/${RID}"
+  CORNERSDIR="$(record_evidence_dir "${RID}")"
   RECORDSDIR="${EXP}/records"
   mkdir -p "${SNAPDIR}" "${CORNERSDIR}" "${RECORDSDIR}"
   cp "${DUT_SRC}" "${SNAPDIR}/${RID}-vco-mismatch.spice"
   SHA_VCO=$(simenv_sha256 "${SNAPDIR}/${RID}-vco-mismatch.spice")
 
   echo "vco-tuning-range --control: ${#CONTROL_POINTS[@]} sampled points x 5 runs"
-  simenv_emit_control_evidence "${CORNERSDIR}" "${WORK}" \
+  simenv_emit_control_evidence "${CORNERSDIR}" "${CONTROL_WORK}" \
     "vco-tuning-range (negative control)" "${RID}" \
     "design/netlist/vco.spice (committed export)" \
     "${#CONTROL_POINTS[@]} sampled (corner, Vctrl, band) points x 5 runs (seeds ${CONTROL_SEED_A}/${CONTROL_SEED_B}, sw_stat_mismatch 1 and 0)" \
     "${CONTROL_SWITCHES_NOTE}" \
     control_campaign \
-    "$(( ${#CONTROL_POINTS[@]} * 5 ))"
+    "$(( ${#CONTROL_POINTS[@]} * 5 ))" "${SIM_FLEET_REPLAY:-0}"
+  finalize_evidence control
   CONTROL_CSV="${CORNERSDIR}/negative_control.csv"
   CONTROL_ROWS="$(simenv_control_md_rows "${CONTROL_CSV}")"
   CONTROL_RC=0
@@ -520,7 +635,7 @@ if [ "${1:-}" = "--control" ]; then
   exactly, so the production sample path is unchanged.
 - **Environment provenance**:
 $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this testbench includes it directly (same convention as tb_vco_tuning.sp/.spice's pre-harness sibling)" \
-  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this record runs each point at BOTH \`sw_stat_mismatch = 1\` and \`sw_stat_mismatch = 0\` (via the deck's \`mc_mismatch\` handle, see Netlist provenance) -- comparing the two IS the measurement. \`sw_stat_global\` stays 0 throughout, with \`.option rndseed\` set per run")
+  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this record runs each point at BOTH \`sw_stat_mismatch = 1\` and \`sw_stat_mismatch = 0\` (via the deck's \`mc_mismatch\` handle, see Netlist provenance) -- comparing the two IS the measurement. \`sw_stat_global\` stays 0 throughout, with \`.option rndseed\` set per run" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: **${#CONTROL_POINTS[@]} (corner, temperature, supply,
   Vctrl, band) points** -- every point the Monte Carlo sample records in this
   experiment directory actually sample, and no others. The exact list, with each
@@ -622,7 +737,7 @@ ${CONTROL_ROWS}
   - Design: \`design/vco.sch\`, \`design/vco_bias.sch\`
   - Netlist snapshot:
     \`sim/vco-tuning-range/netlist-snapshots/${RID}-vco-mismatch.spice\`
-  - Raw logs: \`sim/vco-tuning-range/corners/${RID}/\`
+  - Evidence: \`${EVIDENCE_LINK}\` -- ${EVIDENCE_LOCATION}
   - Extracted metrics:
     \`sim/vco-tuning-range/corners/${RID}/negative_control.csv\`
   - Sample records this control validates (none superseded):
@@ -633,7 +748,7 @@ ${CONTROL_ROWS}
     \`run_band_pair_worst_corner.sh\` (#622)
   - Sibling campaign's own control (same three legs, same schema):
     \`sim/mc-cp-mismatch/records/\`
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issues #602, #622)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#602, #622})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
   echo "vco-tuning-range: wrote ${RECORD}"
@@ -642,8 +757,12 @@ EOF
 fi
 
 echo "vco-tuning-range mismatch: N_SAMPLES=${N_SAMPLES}/band x ${#BAND_POINTS[@]} bands at ${CORNER_TAG}/${TEMP}C/${VDD}V, Vctrl=${VCTRL}, $(simenv_jobs) parallel jobs"
-# Refuse a multi-unit local grid on a batch-backend host (#740).
-simenv_guard_local_grid "$(( N_SAMPLES * ${#BAND_POINTS[@]} ))" "vco-tuning-range" || exit $?
+# Refuse a multi-unit local grid on a batch-backend host (#740). Under fleet
+# replay no engine runs here at all (every unit's log was produced on the
+# fleet and is consumed from the cache root), so the refusal does not apply.
+if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then
+  simenv_guard_local_grid "$(( N_SAMPLES * ${#BAND_POINTS[@]} ))" "vco-tuning-range" || exit $?
+fi
 
 rm -f "${WORK}"/band*.csv
 
@@ -664,18 +783,21 @@ EXPECT=$(( N_SAMPLES * ${#BAND_POINTS[@]} ))
 # Mint the evidence record.
 # --------------------------------------------------------------------------
 RID=$(simenv_record_id)
+set_evidence_links
 SNAPDIR="${EXP}/netlist-snapshots"
-CORNERSDIR="${EXP}/corners/${RID}"
+CORNERSDIR="$(record_evidence_dir "${RID}")"
 RECORDSDIR="${EXP}/records"
 mkdir -p "${SNAPDIR}" "${CORNERSDIR}" "${RECORDSDIR}"
 
 cp "${DUT_SRC}" "${SNAPDIR}/${RID}-vco-mismatch.spice"
 SHA_VCO=$(simenv_sha256 "${SNAPDIR}/${RID}-vco-mismatch.spice")
 
-for f in "${WORK}"/band*_seed*/ngspice.log; do
-  [ -f "${f}" ] || continue
-  cp "${f}" "${CORNERSDIR}/$(basename "$(dirname "${f}")")_${CORNER_TAG}_${TEMP}c_${VDD}v.log"
-done
+if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then
+  for f in "${WORK}"/band*_seed*/ngspice.log; do
+    [ -f "${f}" ] || continue
+    cp "${f}" "${CORNERSDIR}/$(basename "$(dirname "${f}")")_${CORNER_TAG}_${TEMP}c_${VDD}v.log"
+  done
+fi
 
 OUT="${CORNERSDIR}/mismatch.csv"
 {
@@ -692,14 +814,15 @@ OUT="${CORNERSDIR}/mismatch.csv"
 # delegated the check by citation to sim/mc-cp-mismatch.
 # --------------------------------------------------------------------------
 echo "vco-tuning-range mismatch: negative control (${#CONTROL_POINTS[@]} points x 5 runs) ..."
-simenv_emit_control_evidence "${CORNERSDIR}" "${WORK}" \
+simenv_emit_control_evidence "${CORNERSDIR}" "${CONTROL_WORK}" \
   "vco-tuning-range (negative control)" "${RID}" \
   "design/netlist/vco.spice (committed export)" \
   "${#CONTROL_POINTS[@]} sampled (corner, Vctrl, band) points x 5 runs (seeds ${CONTROL_SEED_A}/${CONTROL_SEED_B}, sw_stat_mismatch 1 and 0)" \
   "${CONTROL_SWITCHES_NOTE}" \
   control_campaign \
-  "$(( ${#CONTROL_POINTS[@]} * 5 ))"
+  "$(( ${#CONTROL_POINTS[@]} * 5 ))" "${SIM_FLEET_REPLAY:-0}"
 CONTROL_CSV="${CORNERSDIR}/negative_control.csv"
+finalize_evidence "${FLEET_GRID}"
 CONTROL_ROWS="$(simenv_control_md_rows "${CONTROL_CSV}")"
 CONTROL_RC=0
 simenv_control_report "${CONTROL_CSV}" "vco-tuning-range negative control" || CONTROL_RC=$?
@@ -796,7 +919,7 @@ cat >"${RECORD}" <<EOF
   other change to the DUT.
 - **Environment provenance**:
 $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this testbench includes it directly (same convention as tb_vco_tuning.sp/.spice's pre-harness sibling)" \
-  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_mismatch.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include specifically so the later declaration wins -- see this record's own note on the harness-ordering finding above; sw_stat_mismatch defaults to 0 in every OTHER sim/vco-tuning-range/ record, including this campaign's own harness-driven testbench/tb.json sweep, unaffected by this file")
+  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_mismatch.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include specifically so the later declaration wins -- see this record's own note on the harness-ordering finding above; sw_stat_mismatch defaults to 0 in every OTHER sim/vco-tuning-range/ record, including this campaign's own harness-driven testbench/tb.json sweep, unaffected by this file" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: ONE nominal PVT point -- \`${CORNER_TAG}\` (-> \`.lib\`
   section \`typical\`) / ${TEMP} C / ${VDD} V, Vctrl = ${VCTRL} V (mid-window).
   **Axes not swept**: temperature, supply, MOS process corner, Vctrl (beyond
@@ -908,14 +1031,14 @@ ${CONTROL_ROWS}
   - Design: \`design/vco.sch\`, \`design/vco_bias.sch\`, \`design/vco_stage.sch\`
   - Netlist snapshot:
     \`sim/vco-tuning-range/netlist-snapshots/${RID}-vco-mismatch.spice\`
-  - Raw logs: \`sim/vco-tuning-range/corners/${RID}/\`
+  - Evidence: \`${EVIDENCE_LINK}\` -- ${EVIDENCE_LOCATION}
   - Extracted metrics: \`sim/vco-tuning-range/corners/${RID}/mismatch.csv\`
   - Systematic sweep this record adds dispersion on top of (unchanged,
     untouched): \`sim/vco-tuning-range/testbench/tb.json\`,
     \`sim/vco-tuning-range/records/20260804-164956-72883fb.md\`
   - Sibling Monte Carlo methodology (parse-time-seed finding, corner-combined
     precedent): \`sim/mc-cp-mismatch/\`
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #146)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#146})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
 

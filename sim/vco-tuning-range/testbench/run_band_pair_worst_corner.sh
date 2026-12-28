@@ -190,6 +190,14 @@
 #   ./run_band_pair_worst_corner.sh --grid   # print the grid and exit (no simulator)
 #   N_SAMPLES=.. ./run_band_pair_worst_corner.sh   # draws PER POINT (default 200)
 #   SIM_JOBS=.. ./run_band_pair_worst_corner.sh    # parallel ngspice processes
+#   SIM_FLEET_REPLAY=1 ./run_band_pair_worst_corner.sh
+#                                         # fleet transport (#826): consume each
+#                                         # draw's fleet-produced log, collected
+#                                         # by testbench/run_batch.sh into
+#                                         # work/pairgrid/<tag>/, instead of
+#                                         # running ngspice here. A missing log
+#                                         # is a hard error, never a local
+#                                         # fall-back.
 #
 # Cost, MEASURED on this host by running it, not estimated: the full 11-point
 # grid at N_SAMPLES=200 is 2200 joint draws (two transient analyses per parse)
@@ -225,6 +233,29 @@ simenv_apply_omp_pin
 DECK="${HERE}/tb_vco_band_pair.sp"
 DUT_SRC="${REPO}/design/netlist/vco.spice"
 WORK="${EXP}/work-band-pair-worst-corner"
+# Under fleet replay (#826) this grid has its own cache root.
+FLEET_GRID=pairgrid
+if [ "${SIM_FLEET_REPLAY:-0}" = "1" ]; then WORK="${EXP}/work/${FLEET_GRID}"; fi
+
+# --- Fleet replay transport (#826) ------------------------------------------
+# See run_mismatch.sh's section of the same name: testbench/run_batch.sh
+# composes exactly the decks simenv_run_deck composes, runs them on the batch
+# fleet, and collects each unit's stdout to <cache root>/<tag>/ngspice.log;
+# with SIM_FLEET_REPLAY=1 this file then runs its reduction and record
+# minting unchanged, minus the local ngspice. A missing log is a hard error.
+fleet_replay_skip() {
+  if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then return 1; fi
+  local tag="$1"
+  if [ -s "${WORK}/${tag}/ngspice.log" ]; then return 0; fi
+  echo "ERROR: SIM_FLEET_REPLAY=1 but ${WORK}/${tag}/ngspice.log is missing." >&2
+  echo "       Refusing to fall back to a local ngspice run; collect the unit" >&2
+  echo "       first (testbench/run_batch.sh collect ${FLEET_GRID})." >&2
+  exit 3
+}
+
+# Tree state as the campaign STARTED, not as the record renders (#826); see
+# run_mismatch.sh.
+SIMENV_GIT_STATE="$(simenv_git_state)"
 
 # Band A is the LOWER band of the pair, measured at the TOP of its control
 # window (its f_max); band B is the UPPER band, measured at the BOTTOM (its
@@ -291,7 +322,9 @@ SYS_RAW="${EXP}/corners/${SYS_RECORD}/raw_measures.csv"
 # script mints is a fixed, checkable reference; `--grid` asserts the file
 # exists, so widening one of the two without the other fails loudly here
 # instead of minting a dangling citation.
-CONTROL_RECORD=20260927-214737-546a397
+# Overridable so a re-qualified grid record (#826) cites the re-qualified
+# control minted beside it, once that control's record is on the tree.
+CONTROL_RECORD="${CONTROL_RECORD:-20260927-214737-546a397}"
 
 # point_id <bundle> <temp> <vdd> <band_a> -- the key used in the CSV, in every
 # committed log's filename, and in the record's per-point table. One string, so
@@ -383,13 +416,15 @@ run_one() {
   local a0 a1 a2 b0 b1 b2
   a0=$(( band_a & 1 )); a1=$(( (band_a >> 1) & 1 )); a2=$(( (band_a >> 2) & 1 ))
   b0=$(( band_b & 1 )); b1=$(( (band_b >> 1) & 1 )); b2=$(( (band_b >> 2) & 1 ))
-  simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${libs}" "${temp}" \
-    "vsup=${vdd}" "vctrl0=${VCTRL_A}" "vctrl1=${VCTRL_B}" \
-    "b0c0=${a0}" "b1c0=${a1}" "b2c0=${a2}" \
-    "b0c1=${b0}" "b1c1=${b1}" "b2c1=${b2}" \
-    "ts0=${ts0}" "tstop0=${tstop0}" "tmax0=${tmax0}" \
-    "ts1=${ts1}" "tstop1=${tstop1}" "tmax1=${tmax1}" \
-    "rndseed=${seed}" >/dev/null
+  if ! fleet_replay_skip "${tag}"; then
+    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${libs}" "${temp}" \
+      "vsup=${vdd}" "vctrl0=${VCTRL_A}" "vctrl1=${VCTRL_B}" \
+      "b0c0=${a0}" "b1c0=${a1}" "b2c0=${a2}" \
+      "b0c1=${b0}" "b1c1=${b1}" "b2c1=${b2}" \
+      "ts0=${ts0}" "tstop0=${tstop0}" "tmax0=${tmax0}" \
+      "ts1=${ts1}" "tstop1=${tstop1}" "tmax1=${tmax1}" \
+      "rndseed=${seed}" >/dev/null
+  fi
   local log="${WORK}/${tag}/ngspice.log" la lb fa ia fb ib
   la=$(grep "^MCVCOPAIR_A " "${log}" | tail -1)
   lb=$(grep "^MCVCOPAIR_B " "${log}" | tail -1)
@@ -486,7 +521,7 @@ print_grid() {
 # makes re-minting a record from an already-complete work directory cheap --
 # useful when the record TEXT needed a fix and the samples did not. Off by
 # default, so a plain invocation is always a clean, from-scratch campaign.
-if [ "${SIM_RESUME:-0}" = "1" ] && [ "${1:-}" = "--one" ] && [ -n "${4:-}" ] && [ -s "${4}" ]; then
+if [ "${SIM_RESUME:-0}" = "1" ] && [ "${SIM_FLEET_REPLAY:-0}" != "1" ] && [ "${1:-}" = "--one" ] && [ -n "${4:-}" ] && [ -s "${4}" ]; then
   echo "vco-tuning-range band-pair: SIM_RESUME=1 -- ${4} already present, skipping" >&2
   exit 0
 fi
@@ -501,6 +536,13 @@ case "${1:-}" in
     exit $?
     ;;
 esac
+
+if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+  # Record the worker's simulator. Publication checks the same version and
+  # the executed PDK stamp on every receipt.
+  replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${WORK}/batch")
+  simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
+fi
 
 simenv_require_tools
 mkdir -p "${WORK}"
@@ -532,8 +574,22 @@ fi
 
 TOTAL_DRAWS=$(( ${#GRID[@]} * N_SAMPLES ))
 echo "vco-tuning-range band-pair: ${#GRID[@]} grid points x N_SAMPLES=${N_SAMPLES} JOINT draws = ${TOTAL_DRAWS} draws, $(simenv_jobs) parallel jobs"
-# Refuse a multi-unit local grid on a batch-backend host (#740).
-simenv_guard_local_grid "${TOTAL_DRAWS}" "vco-tuning-range" || exit $?
+# Refuse a multi-unit local grid on a batch-backend host (#740). Under fleet
+# replay no engine runs here at all, so the refusal does not apply.
+if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then
+  simenv_guard_local_grid "${TOTAL_DRAWS}" "vco-tuning-range" || exit $?
+fi
+
+# Evidence location. A local run commits corners/<id>/; a fleet run (#826)
+# publishes one archive to the artifact store and commits its manifest.
+if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+  mkdir -p "${WORK}/batch"
+  exec 9>"${WORK}/batch/transport.lock"
+  flock 9
+fi
+record_evidence_dir() {
+  if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then echo "${EXP}/work/evidence/$1"; else echo "${EXP}/corners/$1"; fi
+}
 
 if [ "${SIM_RESUME:-0}" != "1" ]; then
   rm -f "${WORK}"/mc_*.csv
@@ -582,20 +638,26 @@ done
 # --------------------------------------------------------------------------
 RID=$(simenv_record_id)
 SNAPDIR="${EXP}/netlist-snapshots"
-CORNERSDIR="${EXP}/corners/${RID}"
+CORNERSDIR="$(record_evidence_dir "${RID}")"
 RECORDSDIR="${EXP}/records"
 mkdir -p "${SNAPDIR}" "${CORNERSDIR}" "${RECORDSDIR}"
 
 cp "${DUT_SRC}" "${SNAPDIR}/${RID}-vco-band-pair-worst-corner.spice"
 SHA_VCO=$(simenv_sha256 "${SNAPDIR}/${RID}-vco-band-pair-worst-corner.spice")
 
+EVIDENCE_LINK="sim/vco-tuning-range/corners/${RID}/"
+EVIDENCE_LOCATION="committed under \`sim/vco-tuning-range/corners/${RID}/\`"
 # The run tag already carries the point id, so the committed log name needs no
 # corner suffix appended to it -- unlike the single-point version of this script,
 # where the tag was only `pair_seedNNN` and the corner had to be glued on here.
-for f in "${WORK}"/pair_*_seed*/ngspice.log; do
-  [ -f "${f}" ] || continue
-  cp "${f}" "${CORNERSDIR}/$(basename "$(dirname "${f}")").log"
-done
+# Under fleet replay the logs are not copied: the archive is built from the
+# collected cache by fleet_archive.py at publish time.
+if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then
+  for f in "${WORK}"/pair_*_seed*/ngspice.log; do
+    [ -f "${f}" ] || continue
+    cp "${f}" "${CORNERSDIR}/$(basename "$(dirname "${f}")").log"
+  done
+fi
 
 OUT="${CORNERSDIR}/mismatch.csv"
 {
@@ -773,6 +835,13 @@ else
   it."
 fi
 
+FLEET_PROVENANCE=""
+if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
+  FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${FLEET_GRID}" "${RID}")
+  EVIDENCE_LINK="manifests/artifacts/vco-tuning-range-${RID}.manifest.json"
+  EVIDENCE_LOCATION="stored as one checksum-verified archive named by \`manifests/artifacts/vco-tuning-range-${RID}.manifest.json\` -- every \`corners/${RID}/…\` path in this record names a member of it; \`python3 sim/vco-tuning-range/testbench/fleet_archive.py restore <dir> ${RID}\` materialises it with no simulator"
+fi
+
 if [ "${GRID_VERDICT}" = "PASS" ]; then
   RATIO_NOTE="
   **Every sampled pair stays overlapped with both bands drawn jointly.** All
@@ -879,7 +948,7 @@ cat >"${RECORD}" <<EOF
   still present.
 - **Environment provenance**:
 $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this testbench includes it directly" \
-  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_band_pair.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include so the later declaration wins -- same harness-ordering finding sim/vco-tuning-range/records/20260817-143524-0e9cfc9.md documents in full")
+  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_band_pair.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include so the later declaration wins -- same harness-ordering finding sim/vco-tuning-range/records/20260817-143524-0e9cfc9.md documents in full" "${FLEET_PROVENANCE}")
 - **Corner matrix run**: **${#GRID[@]} points**, each TWO bands per draw at
   opposite ends of the control window, ${N_SAMPLES} joint draws per point
   (${TOTAL_DRAWS} draws total). The sampled set spans **all five MOS bundles**
@@ -1094,6 +1163,7 @@ ${RATIO_NOTE}
   - Design: \`design/vco.sch\`, \`design/vco_bias.sch\`, \`design/vco_stage.sch\`
   - Netlist snapshot:
     \`sim/vco-tuning-range/netlist-snapshots/${RID}-vco-band-pair-worst-corner.spice\`
+  - Evidence: \`${EVIDENCE_LINK}\` -- ${EVIDENCE_LOCATION}
   - Raw logs: \`sim/vco-tuning-range/corners/${RID}/\` (${TOTAL_DRAWS} draw logs,
     two analyses each, named \`pair_<point_id>_seedNNN.log\`)
   - Extracted metrics: \`sim/vco-tuning-range/corners/${RID}/mismatch.csv\`
@@ -1126,7 +1196,7 @@ ${RATIO_NOTE}
     why this grid tests the ordering instead of assuming it:
     \`sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md\`,
     \`sim/mc-cp-mismatch/testbench/run.sh\`
-- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue #622)
+- **Timestamp / author**: $(date -u +%Y-%m-%dT%H:%M:%SZ), agent-builder (issue ${SIM_AUTHOR_ISSUE:-#622})
 $(simenv_supersedes_field "${SIM_SUPERSEDES:-}")
 EOF
 
