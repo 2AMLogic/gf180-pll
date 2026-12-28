@@ -140,6 +140,10 @@ case "$(basename "$0") $2 $3" in
   *) u=../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001 mos=ss tb=band_pair ;;
 esac
 mkdir -p "$u"
+# ngspice would take either of these over the pinned model file.
+if [[ -e $u/sm141064.spice || -n ${NGSPICE_INPUT_DIR:-} ]]; then
+  echo "stand-in: a local model shadows the pin" >&2; exit 9
+fi
 root="${DECK_ROOT:-$GF180_PDK_ROOT}/libs.tech/${DECK_DIR:-ngspice}"
 {
   echo ".include \"$root/design.ngspice\""
@@ -157,13 +161,21 @@ fi | grep -v "^${DROP:-none}" > "$u/ngspice.log"
 """
 
     SHA = r"""#!/usr/bin/env bash
-case "$PWD" in
-  */retired/*) printf '%s  x\n' 6edba54d23b3 091cb530bf85 b7918b5ad4f4 ;;
-  *) printf '%s  x\n' f6f4a96e18fc 7e222f050318 9b85cd009968 ;;
-esac
+for f in "$@"; do
+  case "$PWD/$f" in
+    */retired/*/sm141064.ngspice) d=6edba54d23b3 ;;
+    */retired/*/design.ngspice) d=091cb530bf85 ;;
+    */retired/*/sm141064_mim.ngspice) d=b7918b5ad4f4 ;;
+    */design.ngspice) d=7e222f050318 ;;
+    */sm141064_mim.ngspice) d=9b85cd009968 ;;
+    */sm141064.spice) d=${SIBLING_DIGEST:-f6f4a96e18fc} ;;
+    *) d=f6f4a96e18fc ;;
+  esac
+  printf '%s  %s\n' "$d" "$f"
+done
 """
 
-    def _run(self, **extra):
+    def _run(self, stale=(), **extra):
         section = _doc_text().split(self.HEADING, 1)[1]
         probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +194,10 @@ esac
             for path, body in scripts.items():
                 path.write_text(body, encoding="utf-8")
                 path.chmod(0o755)
+            for unit in stale:
+                leftover = bench.parent / unit / "sm141064.spice"
+                leftover.parent.mkdir(parents=True)
+                leftover.write_text("* retired models\n", encoding="utf-8")
             env = {**os.environ, "OLD": str(directory / "retired"),
                    "GF180_PDK_ROOT": str(directory / "installed"),
                    "SIMDIR": str(stubs), "SCRATCH": str(directory / "scratch")}
@@ -194,6 +210,22 @@ esac
         run = self._run()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("IDENTICAL: all 10 measurement lines", run.stdout)
+
+    def test_a_stale_local_model_sibling_cannot_shadow_the_pin(self):
+        run = self._run(stale=(
+            "work-mismatch/band0_seed001",
+            "work-mismatch/band7_seed001",
+            "work-band0-worst-corner/band0_seed001",
+            "work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001",
+            "work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001",
+        ), NGSPICE_INPUT_DIR="{tmp}")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("IDENTICAL: all 10 measurement lines", run.stdout)
+
+    def test_a_replaced_model_sibling_is_refused(self):
+        run = self._run(SIBLING_DIGEST="6edba54d23b3")
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertNotIn("IDENTICAL", run.stdout)
 
     def test_decks_that_do_not_name_the_selected_pin_are_refused(self):
         for case in ({"DECK_ROOT": "{tmp}/installed"}, {"DECK_DIR": "models"}):

@@ -1256,6 +1256,12 @@ above both used the new PDK and so did not isolate it. Run from the repo
 root with `OLD` set to the unpacked retired `gf180mcuD` directory;
 `SIMDIR` selects the simulator (`/usr/bin` → ngspice-42, `~/.local/bin` →
 ngspice-47), and the output opens with the version the run read.
+The re-pinned `sm141064.ngspice` loads its model sections from
+`sm141064.spice` by relative name, so the block checks that file's digest
+too (the same bytes as `sm141064.ngspice`). ngspice resolves such a name
+from its working directory (the unit directory) or `NGSPICE_INPUT_DIR`
+ahead of the pinned model directory, so the block removes each unit
+directory before its run and unsets that variable.
 
 ```bash
 (
@@ -1264,6 +1270,7 @@ ngspice-47), and the output opens with the version the run read.
   new=$(realpath -e "${GF180_PDK_ROOT:-$HOME/.ciel/gf180mcuD}")
   if [[ $old == "$new" ]]; then echo "Both pins resolve to $old" >&2; exit 1; fi
   scratch="${SCRATCH:-$(mktemp -d)}"; mkdir -p "$scratch"
+  unset NGSPICE_INPUT_DIR
   export PATH="${SIMDIR:-/usr/bin}:$PATH" OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 SIM_FLEET_REPLAY=0
   ngspice -v 2>&1 | awk '/ngspice-/ {gsub(/^\*+ /,""); sub(/ :.*/,""); print; exit}'
   cd sim/vco-tuning-range/testbench
@@ -1279,17 +1286,20 @@ ngspice-47), and the output opens with the version the run read.
   for pin in old new; do
     export GF180_PDK_ROOT="${!pin}"
     models="$GF180_PDK_ROOT/libs.tech/ngspice"
-    # Check the three files in the same order as the digest prefixes above.
-    sums=$(cd "$models" && sha256sum sm141064.ngspice design.ngspice sm141064_mim.ngspice)
+    # Digests are listed in the same order as the files they check.
+    files=(sm141064.ngspice design.ngspice sm141064_mim.ngspice)
     case "$pin" in
       old) expected='6edba54d23b3 091cb530bf85 b7918b5ad4f4' ;;
-      new) expected='f6f4a96e18fc 7e222f050318 9b85cd009968' ;;
+      new) expected='f6f4a96e18fc 7e222f050318 9b85cd009968 f6f4a96e18fc'
+           files+=(sm141064.spice) ;;  # where the new cards load from
     esac
+    sums=$(cd "$models" && sha256sum "${files[@]}")
     test "$(cut -c1-12 <<<"$sums" | paste -sd' ')" = "$expected"
     : > "$scratch/$pin.lines"
     for u in "${units[@]}"; do
       IFS='|' read -r runner args unit mos kind <<<"$u"
-      rm -f "$unit/deck.sp" "$unit/ngspice.log"
+      # A fresh unit directory: a model file left in it would win over the pin.
+      rm -rf "$unit"
       # shellcheck disable=SC2086
       "./$runner" --one $args "$scratch/$pin.csv"
       # The deck must carry exactly these PDK cards, all under this pin. Its
