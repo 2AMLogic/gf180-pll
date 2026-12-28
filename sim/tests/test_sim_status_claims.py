@@ -317,6 +317,16 @@ class TestAggregateCountRule(_TreeTest):
             f"states {N_CAMPAIGNS} campaigns / {N_RECORDS} records", result.stdout
         )
 
+    def test_citing_a_new_record_still_requires_updating_both_totals(self):
+        record = self.tree.root / "sim/lock-time/records/20261228-000000-deadbee.md"
+        record.write_text(_RECORD_BODY)
+        self.tree.write_report(_report_text(latest={"lock-time": record.stem}))
+
+        self.assertFails(README_CHECK, f"sim/*/records/*.md has {N_RECORDS + 1}")
+        self.assertFails(
+            COVERAGE_CHECK, f"holds {N_RECORDS + 1} records across {N_CAMPAIGNS} campaigns"
+        )
+
     def test_the_real_drift_shape_is_caught(self):
         """The exact regression: counts of a smaller tree, every row present.
 
