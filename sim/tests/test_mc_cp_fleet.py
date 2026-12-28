@@ -520,12 +520,14 @@ simenv_run_deck_retried() {
 
 
 class ReplayGuard(unittest.TestCase):
-    def test_vco_standalone_control_refuses_batch_with_replay_set(self):
+    def run_vco_control(self, **env):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             runner = repo / "sim/vco-tuning-range/testbench/run_mismatch.sh"
             runner.parent.mkdir(parents=True)
             shutil.copyfile(SIM / runner.relative_to(repo / "sim"), runner)
+            replay = runner.with_name("fleet_replay.sh")
+            shutil.copyfile(SIM / replay.relative_to(repo / "sim"), replay)
             lib = repo / "sim/lib/simenv.sh"
             lib.parent.mkdir()
             # Only stub the tools and the engine. Run the production entry
@@ -539,10 +541,23 @@ simenv_run_deck_retried() { echo 'engine reached' >&2; exit 98; }
             dut = repo / "design/netlist/vco.spice"
             dut.parent.mkdir(parents=True)
             dut.touch()
-            proc = subprocess.run(["bash", str(runner), "--control"], text=True,
+            return subprocess.run(["bash", str(runner), "--control"], text=True,
                                   capture_output=True, check=False, timeout=10,
                                   env={**os.environ, "KLT_SIM_BACKEND": "batch",
-                                       "SIM_ALLOW_LOCAL_GRID": "", "SIM_FLEET_REPLAY": "1"})
-            self.assertEqual(proc.returncode, 2, proc.stderr)
-            self.assertIn("SIM_ALLOW_LOCAL_GRID", proc.stderr)
-            self.assertNotIn("engine reached", proc.stderr)
+                                       "SIM_ALLOW_LOCAL_GRID": "", **env})
+
+    def test_vco_standalone_control_refuses_a_local_grid_under_batch(self):
+        proc = self.run_vco_control(SIM_FLEET_REPLAY="")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("SIM_ALLOW_LOCAL_GRID", proc.stderr)
+        self.assertNotIn("engine reached", proc.stderr)
+
+    def test_vco_standalone_control_replay_never_falls_back_to_the_engine(self):
+        # Nothing collected: the replay must stop at its own hard error, not
+        # at the local-grid guard and not at the engine.
+        proc = self.run_vco_control(SIM_FLEET_REPLAY="1")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("SIM_FLEET_REPLAY=1 but", proc.stderr)
+        self.assertIn("run_batch.sh collect", proc.stderr)
+        self.assertNotIn("engine reached", proc.stderr)
+        self.assertNotIn("SIM_ALLOW_LOCAL_GRID", proc.stderr)

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "sha256": "8fb595a76f6c3b5cd70f5b881ff9f425a64f9e45b0dcc8bda5e71246d3db924d",
+      "size": 42204,
+      "kind": "evidence",
+      "producer": {
+        "tool": "klt",
+        "version": "0.10.14.dev1254+g7a6dc17f8b51",
+        "loom.repo": "2AMLogic/gf180-pll",
+        "commit": "7926b7d87d6dfdb998bf6a875da94d2b356c39b9"
+      },
+      "uri": "artifact:evidence/2AMLogic__gf180-pll/8f/8fb595a76f6c3b5cd70f5b881ff9f425a64f9e45b0dcc8bda5e71246d3db924d",
+      "name": "sim/vco-tuning-range/work/control/tmpc29zmutm/20261228-015130-7926b7d.tar.gz",
+      "media_type": "application/x-tar"
+    }
+  ]
+}

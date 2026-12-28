@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "sha256": "e26544b856792b56862231594cfad92838dc281b273dcc12e9a6d0edf983831d",
+      "size": 61331,
+      "kind": "evidence",
+      "producer": {
+        "tool": "klt",
+        "version": "0.10.14.dev1254+g7a6dc17f8b51",
+        "loom.repo": "2AMLogic/gf180-pll",
+        "commit": "ff9e7d659d053defa4549a0f30ec7491bb7d9c17"
+      },
+      "uri": "artifact:evidence/2AMLogic__gf180-pll/e2/e26544b856792b56862231594cfad92838dc281b273dcc12e9a6d0edf983831d",
+      "name": "sim/vco-tuning-range/work/nominal/tmp60i56h1h/20261228-015245-ff9e7d6.tar.gz",
+      "media_type": "application/x-tar"
+    }
+  ]
+}
