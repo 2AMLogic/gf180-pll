@@ -101,6 +101,12 @@ def without_pin(cards):
     return [line for line in cards if line not in (".control", ".endc") and "num_threads" not in line]
 
 
+def data_rows(path):
+    """A campaign CSV's data rows: provenance comments and the header dropped."""
+    lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
+    return len(lines) - 1
+
+
 class GridIdentity(unittest.TestCase):
     def test_control_grid_is_the_runners_control_points_times_five_runs(self):
         points = run([str(BENCH / "run_mismatch.sh"), "--control-points"]).stdout.splitlines()
@@ -464,6 +470,104 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         (self.exp / "work/nominal/band7_seed001/fleet.json").unlink()
         self.assertNotEqual(self.replay().returncode, 0)
         self.assertFalse((self.exp / "work/evidence").exists())
+
+
+class PairGridReplay(unittest.TestCase):
+    """run_band_pair_worst_corner.sh over fabricated receipts, with no simulator.
+
+    The joint two-band grid's runner is replayed the way the re-qualification
+    (#826) drives it: SIM_FLEET_REPLAY=1 over collected pairgrid units,
+    SIM_SUPERSEDES naming the record being re-run. The fabricated logs print
+    both bands inside each point's window bracket, as the fleet's do.
+    """
+
+    PREDECESSOR = "20260927-220631-546a397"
+    CONTROL = "20260927-214737-546a397"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.repo = root / "repo"
+        self.exp = mirror(self.repo)
+        # The runner re-derives its grid against the systematic sweep and
+        # requires the control record it cites before any replay.
+        for name in (f"vco-tuning-range/corners/20260804-164956-72883fb/raw_measures.csv",
+                     f"vco-tuning-range/records/{self.CONTROL}.md"):
+            (self.repo / "sim" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SIM / name, self.repo / "sim" / name)
+        self.env = dict(stub_tools(root), N_SAMPLES="2", SIM_FLEET_REPLAY="1")
+        compose("pairgrid", self.exp / "work/pairgrid", N_SAMPLES="2")
+        self.collect()
+        put = self.repo / "sim/lib/artifact-put.sh"
+        put.write_text(f'''#!/bin/sh
+flock -n "{self.exp}/work/pairgrid/batch/transport.lock" true && echo "pairgrid unlocked" >>"{root}/locks"
+echo checked >>"{root}/locks"
+mkdir -p "{self.repo}/manifests/artifacts"
+printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \\
+  >"{self.repo}/manifests/artifacts/$1-$2.manifest.json"
+''')
+        self.locks = root / "locks"
+
+    def collect(self):
+        """One fabricated fleet log per unit: both bands inside the window bracket."""
+        batch = self.exp / "work/pairgrid/batch"
+        grid = run([str(self.exp / "testbench/run_band_pair_worst_corner.sh"), "--grid"],
+                   env=self.env).stdout
+        fnom = {row.split()[0]: (float(row.split()[5]), float(row.split()[6])) for row in grid.splitlines()
+                if row.startswith(("typical_", "ff_", "fs_", "sf_", "ss_"))}
+        self.assertEqual(len(fnom), 11)
+        for tag, stage, corner, timeout, deck in (row.split("\t") for row in (batch / "units.tsv").read_text().splitlines()):
+            text = (batch / "decks" / f"{tag}.spice").read_bytes()
+            key = {"deck": f"{tag}.spice", "engine": "ngspice", "deck_sha256": fleet.sha(text), "inputs": {},
+                   "includes": {n: fleet.sha((batch / "decks" / n).read_bytes()) for n in (deck, "vco.spice")},
+                   "outputs": [], "timeout_s": int(timeout), "engine_version": "47"}
+            na, nb = fnom[tag.split("_seed")[0].removeprefix("pair_")]
+            # A common-mode draw: both bands move together, the ratio barely does.
+            draw = int(fleet.sha(tag.encode())[:6], 16) / 0xFFFFFF
+            fa, fb = na * (0.9 + 0.1 * draw), nb * (0.9 + 0.1 * draw)
+            data = (f"MCVCOPAIR_A tp=1.00000E-07 f={fa:.6E} i=1.000000E-04\n"
+                    f"MCVCOPAIR_B tp=1.00000E-07 f={fb:.6E} i=1.000000E-04\n").encode()
+            directory = batch.parent / tag
+            directory.mkdir()
+            (directory / "ngspice.log").write_bytes(data)
+            fleet.save(directory / "fleet.json", {
+                "id": tag, "job_id": "job-pairgrid", "source_grid": "pairgrid", "key": key,
+                "worker_environment": worker_environment(), "stdout_sha256": fleet.sha(data)})
+
+    def replay(self, **env):
+        return run([str(self.exp / "testbench/run_band_pair_worst_corner.sh")], env=dict(self.env, **env), check=False)
+
+    def test_replay_mints_the_grid_record_and_publishes_its_22_units(self):
+        proc = self.replay()
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        self.assertEqual(self.locks.read_text().split(), ["checked"])
+        record, = [p for p in (self.exp / "records").glob("*.md") if p.stem != self.CONTROL]
+        text = record.read_text()
+        self.assertIn("**Result**: 11 PASS / 0 FAIL over 11 points", text)
+        self.assertIn(f"records/{self.CONTROL}.md", text)
+        self.assertIn("**No prior record is superseded**", text)
+        evidence, = (self.exp / "work/evidence").iterdir()
+        self.assertIn("# simulator: ngspice-47", (evidence / "per_point.csv").read_text())
+        # Under replay the logs are not copied: they are members of the
+        # published archive, selected by the CSV's rows.
+        self.assertEqual(list(evidence.glob("*.log")), [])
+        self.assertEqual(data_rows(evidence / "mismatch.csv"), 22)
+        self.assertEqual(data_rows(evidence / "per_point.csv"), 11)
+        manifest = self.repo / "manifests/artifacts" / f"vco-tuning-range-{record.stem}.manifest.json"
+        self.assertTrue(manifest.is_file())
+
+    def test_a_requalified_record_names_its_predecessor_on_both_fields(self):
+        proc = self.replay(SIM_SUPERSEDES=self.PREDECESSOR, SIM_AUTHOR_ISSUE="#826")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        record, = [p for p in (self.exp / "records").glob("*.md") if p.stem != self.CONTROL]
+        text = record.read_text()
+        self.assertIn(f"**Supersedes**: {self.PREDECESSOR}", text)
+        self.assertIn(f"**This record supersedes `{self.PREDECESSOR}`**", text)
+        # The first-run sentence would contradict the Supersedes field.
+        self.assertNotIn("No prior record is superseded", text)
+        self.assertNotIn("supersedes by CITATION only", text)
+        self.assertIn("agent-builder (issue #826)", text)
 
 
 if __name__ == "__main__":

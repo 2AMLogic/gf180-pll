@@ -850,6 +850,21 @@ else
   or a design change, not a restatement of the criterion."
 fi
 
+# The Claim's supersession sentence. An ordinary first run of the grid
+# supersedes nothing; a re-qualification (SIM_SUPERSEDES names the record
+# being re-run) must not say so, because the record's own Supersedes field
+# names that predecessor -- the two statements would contradict each other
+# on the same record.
+if [ -z "${SIM_SUPERSEDES:-}" ]; then
+  SUPERSESSION_LEAD="No prior record is superseded"
+  SUPERSESSION_TAIL="This record is additive and supersedes by CITATION only -- and one of its grid points"
+  SUPERSESSION_SEEDS="on independent seeds"
+else
+  SUPERSESSION_LEAD="This record supersedes \`${SIM_SUPERSEDES}\`"
+  SUPERSESSION_TAIL="It re-runs that record's claim on batch-fleet receipts, and one of its grid points"
+  SUPERSESSION_SEEDS="on the same seed numbers (a different host's draw -- sim/README.md's host-scoped seed convention)"
+fi
+
 RECORD="${RECORDSDIR}/${RID}.md"
 cat >"${RECORD}" <<EOF
 # Record ${RID}
@@ -878,14 +893,13 @@ cat >"${RECORD}" <<EOF
   questions, and #597's own finding on the sibling \`sim/mc-cp-mismatch\`
   campaign (three of four terms' binding corner moved once the grid widened) is
   the precedent that they can disagree.
-  **No prior record is superseded**: \`20260817-143524-0e9cfc9\` (bands 0 and 7,
+  **${SUPERSESSION_LEAD}**: \`20260817-143524-0e9cfc9\` (bands 0 and 7,
   mid-window, nominal corner), \`20260923-084925-1655e11\` (band 0 at \`ss\`/
   125C/3.63V against band 1's systematic floor) and
   \`20260927-081930-d004d5b\` (the single-point joint draw) all stand
-  unmodified as historical evidence, sim/ being append-only. This record is
-  additive and supersedes by CITATION only -- and one of its grid points
+  unmodified as historical evidence, sim/ being append-only. ${SUPERSESSION_TAIL}
   (\`$(point_id ss 125 3.63 0)\`) is deliberately the EXACT point
-  \`20260927-081930-d004d5b\` sampled, on independent seeds, so that record's
+  \`20260927-081930-d004d5b\` sampled, ${SUPERSESSION_SEEDS}, so that record's
   verdict is re-derived here rather than merely cited.
 - **Model-capability gate**: this record RESTS ON the parse-time-seed finding
   rather than merely reusing it -- see
@@ -1160,7 +1174,8 @@ ${RATIO_NOTE}
     \`sim/vco-tuning-range/records/20260804-164956-72883fb.md\`,
     \`sim/vco-tuning-range/corners/20260804-164956-72883fb/band_overlap.csv\`,
     \`sim/vco-tuning-range/corners/20260804-164956-72883fb/raw_measures.csv\`
-  - Prior mismatch records this one follows on from (none superseded):
+  - Prior mismatch records this one follows on from (none superseded by this
+    record):
     \`sim/vco-tuning-range/records/20260817-143524-0e9cfc9.md\` (bands 0 and 7,
     mid-window, nominal corner),
     \`sim/vco-tuning-range/records/20260923-084925-1655e11.md\` (band 0 at
