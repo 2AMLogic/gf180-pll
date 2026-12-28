@@ -397,6 +397,17 @@ VCTRL_MID=1.65
 # remains the tighter combined-distribution estimate) -- it does not attempt
 # the full 45-point grid, which the header comment's cost analysis above
 # still rules out.
+#
+# #1092 raised the count the SIGNOFF record is minted at, by override rather
+# than by moving these defaults: `klt yield`'s sample-size verdict for the T1
+# item-6 envelopes (signoff/yield/) needs n >= 183 per measurement at zero
+# failures at its default CI half-width, so the record signoff/yield/ derives
+# from is minted with N_DC=200 N_SW=200 N_PFD=200 through the fleet transport
+# (testbench/run_batch.sh, same overrides, FLEET_UNITS_PER_JOB slicing each
+# corner's 1,020 units into two jobs) and reduced with the same overrides
+# under SIM_FLEET_REPLAY=1. N_DFF stays 20: the flop's figure feeds no yield
+# envelope. The defaults below stay where they are because a local run pays
+# the full 200/200/200 cost on one host.
 N_DC="${N_DC:-100}"
 N_SW="${N_SW:-16}"
 N_PFD="${N_PFD:-16}"
@@ -1962,12 +1973,21 @@ ${SAMPLE_COMPARISON_MD}
   used as their (mislabelled) headline figure, so the two conventions can be
   compared directly on the same draws; the flop's figure is \`3*sigma\` with
   no \`|mean|\` term, for the reason its own bullet gives.
-  Seeds: sequential integers \`1..N\` PER (sub-campaign, corner) -- i.e. the
+  Seeds: sequential integers PER (sub-campaign, corner), the range of every
+  stream being \`1..${N_DC}\` (dc), \`1..${N_SW}\` (sw), \`1..${N_PFD}\` (pfd;
+  each seed's three dphi units share it) and \`1..${N_DFF}\` (dff) -- i.e. the
   same seed value 1 is reused at each of the ${NUM_CORNERS} corners, which is fine because
   a corner change (different \`.lib\` sections, different \`.temp\`/\`vsup\`)
   changes the circuit the same seed's draw is applied to; every seed's raw
   log is archived with this record, named by its full
-  (sub-campaign, corner, seed[, dphi]) tag.
+  (sub-campaign, corner, seed[, dphi]) tag. A seed range is not a claim
+  that this record's draw at seed k equals a predecessor's draw at seed k:
+  the reproducibility claim is host-scoped (Model-capability gate above;
+  sim/README.md, "Statistical convention") and the executing hosts are the
+  ones Environment provenance names. This record is an independent
+  replicate of any predecessor's campaign, not a continuation of its
+  sample, so the two compare at the distribution level (N, mean, sigma)
+  only.
 - **Result -- worst corner (binding on the budget verdict)**:
 
   | # | Term | Statistical, worst-corner \|mean\|+3sigma (signed samples) | Budget (design/README.md) | Verdict |

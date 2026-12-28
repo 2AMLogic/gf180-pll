@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,16 @@ HERE = Path(__file__).resolve().parent
 EXP = HERE.parent
 PDK = json.loads((EXP.parent / "pdk.json").read_text())
 ENGINE = "47"
+# Upper bound on the decks of one batch job. A job's units run concurrently on
+# its instance's worker pool, so a job's wall clock is its serial engine time
+# divided by that pool width -- and the fleet kills a job at its whole-job
+# ceiling (3600 s) regardless. At this campaign's pinned per-unit costs
+# (dc 1.2 s, sw 17 s, pfd 14 s, dff 2.3 s) a slice of at most this many decks
+# is at most ~6,900 s of serial engine time, about 15 min at the 8 workers of
+# a 16-vCPU `sim` instance, so it stays under the ceiling even on a pool half
+# as wide. The 184-unit default grid (100/16/16/20) still fits one job per
+# corner; the 1,020-unit grid of 200/200/200/20 (#1092) becomes two.
+UNITS_PER_JOB = int(os.environ.get("FLEET_UNITS_PER_JOB", "512"))
 # The worker and completion rules are shared with sim/vco-tuning-range.
 LIB = EXP.parent / "lib"
 if str(LIB) not in sys.path:
@@ -44,6 +55,9 @@ def save(path, value):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+require(UNITS_PER_JOB >= 1, "FLEET_UNITS_PER_JOB must be a positive integer")
 
 
 def check_log(data, stage):
@@ -140,12 +154,19 @@ def compose(batch, units, jobs):
     for tag, unit in pending.items():
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
-    for decks in by_corner.values():
+    # Slices keep the corner's stage order (dc, sw, pfd, dff), so a slice's
+    # cost is bounded by the cap, not by where the stage boundaries fall.
+    slices = [decks[start:start + UNITS_PER_JOB]
+              for decks in by_corner.values() for start in range(0, len(decks), UNITS_PER_JOB)]
+    for decks in slices:
         # One thread per unit, as the predecessor records ran under run.sh's
-        # OMP pin. Without a pin, oversubscription is the suspected cause of
-        # fleet units running far slower than pinned local ones.
+        # OMP pin. The pin is the in-deck `num_threads` write_unit_deck emits:
+        # the batch worker does not apply `options.threads_per_worker`
+        # (klayout-tools#11552; the fleet image's runner predates the option,
+        # and a client that knows that refuses the request), so the request
+        # states only what the worker honours.
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
+                   "options": {"timeout_s": 1800},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)

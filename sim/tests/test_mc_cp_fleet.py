@@ -78,6 +78,32 @@ class Transport(unittest.TestCase):
             fleet.main("submit", self.batch)
         self.assertEqual(set(fleet.load(self.batch / "accepted.json")), set(names))
 
+    def test_compose_slices_a_corner_to_the_per_job_deck_cap_in_table_order(self):
+        # Five units at one corner under a cap of two: three jobs holding
+        # 2, 2 and 1 decks in units.tsv order, so a raised sample count
+        # (#1092) cannot make one corner's job outrun the fleet's whole-job
+        # ceiling. A corner that fits the cap stays one job.
+        tags = [f"dc_ff_seed{i:03d}" for i in range(1, 6)]
+        (self.batch / "units.tsv").write_text(
+            "".join(f"{t}\tdc\tff\t900\ttb_mc_cp_dc.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_cp_dc.sp", decks / "tb_mc_cp_dc.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        with patch.object(fleet, "UNITS_PER_JOB", 2):
+            fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        self.assertEqual(len(set(names)), 3)
+        self.assertEqual([[d["id"] for d in fleet.load(self.batch / n)["decks"]] for n in names],
+                         [tags[0:2], tags[2:4], tags[4:5]])
+        with patch.object(fleet, "UNITS_PER_JOB", 5):
+            fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        self.assertEqual([[d["id"] for d in fleet.load(self.batch / n)["decks"]] for n in names],
+                         [tags])
+
     def test_collect_takes_what_was_accepted_and_names_the_rest(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
