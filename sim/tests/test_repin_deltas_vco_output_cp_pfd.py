@@ -123,6 +123,95 @@ class PairedControlProbe(unittest.TestCase):
         self.assertIn("Both pins resolve to", run.stderr)
 
 
+class FamilyPairedProbeGuards(unittest.TestCase):
+    """Run the family's paired block against stand-in runners and simulator.
+
+    `sha256sum` is stubbed as well, so the two empty PDK trees pass the digest
+    check and the deck and measurement guards are what is under test."""
+
+    HEADING = "**The PDK alone, paired, on this family (2026-12-28).**"
+
+    RUNNER = r"""#!/usr/bin/env bash
+case "$(basename "$0") $2 $3" in
+  "run_mismatch.sh 0 0") u=../work-mismatch/band0_seed001 mos=typical tb=mismatch ;;
+  "run_mismatch.sh 7 1") u=../work-mismatch/band7_seed001 mos=typical tb=mismatch ;;
+  run_band0*) u=../work-band0-worst-corner/band0_seed001 mos=ss tb=mismatch ;;
+  *" 8 1") u=../work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001 mos=ss tb=band_pair ;;
+  *) u=../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001 mos=ss tb=band_pair ;;
+esac
+mkdir -p "$u"
+root="${DECK_ROOT:-$GF180_PDK_ROOT}/libs.tech/${DECK_DIR:-ngspice}"
+{
+  echo ".include \"$root/design.ngspice\""
+  for s in $mos res_typical moscap_typical; do
+    echo ".lib \"$root/sm141064.ngspice\" $s"
+  done
+  echo ".option rndseed=1"
+  echo ".include \"/r/sim/vco-tuning-range/testbench/tb_vco_$tb.sp\""
+} > "$u/deck.sp"
+if [[ $tb == mismatch ]]; then
+  printf 'f1                  =  7.1e+06\ni1                  =  6.5e-05\n'
+else
+  printf 'MCVCOPAIR_A tp=4e-07 f=9.7e+06 i=1e-04\nMCVCOPAIR_B tp=5e-07 f=7.4e+06 i=8e-05\n'
+fi | grep -v "^${DROP:-none}" > "$u/ngspice.log"
+"""
+
+    SHA = r"""#!/usr/bin/env bash
+case "$PWD" in
+  */retired/*) printf '%s  x\n' 6edba54d23b3 091cb530bf85 b7918b5ad4f4 ;;
+  *) printf '%s  x\n' f6f4a96e18fc 7e222f050318 9b85cd009968 ;;
+esac
+"""
+
+    def _run(self, **extra):
+        section = _doc_text().split(self.HEADING, 1)[1]
+        probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            bench = directory / "sim" / "vco-tuning-range" / "testbench"
+            stubs = directory / "stubs"
+            for d in (bench, stubs, directory / "scratch",
+                      directory / "retired" / "libs.tech" / "ngspice",
+                      directory / "installed" / "libs.tech" / "ngspice"):
+                d.mkdir(parents=True)
+            scripts = {stubs / "ngspice": "#!/bin/sh\necho '** ngspice-47 : x'\n",
+                       stubs / "sha256sum": self.SHA}
+            for name in ("run_mismatch.sh", "run_band0_worst_corner.sh",
+                         "run_band_pair_worst_corner.sh"):
+                scripts[bench / name] = self.RUNNER
+            for path, body in scripts.items():
+                path.write_text(body, encoding="utf-8")
+                path.chmod(0o755)
+            env = {**os.environ, "OLD": str(directory / "retired"),
+                   "GF180_PDK_ROOT": str(directory / "installed"),
+                   "SIMDIR": str(stubs), "SCRATCH": str(directory / "scratch")}
+            env.update({k: v.format(tmp=tmp) for k, v in extra.items()})
+            return subprocess.run(["bash", "-c", probe], cwd=directory, env=env,
+                                  capture_output=True, text=True, timeout=30,
+                                  check=False)
+
+    def test_complete_units_on_their_own_pins_report_agreement(self):
+        run = self._run()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("IDENTICAL: all 10 measurement lines", run.stdout)
+
+    def test_decks_that_do_not_name_the_selected_pin_are_refused(self):
+        for case in ({"DECK_ROOT": "{tmp}/installed"}, {"DECK_DIR": "models"}):
+            with self.subTest(case=case):
+                run = self._run(**case)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn("does not load the PDK under", run.stderr)
+                self.assertNotIn("IDENTICAL", run.stdout)
+
+    def test_a_missing_measurement_is_refused_before_the_diff(self):
+        for name in ("f1", "i1", "MCVCOPAIR_A", "MCVCOPAIR_B"):
+            with self.subTest(missing=name):
+                run = self._run(DROP=name)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn("lacks exactly one match", run.stderr)
+                self.assertNotIn("IDENTICAL", run.stdout)
+
+
 class TheFlipListTheDocumentTabulates(unittest.TestCase):
     """#826's acceptance criterion: every flip is called out, tabulated in
     the document and accepted as current evidence by operator ruling
@@ -627,16 +716,37 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
                       "ngspice-47, `c6d73a3` → `f6eeac7` |", text)
         self.assertNotIn("PDK-only attribution is outstanding", text)
         self.assertNotIn("PDK-only control is still outstanding", text)
-        # The paired table's five units are the earlier probes' five units,
-        # read under the same simulator on the same pin, so its `f6eeac7`
-        # cells are the earlier table's two columns: every quoted readout of
-        # the earlier table reappears in the paired one.
-        paired = text.split("| unit (seed 1) | ngspice-42, `c6d73a3`", 1)[1].split("\n\n", 1)[0]
-        probes = text.split("| unit (seed 1) | ngspice-42 + `f6eeac7` |", 1)[1].split("\n\n", 1)[0]
-        for quoted in re.findall(r"`f1` ([\d.e+-]+)", probes):
-            self.assertIn(quoted, paired, quoted)
-        for quoted in re.findall(r"`f_A` ([\d.e+-]+)", probes):
-            self.assertIn(quoted, paired, quoted)
+        self.assertIn("unresolved between host and simulator build", text)
+
+    def test_paired_table_matches_the_earlier_probes_cell_by_cell(self):
+        # The paired table's `f6eeac7` side is the earlier probes' table: each
+        # unit, build and metric is compared in its own cell, and each old-pin
+        # reading with its own new-pin reading.
+        text = _doc_text()
+
+        def rows(header):
+            table = text.split(header, 1)[1].split("\n\n", 1)[0]
+            cells = (line.split("|")[1:-1] for line in table.splitlines()[2:])
+            return {c[0].strip(): (c[1], c[2]) for c in cells}
+
+        paired = rows("| unit (seed 1) | ngspice-42, `c6d73a3`")
+        probes = rows("| unit (seed 1) | ngspice-42 + `f6eeac7` |")
+        self.assertEqual(len(probes), 5)
+        self.assertEqual(set(paired), set(probes))
+        number = r"(\d\.\d+e[+-]\d+)"
+        reading = re.compile(rf"`(f1|i1|f_A|f_B)` {number}(?: → \*\*{number}\*\*)?")
+        for unit, probe_cells in probes.items():
+            metrics = ["f_A", "f_B"] if "joint draw" in unit else ["f1", "i1"]
+            for build, probe_cell, paired_cell in zip((42, 47), probe_cells, paired[unit]):
+                with self.subTest(unit=unit, build=build):
+                    expected = {m: v for m, v, _ in reading.findall(probe_cell)}
+                    self.assertEqual(sorted(expected), sorted(metrics))
+                    found = reading.findall(paired_cell)
+                    self.assertEqual({m: old for m, old, _ in found}, expected)
+                    if "joint draw" in unit:
+                        self.assertIn("→ **unchanged**", paired_cell)
+                    else:
+                        self.assertEqual({m: new for m, _, new in found}, expected)
 
 
 class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
@@ -732,7 +842,7 @@ class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
         text = _doc_text()
         self.assertIn(f"### `{self.NEW}` vs `{self.OLD_GRID}` (11-point joint two-band grid)", text)
         self.assertIn("**The mismatch-family PDK-only control is closed (2026-12-28):**", text)
-        self.assertIn("Nothing in\n#826's scope is owed a re-run or an attribution.", text)
+        self.assertIn("Nothing in\n#826's scope is owed a re-run or a PDK attribution.", text)
         self.assertNotIn("PDK-only control remains open under #826", text)
         self.assertIn("### The two records without their own `Supersedes` edge", text)
         self.assertIn("**3 listed\nrecords, none needing a re-run**", text)

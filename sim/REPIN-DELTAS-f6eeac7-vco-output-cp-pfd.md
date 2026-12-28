@@ -1267,13 +1267,15 @@ ngspice-47), and the output opens with the version the run read.
   export PATH="${SIMDIR:-/usr/bin}:$PATH" OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 SIM_FLEET_REPLAY=0
   ngspice -v 2>&1 | awk '/ngspice-/ {gsub(/^\*+ /,""); sub(/ :.*/,""); print; exit}'
   cd sim/vco-tuning-range/testbench
+  # runner | --one args | unit directory | MOS section | measurements
   units=(
-    "run_mismatch.sh|0 0 0 0 6526290 1|../work-mismatch/band0_seed001|^(f1|i1) "
-    "run_mismatch.sh|7 1 1 1 261947000 1|../work-mismatch/band7_seed001|^(f1|i1) "
-    "run_band0_worst_corner.sh|1|../work-band0-worst-corner/band0_seed001|^(f1|i1) "
-    "run_band_pair_worst_corner.sh|8 1|../work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001|^MCVCOPAIR"
-    "run_band_pair_worst_corner.sh|4 1|../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001|^MCVCOPAIR"
+    "run_mismatch.sh|0 0 0 0 6526290 1|../work-mismatch/band0_seed001|typical|single"
+    "run_mismatch.sh|7 1 1 1 261947000 1|../work-mismatch/band7_seed001|typical|single"
+    "run_band0_worst_corner.sh|1|../work-band0-worst-corner/band0_seed001|ss|single"
+    "run_band_pair_worst_corner.sh|8 1|../work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001|ss|pair"
+    "run_band_pair_worst_corner.sh|4 1|../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001|ss|pair"
   )
+  num='[-+]?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?'
   for pin in old new; do
     export GF180_PDK_ROOT="${!pin}"
     models="$GF180_PDK_ROOT/libs.tech/ngspice"
@@ -1286,15 +1288,39 @@ ngspice-47), and the output opens with the version the run read.
     test "$(cut -c1-12 <<<"$sums" | paste -sd' ')" = "$expected"
     : > "$scratch/$pin.lines"
     for u in "${units[@]}"; do
-      IFS='|' read -r runner args unit pattern <<<"$u"
+      IFS='|' read -r runner args unit mos kind <<<"$u"
+      rm -f "$unit/deck.sp" "$unit/ngspice.log"
       # shellcheck disable=SC2086
       "./$runner" --one $args "$scratch/$pin.csv"
-      # Every PDK card of the composed deck names this pin and no other.
-      if grep -E '^\.(include|lib) ".*libs\.tech/ngspice/' "$unit/deck.sp" | grep -vF "\"$models/"; then
-        echo "ERROR: $unit deck names a PDK other than $models" >&2; exit 1
+      # The deck must carry exactly these PDK cards, all under this pin. Its
+      # only other include is the testbench, which lives in this directory.
+      want=$(printf '.include "%s/design.ngspice"\n' "$models"
+             printf ".lib \"$models/sm141064.ngspice\" %s\n" "$mos" res_typical moscap_typical)
+      got=$(grep -E '^[[:space:]]*\.(inc|include|lib)[[:space:]]' "$unit/deck.sp" |
+            grep -vxE '\.include ".*/sim/vco-tuning-range/testbench/tb_vco_[a-z_]+\.sp"' || true)
+      if [[ $got != "$want" ]]; then
+        printf 'ERROR: %s deck does not load the PDK under %s; it loads:\n%s\n' \
+          "$unit" "$models" "$got" >&2; exit 1
       fi
       grep -Eq "^\.option rndseed=1$" "$unit/deck.sp"
-      grep -E "$pattern" "$unit/ngspice.log" >> "$scratch/$pin.lines"
+      # Each expected measurement must be there once, with numbers.
+      if [[ $kind == single ]]; then
+        pattern='^(f1|i1) '
+        checks=("^f1 += +$num( |\$)" "^i1 += +$num( |\$)")
+      else
+        pattern='^MCVCOPAIR'
+        checks=("^MCVCOPAIR_A tp=$num f=$num i=$num\$" "^MCVCOPAIR_B tp=$num f=$num i=$num\$")
+      fi
+      lines=$(grep -E "$pattern" "$unit/ngspice.log" || true)
+      for check in "${checks[@]}"; do
+        if [[ $(grep -cE "$check" <<<"$lines" || true) != 1 ]]; then
+          echo "ERROR: $unit log lacks exactly one match for $check" >&2; exit 1
+        fi
+      done
+      if [[ $(wc -l <<<"$lines") != "${#checks[@]}" ]]; then
+        echo "ERROR: $unit log has unexpected measurement lines" >&2; exit 1
+      fi
+      printf '%s\n' "$lines" >> "$scratch/$pin.lines"
     done
   done
   diff -u "$scratch/old.lines" "$scratch/new.lines"
@@ -1311,26 +1337,24 @@ ngspice-47), and the output opens with the version the run read.
 | B3→B4 joint draw, same corner (Darwin lineage) — the grid's binding pair | `f_A` 4.39887e+07, `f_B` 3.68151e+07 → **unchanged** | `f_A` 4.39831e+07, `f_B` 3.68395e+07 → **unchanged** | `f_A` 4.34505e+07, `f_B` 3.48743e+07 |
 
 **All 10 measurement lines per simulator are identical as text across the
-two pins, at both builds** (`diff` empty, twice): at these five units the
-re-pin moves nothing, so whatever a reading's distance from its
-Linux-lineage predecessor, the PDK is no part of it — with the PDK and
-decks held fixed, the residue follows the simulator build, as the
-`mc-cp-mismatch` control found on its stages. The `f6eeac7` side of each
-cell is the corresponding column of the probes above, reproduced. Between
-the two builds the frequencies (`f1`, `f_A`, `f_B`) move ≤ 0.27 %, the
-band-0 currents ≤ 0.65 % and the joint draws' currents ≤ 1.7 %. Against
-the Linux-lineage predecessor, `f1` at both band-0 points is bracketed by
-the two builds (7.16305e+06 / 7.18167e+06 around 7.17718e+06; 9.75650e+06
-/ 9.73040e+06 around 9.74747e+06), and at band 7 both builds read
-2.87837e+08 against its 2.87815e+08 (0.008 %) — under a PDK contribution
-the paired control shows to be zero at both builds, so each of those
-gaps is the simulator's. The Darwin-lineage predecessors are not
-bracketable by construction: the seed convention is host-scoped
-(`sim/README.md` "Statistical convention", #611), so a seed that reads
-close across hosts is not evidence of the same draw, and the sample
-records are compared as distributions. This is a single-point,
-single-seed attribution per runner — it is not a statement about the
-other points or seeds. The model files are far from textually identical
+two pins, at both builds** (`diff` empty, twice): at these five units,
+with the host, simulator binary and decks held fixed, the re-pin moves
+nothing. The `f6eeac7` side of each cell is the corresponding column of the
+probes above, reproduced. Between ngspice-42 and ngspice-47, on that one
+host, the frequencies (`f1`, `f_A`, `f_B`) move ≤ 0.27 %, the band-0
+currents ≤ 0.65 % and the joint draws' currents ≤ 1.7 %.
+
+**What the control does not resolve** is the gap to the historical
+readings. The predecessors ran ngspice-46 on other hosts, and this control
+ran no ngspice-46 on its own host, so the gap between a cell and its
+predecessor (at band 7, 2.87837e+08 at both tested builds against
+2.87815e+08) stays unresolved between host and simulator build. A Monte
+Carlo draw is scoped to one host and build (`sim/README.md` "Statistical
+convention", #611), so a seed that reads close across hosts is not evidence
+of the same draw, and the sample records are compared as distributions.
+This is a single-point, single-seed PDK attribution per runner — it is not
+a statement about the other points or seeds. The model files are far from
+textually identical
 (the re-pinned `sm141064.ngspice` keeps its 63 corner `.lib` cards but
 points them at a new sibling `sm141064.spice` instead of at itself;
 `.param` statements are written one per line rather than as continuations;
@@ -1557,7 +1581,8 @@ record in the family, with unchanged verdicts on the joint grid.
 worker carrying both PDK revisions under the same simulator build on the
 same host — the paired block at the head of this section — it reads
 identical on all 10 measurement lines under both builds. Nothing in
-#826's scope is owed a re-run or an attribution.
+#826's scope is owed a re-run or a PDK attribution. The split of the
+historical gap between host and simulator build is not measured.
 
 **Fleet notes.** The saturated fleet of the eighth increment had drained
 by this one: on 2026-12-28 the five requests (one of 200 units, four of
