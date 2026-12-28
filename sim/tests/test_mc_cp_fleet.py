@@ -226,7 +226,7 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deck/DUT"):
             fleet.cached(self.work, self.tags[1], fleet.expected_units(self.batch)[self.tags[1]])
 
-    def one_job(self, statuses, job_status, log=b""):
+    def one_job(self, statuses, job_status, log=b"", *, worker_error=None, reported_error=None):
         """Collect one two-unit request whose units end in `statuses`."""
         table = self.batch / "units.tsv"
         table.write_text(table.read_text().replace("\tss\t", "\tff\t"))
@@ -245,7 +245,11 @@ class Transport(unittest.TestCase):
                 (out / tag / "stdout.bin").write_bytes(
                     b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n" if status == "pass" else b"")
                 (out / tag / "stderr.bin").write_bytes(b"" if status == "pass" else log)
-                fleet.save(out / tag / "unit.json", {"key": key, "result": row})
+                worker_result = dict(row)
+                if status == "error":
+                    worker_result.update(worker_error or {})
+                    row.update(reported_error or {})
+                fleet.save(out / tag / "unit.json", {"key": key, "result": worker_result})
                 rows.append(row)
             return json.dumps({"backend": "batch", "status": job_status, "units": rows,
                                "environment": {"remote": {
@@ -270,6 +274,36 @@ class Transport(unittest.TestCase):
             fleet.main("compose", self.batch)
             name, = fleet.load(self.batch / "requests.json")["requests"]
             self.assertEqual([d["id"] for d in fleet.load(self.batch / name)["decks"]], [bad])
+
+    def test_collect_checks_the_worker_completion_before_excluding_a_draw(self):
+        bad, _ = self.tags
+        stall = b"Timestep too small; trouble with node vod#branch\n"
+        cases = [
+            ({"status": "pass", "exit_code": 0}, {}, "completion record"),
+            ({"exit_code": 2}, {}, "completion record"),
+            ({"exit_code": 0}, {"exit_code": 0}, "completion record"),
+            ({"deck_sha256": "other deck"}, {"deck_sha256": "other deck"}, "completion record"),
+            ({"stdout_sha256": fleet.sha(b"wrong")}, {"stdout_sha256": fleet.sha(b"wrong")}, "stdout"),
+            ({}, {"stderr_sha256": fleet.sha(b"wrong")}, "stderr"),
+        ]
+        for worker, report, message in cases:
+            with self.subTest(worker=worker, report=report), patch.object(fleet, "NONCONVERGED", {bad}):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.one_job(["error", "pass"], "error", stall,
+                                 worker_error=worker, reported_error=report)
+                self.assertFalse((self.work / bad / "errored.json").exists())
+
+    def test_legacy_error_receipt_requires_a_new_attach(self):
+        bad, _ = self.tags
+        with patch.object(fleet, "NONCONVERGED", {bad}):
+            self.one_job(["error", "pass"], "error", b"Timestep too small\n")
+            path = self.work / bad / "errored.json"
+            receipt = fleet.load(path)
+            receipt.pop("worker_result", None)
+            receipt.pop("reported_result", None)
+            fleet.save(path, receipt)
+            fleet.main("compose", self.batch)
+            self.assertEqual(self.requested(), [[bad]])
 
     def test_cache_rechecks_solver_error_against_the_saved_logs(self):
         bad, _ = self.tags

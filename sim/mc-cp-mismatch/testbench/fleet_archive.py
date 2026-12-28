@@ -106,12 +106,14 @@ def execution_summary(evidence, grid):
     """Count only the units in this record, by executing host and launch grid."""
     origins = legacy_job_grids(evidence["units"].values())
     hosts = Counter()
+    backends = Counter()
     sources = defaultdict(Counter)
     jobs = set()
     for tag, unit in evidence["units"].items():
         job = unit["job_id"]
         jobs.add(job)
         worker = evidence["jobs"][job]
+        backends[worker.get("execution_backend", "batch")] += 1
         hosts[execution_host(unit.get("execution_host"), worker.get("hostname"))] += 1
         source = unit.get("source_grid") or origins.get(job, "")
         kind = "control" if tag.startswith("ctl_") else "sample"
@@ -120,8 +122,11 @@ def execution_summary(evidence, grid):
     labels = [f"`{name}` ({hosts[name]:,})" for name in sorted(hosts) if name]
     if hosts[""]:
         labels.append(f"unattributed ({hosts['']:,})")
+    backend = ", ".join(f"`{name}` ({count:,} units)" for name, count in sorted(backends.items()))
+    if len(backends) == 1:
+        backend = f"`{next(iter(backends))}`"
     lines = [
-        ("  - Execution backend: `batch` (klt deck list). The receipts cover "
+        (f"  - Execution backend: {backend} (klt deck list). The receipts cover "
          f"{len(evidence['units']):,} units from {len(jobs)} jobs."),
         "  - Execution hosts (unit counts): " + ", ".join(labels),
     ]

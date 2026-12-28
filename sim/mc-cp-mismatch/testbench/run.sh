@@ -2060,10 +2060,9 @@ ${SAMPLE_COMPARISON_MD}
   that this record's draw at seed k equals a predecessor's draw at seed k:
   the reproducibility claim is host-scoped (Model-capability gate above;
   sim/README.md, "Statistical convention") and the executing hosts are the
-  ones Environment provenance names. This record is an independent
-  replicate of any predecessor's campaign, not a continuation of its
-  sample, so the two compare at the distribution level (N, mean, sigma)
-  only.
+  ones Environment provenance names. A re-executed draw on a different host
+  is an independent replicate. A reused receipt refers to the original
+  measurement and contributes only once to this record.
 ${EXCLUDED_MD}
 - **Result -- worst corner (binding on the budget verdict)**:
 

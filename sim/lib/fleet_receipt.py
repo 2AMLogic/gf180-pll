@@ -38,26 +38,29 @@ def check_worker(worker, pdk, engine):
             f"worker simulator differs from ngspice-{engine}")
 
 
-def check_completion(tag, result, row, deck_sha256, stdout):
-    """Accept one unit's completion record; return the stdout bytes it covers.
-
-    `result` is what the worker recorded in its unit.json and `row` the
-    attached report's entry for the same unit. The row can carry fields the
-    worker's record predates (the client adds them). The reverse is not
-    allowed: the worker must have recorded a completion, and every field it
-    recorded must be present in the row and agree. `deck_sha256` is the digest
-    of the deck composed for `tag`. `stdout` yields the captured output, read
-    only once the record is accepted; when the worker or the report carries a
-    digest of it, the bytes must match.
-    """
-    require({"id", "status", "exit_code", "deck_sha256"} <= result.keys()
+def check_result(tag, result, row, deck_sha256, *, expected_status):
+    """The worker must record the completion. Attach may add fields, but
+    every worker field must agree, including the engine's exit status."""
+    require(isinstance(result, dict)
+            and {"id", "status", "exit_code", "deck_sha256"} <= result.keys()
             and all(field in row and row[field] == value for field, value in result.items())
-            and result["id"] == tag and result["status"] == "pass"
-            and result["exit_code"] == 0
-            and result["deck_sha256"] == deck_sha256,
+            and result["id"] == tag and result["deck_sha256"] == deck_sha256
+            and type(result["exit_code"]) is int and type(row["exit_code"]) is int
+            and result["status"] == expected_status
+            and expected_status == ("pass" if result["exit_code"] == 0 else "error"),
             f"{tag}: unsuccessful or mismatched completion record")
-    data = stdout()
-    digest = result.get("stdout_sha256", row.get("stdout_sha256"))
+
+
+def check_stream(tag, row, name, data):
+    """After check_result, the attached row includes any worker digest."""
+    digest = row.get(f"{name}_sha256")
     require(digest is None or digest == sha(data),
-            f"{tag}: stdout differs from the worker's digest")
+            f"{tag}: {name} differs from the worker's digest")
+
+
+def check_completion(tag, result, row, deck_sha256, stdout):
+    """Return a passing unit's stdout, read only after validating its completion."""
+    check_result(tag, result, row, deck_sha256, expected_status="pass")
+    data = stdout()
+    check_stream(tag, row, "stdout", data)
     return data

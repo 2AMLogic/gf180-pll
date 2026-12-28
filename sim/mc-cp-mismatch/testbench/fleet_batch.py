@@ -141,7 +141,13 @@ def split_groups(receipts):
             if len({receipts[tag]["job_id"] for tag in tags}) > 1]
 
 
-def solver_error_reason(tag, stdout, stderr):
+def solver_error_reason(tag, receipt, stdout, stderr):
+    """Require the worker and attach evidence before excluding this draw, even on replay."""
+    result = receipt.get("worker_result", {})
+    row = receipt.get("reported_result", {})
+    fleet_receipt.check_result(tag, result, row, receipt["key"]["deck_sha256"], expected_status="error")
+    fleet_receipt.check_stream(tag, row, "stdout", stdout)
+    fleet_receipt.check_stream(tag, row, "stderr", stderr)
     evidence = b"\n".join((stdout, stderr)).decode(errors="replace")
     match = re.search(r"Timestep too small[^\r\n]*", evidence)
     require(match, f"{tag}: error is not a solver non-convergence")
@@ -158,7 +164,7 @@ def cached(work, tag, unit):
                 and receipt["status"] == "error" and bool(receipt["job_id"])
                 and receipt["stdout_sha256"] == sha(data)
                 and receipt["stderr_sha256"] == sha(stderr)
-                and receipt["reason"] == solver_error_reason(tag, data, stderr),
+                and receipt["reason"] == solver_error_reason(tag, receipt, data, stderr),
                 f"{tag}: errored attempt differs from the grid")
         fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
         return receipt
@@ -312,16 +318,17 @@ def collect(batch, name, job_id, units):
             data = (out / tag / "stdout.bin").read_bytes()
             # ngspice reports the stall on stderr; keep it with the attempt.
             stderr = (out / tag / "stderr.bin").read_bytes()
-            reason = solver_error_reason(tag, data, stderr)
             require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
+            receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
+                       "worker_environment": worker, "worker_result": record["result"],
+                       "reported_result": returned[tag], "status": "error",
+                       "stdout_sha256": sha(data), "stderr_sha256": sha(stderr)}
+            receipt["reason"] = solver_error_reason(tag, receipt, data, stderr)
             directory.mkdir(exist_ok=True)
             (directory / "fleet.json").unlink(missing_ok=True)
             (directory / "ngspice.log").write_bytes(data)
             (directory / "stderr.log").write_bytes(stderr)
-            save(directory / "errored.json",
-                 {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
-                  "worker_environment": worker, "stdout_sha256": sha(data),
-                  "status": "error", "reason": reason, "stderr_sha256": sha(stderr)})
+            save(directory / "errored.json", receipt)
             continue
         # The receipt digests the bytes received here, so the shared check
         # compares them with the worker's (or report's) own digest first.
