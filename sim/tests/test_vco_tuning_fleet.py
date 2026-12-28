@@ -1,6 +1,7 @@
 """vco-tuning-range deck-list transport: grid identity, deck bytes, receipts, archive membership."""
 
 import contextlib
+import csv
 import importlib.util
 import io
 import json
@@ -483,6 +484,8 @@ class PairGridReplay(unittest.TestCase):
 
     PREDECESSOR = "20260927-220631-546a397"
     CONTROL = "20260927-214737-546a397"
+    SS = "ss_125c_3.63v_b3b4"
+    SF = "sf_125c_3.63v_b3b4"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -549,7 +552,9 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         self.assertIn("**No prior record is superseded**", text)
         # On the common-mode draws every tail is its systematic ratio, so
         # the deterministic prediction is also the lowest one.
-        self.assertIn("**Mismatch did NOT move the binding point.**", text)
+        self.assertIn(f"The lowest observed mismatch tail is at `{self.SS}`", text)
+        self.assertIn(f"its minimum at `{self.SF}`", text)
+        self.assertIn(f"Its minimum is at `{self.SS}`", text)
         evidence, = (self.exp / "work/evidence").iterdir()
         self.assertIn("# simulator: ngspice-47", (evidence / "per_point.csv").read_text())
         # Under replay the logs are not copied: they are members of the
@@ -571,16 +576,12 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         self.assertNotIn("No prior record is superseded", text)
         self.assertNotIn("supersedes by CITATION only", text)
         self.assertIn("agent-builder (issue #826)", text)
+        self.assertIn("Execution backend: `batch`", text)
 
-    def redraw(self, point, ratios):
-        """Give one point's draws these per-draw ratios (band B unmoved)."""
-        batch = self.exp / "work/pairgrid/batch"
-        grid = run([str(self.exp / "testbench/run_band_pair_worst_corner.sh"), "--grid"],
-                   env=self.env).stdout
-        nb = {row.split()[0]: float(row.split()[6]) for row in grid.splitlines()
-              if row.startswith(("typical_", "ff_", "fs_", "sf_", "ss_"))}[point]
-        for tag, ratio in zip(sorted(batch.parent.glob(f"pair_{point}_seed*")), ratios):
-            fa, fb = nb * ratio, nb
+    def redraw(self, point, frequencies):
+        """Replace the two frequency pairs and update their output checksums."""
+        work = self.exp / "work/pairgrid"
+        for tag, (fa, fb) in zip(sorted(work.glob(f"pair_{point}_seed*")), frequencies):
             data = (f"MCVCOPAIR_A tp=1.00000E-07 f={fa:.6E} i=1.000000E-04\n"
                     f"MCVCOPAIR_B tp=1.00000E-07 f={fb:.6E} i=1.000000E-04\n").encode()
             (tag / "ngspice.log").write_bytes(data)
@@ -592,23 +593,91 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         record, = [p for p in (self.exp / "records").glob("*.md") if p.stem != self.CONTROL]
         return record.read_text()
 
-    def test_a_binding_point_decided_by_less_than_one_standard_error_is_a_tie(self):
-        # ss is the deterministic prediction and, on the common-mode draws, the
-        # lowest tail. Lift its ratio mean so that sf reads lower by 0.0005 --
-        # under one standard error (0.000707 at n = 2) of ss's ratio mean.
-        self.redraw("ss_125c_3.63v_b3b4", [1.27157 + 0.000707, 1.27157 - 0.000707])
-        self.assertEqual(self.replay().returncode, 0)
+    def test_a_small_paired_tail_gap_is_reported_without_a_sampling_claim(self):
+        # A constant paired offset gives the same gap in every paired resample.
+        fb = 30_000_000
+        self.redraw(self.SS, [(38_130_000, fb), (38_190_000, fb)])
+        self.redraw(self.SF, [(38_118_000, fb), (38_178_000, fb)])
+        proc = self.replay()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         text = self.record_text()
-        self.assertIn("`sf_125c_3.63v_b3b4` **(binding)**", text)
-        self.assertIn("**The lowest tail is a TIE within sampling noise.**", text)
-        self.assertIn("less than one standard error (0.000707", text)
-        self.assertNotIn("Mismatch MOVED the binding point", text)
+        self.assertIn(f"The lowest observed mismatch tail is at `{self.SF}` (1.26736)", text)
+        self.assertIn(f"its minimum at `{self.SF}`", text)
+        self.assertIn("a deterministic ratio of 1.267 and an observed mismatch", text)
+        self.assertIn("tail is 1.26776.", text)
+        self.assertNotIn("sampling noise", text)
 
-    def test_a_binding_point_moved_by_more_than_one_standard_error_is_reported(self):
-        self.redraw("ss_125c_3.63v_b3b4", [1.27157 + 0.000707, 1.27157 - 0.000707])
-        self.redraw("sf_125c_3.63v_b3b4", [1.26807 - 0.02, 1.26807 - 0.02])
-        self.assertEqual(self.replay().returncode, 0)
-        self.assertIn("**Mismatch MOVED the binding point, and this is the finding.**", self.record_text())
+    def test_a_local_rerun_with_supersession_reports_local_provenance(self):
+        Path(self.env["SIM_NGSPICE_BIN"]).write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "--version" ]; then echo "** ngspice-47 :"; exit; fi\n'
+            f'cp "{self.exp}/work/pairgrid/${{PWD##*/}}/ngspice.log" ngspice.log\n')
+        proc = self.replay(SIM_FLEET_REPLAY="0", KLT_SIM_BACKEND="local", SIM_SUPERSEDES=self.PREDECESSOR)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        text = self.record_text()
+        self.assertIn(f"**Supersedes**: {self.PREDECESSOR}", text)
+        self.assertIn("Execution backend: `local`", text)
+        self.assertNotIn("batch-fleet receipts", text)
+        self.assertNotIn("different host's draw", text)
+        self.assertEqual(list((self.repo / "manifests/artifacts").glob("*.json")), [])
+
+    def test_comparator_preserves_the_runner_verdict_at_the_rounding_boundary(self):
+        self.redraw(self.SS, [(30_001_200, 30_000_000), (31_002_000, 31_000_000)])
+        proc = self.replay()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        evidence, = (self.exp / "work/evidence").iterdir()
+        per_point = evidence / "per_point.csv"
+        with per_point.open() as stream:
+            rows = csv.DictReader(line for line in stream if not line.startswith("#"))
+            result = next(row for row in rows if row["point_id"] == self.SS)
+        self.assertEqual(result["ratio_3s_lo"], "1.00000")
+        self.assertEqual(result["verdict"], "FAIL")
+        for evidence_dir in (evidence, self.exp / "csv-only"):
+            if evidence_dir != evidence:
+                evidence_dir.mkdir()
+                shutil.copyfile(evidence / "mismatch.csv", evidence_dir / "mismatch.csv")
+            compared = run([sys.executable, str(BENCH / "compare_repin.py"),
+                            str(evidence_dir), str(evidence_dir), self.SS])
+            self.assertIn("| FAIL -> FAIL", compared.stdout)
+
+
+class JointComparisonSeeds(unittest.TestCase):
+    POINT = "ss_125c_3.63v_b0b1"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.new = Path(tmp.name)
+        self.old = EXP / "corners/20260927-081930-d004d5b"
+        grid_csv = EXP / f"corners/{PairGridReplay.PREDECESSOR}/mismatch.csv"
+        with grid_csv.open() as stream:
+            rows = csv.DictReader(line for line in stream if not line.startswith("#"))
+            self.fields = rows.fieldnames
+            self.draws = [row for row in rows if row["point_id"] == self.POINT]
+
+    def compare(self, draws):
+        with (self.new / "mismatch.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=self.fields)
+            writer.writeheader()
+            writer.writerows(draws)
+        return run([sys.executable, str(BENCH / "compare_repin.py"),
+                    str(self.old), str(self.new), self.POINT], check=False)
+
+    def test_seed_comparison_is_invariant_under_row_reordering(self):
+        proc = self.compare(reversed(self.draws))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("over 200 common seeds: median 0% max 0%", proc.stdout)
+
+    def test_seed_comparison_requires_matching_coverage(self):
+        for draws in (self.draws[:-1], [dict(row, seed=int(row["seed"]) + 200) for row in self.draws]):
+            proc = self.compare(draws)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("do not cover the same seeds", proc.stderr)
+
+    def test_seed_comparison_rejects_duplicate_point_seed_keys(self):
+        proc = self.compare([*self.draws, self.draws[0]])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("duplicate point/seed", proc.stderr)
 
 
 if __name__ == "__main__":

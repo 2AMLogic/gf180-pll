@@ -6,12 +6,11 @@ Reads whichever of mismatch.csv and negative_control.csv both directories
 hold. No simulator. The new directory is a `fleet_archive.py restore` target.
 Relative changes are |new - old| / |old|; sd is the sample (n-1) form.
 
-A joint two-band mismatch.csv (columns point_id, f_a_hz, f_b_hz) is compared
-per point as distributions: the verdict quantity is the per-draw ratio's
-one-sided 3-sigma low tail, so each point's moments are recomputed from the
-draws on both sides. <point_id> cuts the new side to one point of a wider
-grid when the old side is the single-point record's form (no point_id
-column).
+Joint two-band campaigns are compared per point using the stored per-draw
+ratios. Grid verdicts come from per_point.csv when available. Otherwise the
+verdict uses the unrounded one-sided 3-sigma low tail. <point_id> selects
+one point, including when the old record is the single-point CSV without a
+point_id column. Compared points must have matching seed coverage.
 """
 
 import csv
@@ -79,26 +78,44 @@ def control(old, new):
 
 
 def joint_draws(path, point):
-    """{point_id: [(f_a, f_b), ...]} in file order (the runner writes point, then seed)."""
+    """{point_id: {seed: (f_a, f_b, recorded ratio)}}."""
     table = {}
     for row in rows(path):
-        table.setdefault(row.get("point_id", point or ""), []).append(
-            (float(row["f_a_hz"]), float(row["f_b_hz"])))
+        point_id = row.get("point_id", point or "")
+        seed = int(row["seed"])
+        draws = table.setdefault(point_id, {})
+        if seed in draws:
+            raise SystemExit(f"{path}: duplicate point/seed ({point_id!r}, {seed})")
+        draws[seed] = (float(row["f_a_hz"]), float(row["f_b_hz"]), float(row["ratio"]))
     return table
 
 
-def moments(draws):
-    """One point's verdict statistics, recomputed from its draws."""
-    fa = [x for x, _ in draws]
-    fb = [y for _, y in draws]
-    ratio = [x / y for x, y in draws]
+def grid_verdicts(path, points):
+    path = path.with_name("per_point.csv")
+    verdicts = {}
+    if path.is_file():
+        for row in rows(path):
+            point_id, verdict = row["point_id"], row["verdict"]
+            if point_id in verdicts or verdict not in {"PASS", "FAIL"}:
+                raise SystemExit(f"{path}: duplicate point or invalid verdict at {point_id!r}")
+            verdicts[point_id] = verdict
+        if verdicts.keys() != points:
+            raise SystemExit(f"{path}: verdicts and draws do not cover the same points")
+    return verdicts
+
+
+def moments(draws, verdict):
+    """Use the same rounded inputs and sample SD as the campaign runner."""
+    fa, fb, ratio = zip(*draws.values())
+    fa_mean, fa_sd = statistics.mean(fa), statistics.stdev(fa)
+    fb_mean, fb_sd = statistics.mean(fb), statistics.stdev(fb)
     mean, sd = statistics.mean(ratio), statistics.stdev(ratio)
-    return {"n": len(draws), "fa": statistics.mean(fa), "fb": statistics.mean(fb),
-            "mean": mean, "sd": sd, "lo": mean - 3 * sd,
-            "rho": statistics.correlation(fa, fb),
-            "ind": (statistics.mean(fa) - 3 * statistics.stdev(fa)) /
-                   (statistics.mean(fb) + 3 * statistics.stdev(fb)),
-            "verdict": "PASS" if mean - 3 * sd >= RATIO_FLOOR else "FAIL"}
+    tail = mean - 3 * sd
+    return {"n": len(draws), "fa": fa_mean, "fb": fb_mean,
+            "mean": mean, "sd": sd, "lo": tail,
+            "rho": statistics.correlation(fa, fb) if fa_sd and fb_sd else 0.0,
+            "ind": (fa_mean - 3 * fa_sd) / (fb_mean + 3 * fb_sd),
+            "verdict": verdict or ("PASS" if tail >= RATIO_FLOOR else "FAIL")}
 
 
 def rel(x, y):
@@ -107,9 +124,23 @@ def rel(x, y):
 
 def joint(old, new, point=None):
     a, b = joint_draws(old, point), joint_draws(new, point)
-    if not a or not (a.keys() <= b.keys() if point else a.keys() == b.keys()):
+    if point is not None:
+        if point not in a or point not in b:
+            raise SystemExit(f"{old.name}: requested point {point!r} is missing from the comparison")
+        points = [point]
+    elif not a or a.keys() != b.keys():
         raise SystemExit(f"{old.name}: the two files do not cover the same points")
-    stats = {key: (moments(a[key]), moments(b[key])) for key in sorted(a)}
+    else:
+        points = sorted(a)
+    for key in points:
+        if a[key].keys() != b[key].keys():
+            raise SystemExit(f"{old.name}: the two files do not cover the same seeds at {key!r}")
+        if len(a[key]) < 2:
+            raise SystemExit(f"{old.name}: at least two draws are required at {key!r}")
+    old_verdicts = grid_verdicts(old, a.keys())
+    new_verdicts = grid_verdicts(new, b.keys())
+    stats = {key: (moments(a[key], old_verdicts.get(key)), moments(b[key], new_verdicts.get(key)))
+             for key in points}
     for key, (x, y) in stats.items():
         print(f"point {key}: n {x['n']} -> {y['n']} | f_a mean {x['fa']:.6g} -> {y['fa']:.6g} ({rel(x['fa'], y['fa'])}) "
               f"| f_b mean {x['fb']:.6g} -> {y['fb']:.6g} ({rel(x['fb'], y['fb'])}) "
@@ -117,11 +148,11 @@ def joint(old, new, point=None):
               f"| ratio sd {x['sd']:.5g} -> {y['sd']:.5g} ({rel(x['sd'], y['sd'])}) "
               f"| mean-3sigma {x['lo']:.5f} -> {y['lo']:.5f} | rho {x['rho']:.4f} -> {y['rho']:.4f} "
               f"| independent bound {x['ind']:.5f} -> {y['ind']:.5f} | {x['verdict']} -> {y['verdict']}")
-    if point:
+    if point is not None:
         # Same seed numbers on both sides; whether that is the same draw is a
         # property of the hosts (sim/README.md "Statistical convention"), so
         # the per-seed figure is reported, never graded.
-        deltas = [100 * abs(p[0] - q[0]) / q[0] for p, q in zip(b[point], a[point])]
+        deltas = [change((a[point][seed][0], b[point][seed][0])) for seed in a[point]]
         print(f"  per-seed |change| in f_a over {len(deltas)} common seeds: "
               f"median {statistics.median(deltas):.3g}% max {max(deltas):.3g}%")
     old_bind = min(stats, key=lambda k: stats[k][0]["lo"])
@@ -134,7 +165,10 @@ def joint(old, new, point=None):
 def main(old, new, point=None):
     a, b = Path(old) / "mismatch.csv", Path(new) / "mismatch.csv"
     if a.exists() and b.exists():
-        if "f_a_hz" in rows(b)[0]:
+        draws = rows(b)
+        if not draws:
+            raise SystemExit(f"{b}: no mismatch draws")
+        if "f_a_hz" in draws[0]:
             print("== joint two-band draws (mismatch.csv, per point)")
             joint(a, b, point)
         else:

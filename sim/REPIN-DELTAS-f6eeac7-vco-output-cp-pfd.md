@@ -1354,10 +1354,10 @@ the clean tree at `c2203a4`, citing the re-qualified control
 `20261228-015130-7926b7d` as its negative control. Verdicts: **11/11 points
 PASS**, against 11/11 on the predecessor. The predecessor is the Darwin
 lineage, so every point is compared as a distribution (`sim/README.md`
-#611), each point's moments recomputed from the two records' committed
-draws. Table generated with the command below it; `% margin kept` is the
-record's own column, the tail's distance above the floor as a share of the
-systematic margin:
+#611), each point's moments recomputed from the stored ratios. The command
+below reproduces the comparison. The record's `% margin kept` column expresses
+the tail's distance above the floor as a share of the historical systematic
+margin from `20260804-164956-72883fb`.
 
 | point | ratio mean old → new | ratio sd old → new | **mean−3σ** old → new | ρ old → new | % margin kept | verdict |
 |---|---|---|---|---|---|---|
@@ -1385,37 +1385,31 @@ still have failed 10 of 11 points, and ρ still tracks the band pair rather
 than the corner (0.8874 .. 0.9958 → 0.8937 .. 0.9953). Three things the
 table shows that its headline does not:
 
-- **The binding label moved from `ss` to `sf`, and it is a tie, not a
-  finding.** At B3→B4/125 °C/3.63 V the two bundles read 1.14545 and
-  1.14585 — 0.0004 apart, 0.13 standard errors of the ratio's mean (0.0030
-  at N = 200), in a record whose predecessor had them 0.0005 apart the
-  other way round (1.13984 `sf`, 1.13935 `ss`). Neither sample separates
-  them; the record says so on its face, by a rule the runner now derives
-  (a tail within one standard error of the systematic prediction's is
-  reported as a tie, not as a move). What #622 asked — whether mismatch
-  reorders the deterministic ordering — stays answered as the predecessor
-  answered it: the B3→B4 point at 125 °C/3.63 V binds, under either bundle.
-- **The ratio means moved 0.14 % … 0.53 %, and not because the band plan
-  moved.** The eight B3→B4 points all moved up (0.34 % … 0.52 %) and the
-  three other pairs down (0.14 % … 0.19 %) — more than the standard error of
-  a ratio mean at those points (0.23 % … 0.37 %), and in one direction per
-  group. The
-  seed-independent half of the comparison says it is not systematic: the
-  systematic ratio at the same 11 points — band b's `f7` over band b+1's
-  `f1`, the re-qualified tuning grid's `raw_measures.csv` against the
-  sweep this grid's reference frequencies were transcribed from — moved
-  **≤ 0.11 % with mixed signs** (regenerate with
+- **The current systematic and observed mismatch minima are both at
+  `sf`/125 °C/3.63 V, B3→B4.** The re-pinned sweep
+  `20261118-021803-deb4ec0` gives the deterministic overlap ratio there as
+  1.267. The historical sweep `20260804-164956-72883fb`, which supplied
+  the grid and transient windows, placed its 1.268 minimum at `ss`.
+  The new mismatch grid reads 1.14545 at `sf` and 1.14585 at `ss`, a gap
+  of 0.00040. The predecessor reads 1.13984 at `sf` and 1.13935 at `ss`,
+  a gap of 0.00049 in the other direction. These are observed tail
+  orderings within the two samples.
+- **The ratio means moved 0.14 % … 0.53 %.** The eight B3→B4 points
+  all moved up and the three other pairs moved down. For comparison,
+  the seed-independent ratio at the same 11 points changed by
+  **≤ 0.11 % with mixed signs**. That comparison uses band b's `f7`
+  over band b+1's `f1` in the re-qualified tuning grid's
+  `raw_measures.csv` and the historical sweep used to size the windows.
+  Regenerate it with
   `klt artifact get "manifests/artifacts/vco-tuning-range-20261118-021803-deb4ec0.manifest.json#d3efd45ebfe50d1330b73344cd5c327fa1bcf0451b42124e24f6aa3549cfd61" -o new.csv`
   and join on corner, temperature, supply and band against
-  `corners/20260804-164956-72883fb/raw_measures.csv`). What did change is
-  the mismatch sample's own mean, and the eight B3→B4 points are one
-  sample of it, not eight: every point draws seeds 1..200, so the per-seed
-  ratio deviations correlate at **0.99 across the B3→B4 corners** (0.15 …
-  0.33 across different pairs, in both records), and a draw set whose mean
-  sits high does so coherently at every one of them. One ≈ 1.5-standard-
-  error fluctuation, which is what a different host's draw is; the
-  dispersal itself (ratio sd) moved ≤ 5.3 %, inside its own sampling error
-  at N = 200.
+  `corners/20260804-164956-72883fb/raw_measures.csv`. The mismatch
+  grid reuses seeds 1–200 at every point. Joined by seed, the ratio
+  deviations correlate at **about 0.99 across the B3→B4 corners**
+  (0.15–0.33 across different pairs in both records), so the eight
+  changes are related observations. Ratio SD changed by up to 5.3 %.
+  The mismatch comparison changes the PDK, simulator, and host environment
+  together. The mismatch-family PDK-only control is still outstanding.
 - **No sample was lost to the window.** All 2,200 draws landed inside the
   ±45 % bracket, so the tstop sizing transcribed from the systematic sweep
   still holds under the re-pin — the same sweep whose own re-qualification
@@ -1424,8 +1418,8 @@ table shows that its headline does not:
 ### `20260927-081930-d004d5b`: re-drawn at the successor's `ss_125c_3.63v_b0b1` point
 
 The single-point record's claim — 200 joint draws of B0 → B1 at
-`ss`/125 °C/3.63 V, seeds 1..200 — is one row of the grid above on the same
-seeds. Its delta against its own committed draws:
+`ss`/125 °C/3.63 V, seeds 1..200 — is one row of the grid above using the
+same seed numbers. Its delta against its own committed draws:
 
 | `ss_125c_3.63v_b0b1` | old (`20260927-081930-d004d5b`) | new (`20261228-052608-c2203a4`) |
 |---|---|---|
@@ -1442,13 +1436,12 @@ W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore 
 python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260927-081930-d004d5b "$W" ss_125c_3.63v_b0b1
 ```
 
-Per-seed |change| in f_A over the 200 common seed numbers: median 8.1 %,
-max 37 % — the two records are different hosts' draws (`sim/README.md`
-#611). The control on that reading is the grid predecessor: it re-drew
-this record's point on the same Darwin host and reproduced its 200 draws
-**exactly** (0 % per seed, both moments identical to the last digit), so
-it is the host, not the deck or the seed, that differs here. No verdict
-flip; nothing to file.
+Per-seed |change| in f_A over the 200 common seed numbers was 8.1 % at the
+median and 37 % at the maximum. The original 11-point grid repeated this
+point on the same Darwin host and reproduced all 200 draws exactly.
+The fleet re-run changes the host environment, simulator build, and PDK
+together. Under the host-scoped seed convention (`sim/README.md`, #611),
+matching seed numbers provide a descriptive join. The verdict remains PASS.
 
 ### The two records without their own `Supersedes` edge
 
@@ -1472,9 +1465,10 @@ and a `Supersedes` field names one record:
 
 The derivation script #826 quotes will keep listing both until a record's
 `Supersedes` field names them, exactly as it keeps listing the
-`cp-compliance` residual above. **The family is closed under #826**: every
-live record in it is re-run under `f6eeac7` on fleet receipts, and nothing
-in the re-run moved a verdict.
+`cp-compliance` residual above. The `f6eeac7` re-runs cover every live
+record in the family, with unchanged verdicts on the joint grid.
+**The mismatch-family PDK-only control remains open under #826.** It
+requires both PDK revisions on one host with the same simulator build.
 
 **Fleet notes.** The saturated fleet of the eighth increment had drained
 by this one: on 2026-12-28 the five requests (one of 200 units, four of
@@ -1484,13 +1478,7 @@ after two capacity refusals, the other four without waiting — and ran
 against the 3,600 s job ceiling, with klt warning that the serial bound of
 `decks[].timeout_s` (500 × 1,800 s) exceeds it. A job's actual wall clock
 is set by the in-deck `set num_threads=1` pin and the worker's vCPU count,
-not by that sum, so the warning is expected for a grid this size and is
-not a reason to shrink the request. One record was minted and discarded
-before this one: the first replay read the `sf`/`ss` tie as a moved
-binding point (the runner's only two branches then), so the runner gained
-the tie branch and the record was re-minted from the clean tree that
-carries it; the discarded record was never committed and its archive is
-unreferenced.
+so the warning is expected for a grid this size.
 
 ## `mc-cp-mismatch`
 

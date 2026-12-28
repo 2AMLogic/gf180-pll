@@ -84,12 +84,12 @@
 #
 # --- What this is NOT ------------------------------------------------------
 #
-# Not a supersession of any prior record. `20260817-143524-0e9cfc9` (bands 0
+# The original grid superseded no prior record. `20260817-143524-0e9cfc9` (bands 0
 # and 7, mid-window, nominal corner), `20260923-084925-1655e11` (band 0, its
 # own worst corner and Vctrl) and `20260927-081930-d004d5b` (the single-point
 # B0 -> B1 joint draw this script minted for #597) all stand unmodified as
-# historical evidence -- sim/ is append-only. Every record this script mints is
-# additive and supersedes by CITATION only.
+# historical evidence -- sim/ is append-only. A re-run can use SIM_SUPERSEDES
+# to name its predecessor.
 #
 # === #622: the CORNER and PAIR axes, which the #597 version left at 1 ========
 #
@@ -135,7 +135,7 @@
 #   Group 3 -- THE PAIR AXIS, 3 further points. `ss`/125 C/3.63 V for
 #   B0 -> B1, B1 -> B2 and B6 -> B7. B0 -> B1 is the continuity/regression
 #   point -- it is the exact point `20260927-081930-d004d5b` sampled, so its
-#   verdict is re-derived here on independent seeds and can be read against
+#   verdict is re-derived here and can be read against
 #   that record's 1.28193. B1 -> B2 is the second-thinnest pair at this point
 #   (1.29887) and B6 -> B7 is the top of the band plan, whose own worst point
 #   the systematic sweep places at a DIFFERENT supply (`ss`/125 C/2.97 V) --
@@ -306,6 +306,12 @@ GRID=(
 # and which `--grid` re-derives them against.
 SYS_RECORD=20260804-164956-72883fb
 SYS_RAW="${EXP}/corners/${SYS_RECORD}/raw_measures.csv"
+
+# The f6eeac7 systematic sweep's minimum, from its recorded band_overlap
+# table. This predicts the current binding point without changing the grid
+# or transient windows derived from the historical sweep above.
+CURRENT_SYS_RECORD=20261118-021803-deb4ec0
+CURRENT_SYS_RATIO=1.267
 
 # This campaign's own committed negative control -- the record whose point set
 # `run_mismatch.sh`'s CONTROL_POINTS enumerates, which must be the point set of
@@ -550,8 +556,8 @@ print_grid >/dev/null || {
 if [ "${1:-}" = "--check" ]; then
   tmpdir=$(mktemp -d)
   trap 'rm -rf "${tmpdir}"' EXIT
-  # Index 4 is group 1's `ss` row: the pair/bundle/temperature/supply the
-  # systematic sweep makes the deterministically thinnest of the whole grid.
+  # Index 4 is the historical systematic sweep's minimum. Keep this probe
+  # for continuity with earlier runs.
   echo "vco-tuning-range band-pair --check: 2 joint draws at grid point $(point_id ss 125 3.63 3)"
   for s in 1 2; do run_one 4 "${s}" "${tmpdir}/out.csv"; done
   echo "${HEADER}"; cat "${tmpdir}/out.csv"
@@ -721,35 +727,22 @@ PER_POINT="${CORNERSDIR}/per_point.csv"
 # ppcol <point_id> <column-number> -- one field of one point's derived row.
 ppcol() { simenv_datarows "${PER_POINT}" | awk -F, -v p="$1" -v f="$2" '$1==p {print $f; exit}'; }
 
-# THE BINDING POINT: the grid point whose verdict statistic (the per-draw ratio's
-# one-sided 3-sigma low tail) is LOWEST. Derived, not asserted -- if widening the
-# grid moved the binding point off the deterministically-thinnest corner, that is
-# the finding, and the record has to be able to say so without being edited.
+# The binding point is the lowest observed per-draw ratio tail in this grid.
 BIND_PID=$(simenv_datarows "${PER_POINT}" | sort -t, -k15,15g | head -1 | cut -d, -f1)
 BIND_R_LO=$(ppcol "${BIND_PID}" 15)
 BIND_GROUP=$(ppcol "${BIND_PID}" 2)
 BIND_SYS=$(ppcol "${BIND_PID}" 18)
-BIND_MARGIN_SE=$(ppcol "${BIND_PID}" 17)
 BIND_LEFT_PCT=$(ppcol "${BIND_PID}" 19)
 BIND_RHO=$(ppcol "${BIND_PID}" 20)
 BIND_IND=$(ppcol "${BIND_PID}" 21)
 BIND_VERDICT=$(ppcol "${BIND_PID}" 24)
 
-# The point the SYSTEMATIC sweep predicts binds -- group 1's `ss` row. Named
-# separately so the record can state whether mismatch agreed with the
-# deterministic ordering or moved the binding point, which is the question the
-# grid exists to answer.
-SYS_BIND_PID="$(point_id ss 125 3.63 3)"
-SYS_BIND_R_LO=$(ppcol "${SYS_BIND_PID}" 15)
-SYS_BIND_SE=$(ppcol "${SYS_BIND_PID}" 16)
-# Empty unless the lowest tail and the deterministic prediction sit on
-# DIFFERENT points closer than one standard error of the ratio's mean; see
-# the ORDER_NOTE tie branch below.
-TIE_GAP=""
-if [ "${BIND_PID}" != "${SYS_BIND_PID}" ]; then
-  TIE_GAP=$(awk -v a="${BIND_R_LO}" -v b="${SYS_BIND_R_LO}" -v se="${SYS_BIND_SE}" \
-    'BEGIN{ d = a - b; if (d < 0) d = -d; if (d < se) printf "%.4g", d }')
-fi
+# Column 18 still records the historical ratio used for the margin comparison.
+WINDOW_BIND_PID=$(simenv_datarows "${PER_POINT}" | sort -t, -k18,18g | head -1 | cut -d, -f1)
+WINDOW_BIND_R_LO=$(ppcol "${WINDOW_BIND_PID}" 15)
+WINDOW_BIND_VERDICT=$(ppcol "${WINDOW_BIND_PID}" 24)
+CURRENT_BIND_PID="$(point_id sf 125 3.63 3)"
+CURRENT_BIND_R_LO=$(ppcol "${CURRENT_BIND_PID}" 15)
 
 FAIL_COUNT=$(simenv_datarows "${PER_POINT}" | awk -F, '$24=="FAIL"' | wc -l | tr -d ' ')
 PASS_COUNT=$(simenv_datarows "${PER_POINT}" | awk -F, '$24=="PASS"' | wc -l | tr -d ' ')
@@ -808,42 +801,10 @@ POINT_ROWS=$(simenv_datarows "${PER_POINT}" | awk -F, -v b="${BIND_PID}" '
 
 echo "vco-tuning-range band-pair: ${#GRID[@]} points, ${PASS_COUNT} PASS / ${FAIL_COUNT} FAIL -> ${GRID_VERDICT}"
 echo "  binding point ${BIND_PID} (group ${BIND_GROUP}): mean(ratio)-3sigma = ${BIND_R_LO} vs floor ${RATIO_FLOOR} -> ${BIND_VERDICT}"
-echo "  systematic sweep predicted ${SYS_BIND_PID} would bind; its own 3-sigma tail is ${SYS_BIND_R_LO}"
+echo "  re-pinned systematic minimum: ${CURRENT_BIND_PID} (${CURRENT_SYS_RATIO}); observed mismatch tail: ${CURRENT_BIND_R_LO}"
+echo "  historical systematic minimum: ${WINDOW_BIND_PID}; observed mismatch tail: ${WINDOW_BIND_R_LO}"
 echo "  rho(f_A, f_B) across the grid: ${RHO_MIN} .. ${RHO_MAX}"
 echo "  the independent-draw bound would have FAILED ${IND_FAIL_COUNT} of ${#GRID[@]} points"
-
-if [ "${BIND_PID}" = "${SYS_BIND_PID}" ]; then
-  ORDER_NOTE="**Mismatch did NOT move the binding point.** The grid's lowest
-  3-sigma tail is at \`${SYS_BIND_PID}\`, the same point the systematic sweep's
-  \`band_overlap.csv\` names as deterministically thinnest. That is now a
-  MEASUREMENT over ${#GRID[@]} points rather than the assumption the
-  single-point version of this campaign rested on, and it is the specific thing
-  #622 said had never been checked."
-elif [ -n "${TIE_GAP}" ]; then
-  # The lowest tail and the deterministic prediction sit on different points
-  # closer than one standard error of the ratio's mean -- a conservative
-  # yardstick, since the tail's own uncertainty also carries 3x the standard
-  # deviation's. Which of the two reads lower is then this sample's coin toss,
-  # and a record that said "moved" would be asserting an ordering its own
-  # table does not establish.
-  ORDER_NOTE="**The lowest tail is a TIE within sampling noise.** The grid's
-  lowest 3-sigma tail reads at \`${BIND_PID}\` (${BIND_R_LO}), with the point
-  the systematic sweep's \`band_overlap.csv\` names as deterministically
-  thinnest, \`${SYS_BIND_PID}\`, at ${SYS_BIND_R_LO}: the two differ by
-  ${TIE_GAP}, less than one standard error (${SYS_BIND_SE}) of the ratio's mean
-  at that point, so this sample does not separate them. Whether mismatch
-  reorders the deterministic ordering is NOT resolved between these two points;
-  they bind jointly, and a record naming one of them alone names a coin toss."
-else
-  ORDER_NOTE="**Mismatch MOVED the binding point, and this is the finding.** The
-  grid's lowest 3-sigma tail is at \`${BIND_PID}\` (${BIND_R_LO}), NOT at
-  \`${SYS_BIND_PID}\` (${SYS_BIND_R_LO}) where the systematic sweep's
-  \`band_overlap.csv\` places the thinnest deterministic margin. The
-  deterministic ordering and the dispersion ordering therefore disagree for this
-  campaign, exactly as #597 found on the sibling \`sim/mc-cp-mismatch\`
-  campaign, and the single-point version of this campaign could not have seen
-  it."
-fi
 
 FLEET_PROVENANCE=""
 if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
@@ -857,18 +818,16 @@ if [ "${GRID_VERDICT}" = "PASS" ]; then
   **Every sampled pair stays overlapped with both bands drawn jointly.** All
   ${PASS_COUNT} of the ${#GRID[@]} grid points hold their per-draw ratio's
   one-sided 3-sigma low tail at or above the ${RATIO_FLOOR} floor. The binding
-  point is \`${BIND_PID}\` at ${BIND_R_LO} -- ${BIND_MARGIN_SE} standard errors
-  of that point's ratio mean above the floor, keeping ${BIND_LEFT_PCT}% of its
-  ${BIND_SYS} systematic margin. There is no frequency any SAMPLED adjacent pair
-  fails to reach at 3 sigma of the joint draw, at any sampled point."
+  point is \`${BIND_PID}\` at ${BIND_R_LO}, keeping ${BIND_LEFT_PCT}% of its
+  historical systematic margin (reference ratio ${BIND_SYS}). Every sampled
+  adjacent pair covers its crossover at the joint 3-sigma criterion."
 else
   RATIO_NOTE="
   **${FAIL_COUNT} of the ${#GRID[@]} sampled points do NOT stay overlapped at
   3 sigma of the joint draw**, the worst being \`${BIND_PID}\` at
-  ${BIND_R_LO}, BELOW the ${RATIO_FLOOR} floor by $(awk -v x="${BIND_MARGIN_SE}" 'BEGIN{printf "%.4g", (x<0?-x:x)}')
-  standard errors of that point's ratio mean -- a coverage hole at 3 sigma, on a
-  jointly-drawn sample, not on an independent-tail bound that could be dismissed
-  as pessimistic. This record does not widen the band plan or soften the
+  ${BIND_R_LO} as displayed. The unrounded tail is below the ${RATIO_FLOOR}
+  floor, a coverage hole at the joint 3-sigma criterion.
+  This record does not widen the band plan or soften the
   overlap criterion to absorb that: per CLAUDE.md a spec change goes through
   \`spec/\` with a decision record, and what is owed here is a decision record
   or a design change, not a restatement of the criterion."
@@ -881,12 +840,8 @@ fi
 # on the same record.
 if [ -z "${SIM_SUPERSEDES:-}" ]; then
   SUPERSESSION_LEAD="No prior record is superseded"
-  SUPERSESSION_TAIL="This record is additive and supersedes by CITATION only -- and one of its grid points"
-  SUPERSESSION_SEEDS="on independent seeds"
 else
   SUPERSESSION_LEAD="This record supersedes \`${SIM_SUPERSEDES}\`"
-  SUPERSESSION_TAIL="It re-runs that record's claim on batch-fleet receipts, and one of its grid points"
-  SUPERSESSION_SEEDS="on the same seed numbers (a different host's draw -- sim/README.md's host-scoped seed convention)"
 fi
 
 RECORD="${RECORDSDIR}/${RID}.md"
@@ -910,21 +865,14 @@ cat >"${RECORD}" <<EOF
   residual gaps in its own Methodology field. Those residuals are T1/bronze
   item 6's sub-criterion (d) for this row (#127, issue #622): the campaign's
   Monte Carlo evidence sampled 2 of the 45 mandated PVT points, missing \`ff\`,
-  \`fs\` and \`sf\` entirely. What this record settles that no prior record in
-  this directory could is whether the DETERMINISTIC ordering the systematic
-  sweep establishes -- which corner's overlap margin is thinnest -- is also the
-  ordering of the DISPERSION that eats that margin. Those are two different
-  questions, and #597's own finding on the sibling \`sim/mc-cp-mismatch\`
-  campaign (three of four terms' binding corner moved once the grid widened) is
-  the precedent that they can disagree.
+  \`fs\` and \`sf\` entirely. The wider grid lets us compare the lowest
+  observed mismatch tail with the deterministic minimum and report both points.
   **${SUPERSESSION_LEAD}**: \`20260817-143524-0e9cfc9\` (bands 0 and 7,
   mid-window, nominal corner), \`20260923-084925-1655e11\` (band 0 at \`ss\`/
   125C/3.63V against band 1's systematic floor) and
   \`20260927-081930-d004d5b\` (the single-point joint draw) all stand
-  unmodified as historical evidence, sim/ being append-only. ${SUPERSESSION_TAIL}
-  (\`$(point_id ss 125 3.63 0)\`) is deliberately the EXACT point
-  \`20260927-081930-d004d5b\` sampled, ${SUPERSESSION_SEEDS}, so that record's
-  verdict is re-derived here rather than merely cited.
+  unmodified as historical evidence. The \`$(point_id ss 125 3.63 0)\` grid
+  point repeats the single-point campaign's settings and starts at seed 1.
 - **Model-capability gate**: this record RESTS ON the parse-time-seed finding
   rather than merely reusing it -- see
   \`sim/mc-cp-mismatch/records/20260731-212614-640560e.md\`'s
@@ -972,7 +920,10 @@ cat >"${RECORD}" <<EOF
   still present.
 - **Environment provenance**:
 $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this testbench includes it directly" \
-  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_band_pair.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include so the later declaration wins -- same harness-ordering finding sim/vco-tuning-range/records/20260817-143524-0e9cfc9.md documents in full" "${FLEET_PROVENANCE}")
+  "\`design.ngspice\` included first via sim/lib/simenv.sh's simenv_run_deck; this campaign's own deck (tb_vco_band_pair.sp) then declares sw_stat_global=0 / sw_stat_mismatch=1, positioned after the design.ngspice include so the later declaration wins -- same harness-ordering finding sim/vco-tuning-range/records/20260817-143524-0e9cfc9.md documents in full" "${FLEET_PROVENANCE}"
+if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then
+  printf '%s\n' '  - Execution backend: `local` (direct ngspice).'
+fi)
 - **Corner matrix run**: **${#GRID[@]} points**, each TWO bands per draw at
   opposite ends of the control window, ${N_SAMPLES} joint draws per point
   (${TOTAL_DRAWS} draws total). The sampled set spans **all five MOS bundles**
@@ -1001,19 +952,17 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
      \`ss\` 1.26784, \`sf\` 1.26807, \`typical\` 1.30659, \`ff\` 1.33878,
      \`fs\` 1.34419. This group is what discharges the "three of the five MOS
      bundles are never drawn" gap #622 names.
-  2. **The temperature x supply box (3 further points).** \`ss\` -- the thinnest
-     bundle -- at B3 -> B4 at the remaining three vertices: -40 C/2.97 V,
-     -40 C/3.63 V, 125 C/2.97 V. This group exists to TEST the ordering rather
-     than assume it. At -40 C/2.97 V the systematic ratio is WIDEST for this
+  2. **The temperature x supply box (3 further points).** \`ss\`, the thinnest
+     bundle in the historical sweep, samples B3 -> B4 at -40 C/2.97 V,
+     -40 C/3.63 V and 125 C/2.97 V. At -40 C/2.97 V the historical systematic ratio is widest for this
      bundle (1.40054 against 1.26784 at 125 C/3.63 V), so if relative dispersion
      grows faster than the margin does, the binding point under mismatch is here
      and not in group 1. That possibility is the whole reason #622 was filed and
      nothing in this tree could previously have detected it.
   3. **The pair axis (3 further points).** \`ss\`/125 C/3.63 V for B0 -> B1,
      B1 -> B2 and B6 -> B7. B0 -> B1 is the continuity/regression point -- the
-     exact point \`20260927-081930-d004d5b\` sampled, re-drawn here on
-     independent seeds. B1 -> B2 is the second-thinnest pair at this point
-     (1.29887). B6 -> B7 is the top of the band plan and the one pair whose own
+     exact point \`20260927-081930-d004d5b\` sampled. B1 -> B2 is the second-thinnest
+     pair at this point (1.29887). B6 -> B7 is the top of the band plan and the one pair whose own
      worst point the systematic sweep places at a DIFFERENT supply
      (\`ss\`/125 C/2.97 V), i.e. the pair whose deterministic optimum disagrees
      with the rest.
@@ -1068,7 +1017,14 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
     asked for over the single-point predecessor: a grid whose every point passes
     comfortably and a grid whose single worst point passes by a hair produce the
     same headline number, and only a per-point table distinguishes them.
-    ${ORDER_NOTE}
+    The lowest observed mismatch tail is at \`${BIND_PID}\` (${BIND_R_LO}).
+    The re-pinned systematic sweep (\`records/${CURRENT_SYS_RECORD}.md\`,
+    \`band_overlap\` table) gives its minimum at \`${CURRENT_BIND_PID}\` with
+    a deterministic ratio of ${CURRENT_SYS_RATIO} and an observed mismatch
+    tail of ${CURRENT_BIND_R_LO}. The historical sweep
+    (\`records/${SYS_RECORD}.md\`) supplied the grid and window references.
+    Its minimum is at \`${WINDOW_BIND_PID}\`, where this grid's mismatch
+    tail is ${WINDOW_BIND_R_LO}.
   - **The independent-draw bound is reported beside it, and it is the wrong
     statistic -- measurably so, now at every point rather than at one.** Treating
     the two bands as unrelated and pushing each to its own opposite tail gives
@@ -1104,8 +1060,8 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
     sampled B0 -> B1 was reading this claim at its most favourable pair.
   - **What is still not measured.** (1) **Not every pair at every point**: the
     grid is a union of three one-dimensional cuts, not the full
-    5 bundles x 4 vertices x 7 pairs cross product (140 points). The cuts are
-    chosen so each crosses the other at the deterministically-thinnest point, but
+    5 bundles x 4 vertices x 7 pairs cross product (140 points). The cuts
+    cross at the historical systematic minimum, but
     an interaction that only appears off all three cuts -- say \`fs\` at
     -40 C/2.97 V on B5 -> B6 -- is not sampled. (2) **Not the 27 C / 3.30 V
     mid-points, and not the composite bundles**: see the Corner matrix run field
@@ -1114,9 +1070,8 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
     grid, not a global draw, is how process spread is represented. (4) **N is
     ${N_SAMPLES} per point, and the verdict statistic is a 3-sigma tail**, so the
     figure carries the estimation error of a standard deviation at that N; the
-    per-point standard error is committed beside it in \`per_point.csv\` so a
-    reader can weigh a margin against sampling noise rather than read it as
-    exact.
+    standard error of the ratio mean is reported in \`per_point.csv\`; it
+    measures the uncertainty of the mean.
   - **Transient window**: sized PER POINT AND PER BAND off that band's own
     SYSTEMATIC frequency at that exact point, transcribed from
     \`sim/vco-tuning-range/corners/20260804-164956-72883fb/raw_measures.csv\`
@@ -1139,11 +1094,9 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
   matching every other Monte Carlo campaign in this repo).
   \`N_SAMPLES=${N_SAMPLES}\` joint draws PER POINT (${TOTAL_DRAWS} total), each
   yielding both bands. Seeds: sequential integers \`1..N\` at every point, passed
-  via \`.option rndseed\`. The same seed at two different points is a different
-  draw (the corner, temperature and supply differ, so the parse differs), so the
-  points are independent samples and not a repeated one; every draw's raw log is
-  committed under \`corners/${RID}/\`, named for its point id and seed, and holds
-  BOTH runs so a reader can see the two analyses share one parse. Dispersion
+  via \`.option rndseed\`. Points reuse seed numbers, so ratios at the same
+  seed can be correlated across points. The evidence names each draw's raw log
+  by point id and seed. Each log holds both analyses from one parse. Dispersion
   reported at mean +/- sample standard deviation (N-1 denominator); the verdict
   uses the per-draw RATIO's one-sided 3-sigma tail, in the direction that closes
   the overlap, evaluated per point.
@@ -1152,14 +1105,14 @@ $(simenv_env_block "N/A -- design/netlist/vco.spice is a committed export, this 
   \`corners/${RID}/per_point.csv\`, which is itself derived from
   \`corners/${RID}/mismatch.csv\` with no simulator:
 
-  | point | group | pair | n | ratio mean | ratio sd | **mean-3sigma** | systematic ratio | % margin kept | verdict |
+  | point | group | pair | n | ratio mean | ratio sd | **mean-3sigma** | historical systematic ratio | % margin kept | verdict |
   |---|---|---|---|---|---|---|---|---|---|
 ${POINT_ROWS}
 
   The verdict line is \`mean(ratio) - 3*sigma(ratio) >= ${RATIO_FLOOR}\` at every
-  row. "% margin kept" is that statistic's distance above the floor as a
-  percentage of the systematic ratio's own distance above it, so a point whose
-  deterministic margin is wide and a point whose margin is narrow are comparable.
+  row, applied before rounding the tail for display. "% margin kept" is the
+  tail's distance above the floor as a percentage of the historical systematic
+  ratio's own distance above it.
 ${RATIO_NOTE}
 
   **The binding point, and the same samples under the retired methodology.**
@@ -1169,7 +1122,7 @@ ${RATIO_NOTE}
   | binding point \`${BIND_PID}\` (group ${BIND_GROUP}), joint 3-sigma worst case | mean(ratio) - 3sigma(ratio) = **${BIND_R_LO}** | >= ${RATIO_FLOOR} | **${BIND_VERDICT}** |
   | -- the same point under the earlier records' INDEPENDENT-draw treatment | ${BIND_IND} | >= ${RATIO_FLOOR} | $(awk -v r="${BIND_IND}" -v f="${RATIO_FLOOR}" 'BEGIN{print (r>=f)?"PASS":"FAIL"}') (not this record's verdict) |
   | -- measured correlation at the binding point | rho = ${BIND_RHO} | -- | -- |
-  | -- the point the SYSTEMATIC sweep predicted would bind, \`${SYS_BIND_PID}\` | mean(ratio) - 3sigma(ratio) = ${SYS_BIND_R_LO} | >= ${RATIO_FLOOR} | $(awk -v r="${SYS_BIND_R_LO}" -v f="${RATIO_FLOOR}" 'BEGIN{print (r>=f)?"PASS":"FAIL"}') |
+  | -- mismatch at the historical systematic minimum \`${WINDOW_BIND_PID}\` | mean(ratio) - 3sigma(ratio) = ${WINDOW_BIND_R_LO} | >= ${RATIO_FLOOR} | ${WINDOW_BIND_VERDICT} |
   | -- points the INDEPENDENT-draw bound would have failed | ${IND_FAIL_COUNT} of ${#GRID[@]} | -- | (methodology cost, not a verdict) |
 
   Per-point standard errors, the full per-band moments, the +-3sigma-as-a-
@@ -1206,7 +1159,7 @@ ${RATIO_NOTE}
     \`ss\`/125C/3.63V, against band 1's systematic floor),
     \`sim/vco-tuning-range/records/20260927-081930-d004d5b.md\` (the
     single-point B0 -> B1 joint draw this grid's
-    \`$(point_id ss 125 3.63 0)\` point re-derives on independent seeds)
+    \`$(point_id ss 125 3.63 0)\` point repeats)
   - This campaign's committed negative control, widened alongside this grid to
     cover every point of it:
     \`sim/vco-tuning-range/records/${CONTROL_RECORD}.md\`, re-checkable from

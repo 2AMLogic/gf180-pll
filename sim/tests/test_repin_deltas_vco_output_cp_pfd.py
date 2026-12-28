@@ -541,8 +541,8 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
     `record_delta.py` grades zero rows by design and the document's
     campaign-form tables are the comparison; what is asserted here is the
     record-level provenance, the supersession edges, the verdicts, and that
-    the document names the records. (The family's closure, with the joint
-    grid, is the next class's subject.)"""
+    the document names the records. The joint grid is the next class's
+    subject."""
 
     SLUG = "vco-tuning-range"
     #: (predecessor, successor, expected Result verdict fragment)
@@ -656,9 +656,13 @@ class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
         new_bind = min(new, key=lambda p: float(new[p]["lo"]))
         self.assertEqual((old_bind, new_bind), ("ss_125c_3.63v_b3b4", "sf_125c_3.63v_b3b4"))
         self.assertEqual((old[old_bind]["lo"], new[new_bind]["lo"]), ("1.13935", "1.14545"))
-        # The label moved between two points 0.13 standard errors apart.
-        self.assertIn("**The lowest tail is a TIE within sampling noise.**", self._text(self.NEW))
-        self.assertNotIn("Mismatch MOVED the binding point", self._text(self.NEW))
+        text = self._text(self.NEW)
+        self.assertIn(f"The lowest observed mismatch tail is at `{new_bind}` (1.14545)", text)
+        current_sweep = self._text("20261118-021803-deb4ec0")
+        self.assertIn("| B3 -> B4 | 1.267 | 27% | sf/125C/3.63V |", current_sweep)
+        self.assertIn("as the deterministic minimum (1.267)", text)
+        self.assertIn("The observed mismatch tail there is 1.14585, 0.00040 above the `sf` tail.", text)
+        self.assertNotIn("sampling noise", text)
 
     def test_document_table_is_the_two_records_own_tables(self):
         text = _doc_text()
@@ -683,10 +687,10 @@ class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
                        f"| **mean−3σ** | 1.28194 | **{new['lo']}** |"):
             self.assertIn(quoted, text)
 
-    def test_document_closes_the_family_and_dispositions_the_two_residuals(self):
+    def test_document_accounts_for_the_two_residuals_and_keeps_the_pdk_control_open(self):
         text = _doc_text()
         self.assertIn(f"### `{self.NEW}` vs `{self.OLD_GRID}` (11-point joint two-band grid)", text)
-        self.assertIn("**The family is closed under #826**", text)
+        self.assertIn("**The mismatch-family PDK-only control remains open under #826.**", text)
         self.assertIn("### The two records without their own `Supersedes` edge", text)
         self.assertIn("**3 listed\nrecords, none needing a re-run**", text)
         for residual in ("20260927-081930-d004d5b", "20260927-094524-b994116", "20260802-033728-c24ee3a"):
