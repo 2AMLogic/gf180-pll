@@ -77,6 +77,15 @@ def expected_units(batch):
     return units
 
 
+def execution_host(*observations):
+    """Return a reported machine identifier suitable for a record, if any."""
+    for name in observations:
+        if (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                and name.lower() not in ("unavailable", "unknown", "unattributed")):
+            return name
+    return ""
+
+
 def check_worker(worker):
     pdk = worker["pdk"]
     require(worker["capture"] == "ok" and pdk["variant"] == PDK["variant"]
@@ -112,6 +121,10 @@ def request_name(request, units):
 
 def compose(batch, units, jobs):
     work = batch.parent.parent
+    # Ledger every launched request before regrouping: a unit cached since the
+    # launch changes the request names, and an unledgered receipt is then lost.
+    for path in sorted(batch.glob("request-*.json")):
+        accepted_job(batch, path.name, jobs)
     pending = {}
     for tag, unit in units.items():
         try:
@@ -148,28 +161,36 @@ def compose(batch, units, jobs):
     print(f"{len(units)} expected units, {len(units) - count} verified cached, {count} pending")
 
 
-def submit(batch, name, jobs):
-    if name in jobs:
-        return
-    # klt writes this receipt immediately after launch, before returning to
-    # us. Recover it if the parent was interrupted before saving its ledger.
-    out = batch / Path(name).stem
-    receipt = out / "batch-receipt.json"
-    if receipt.exists():
-        result = load(receipt)
-    else:
-        cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
-               "-o", str(out), "--format", "json"]
-        print(f"Submitting {name}", flush=True)
-        proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
-        if proc.returncode:
-            sys.stderr.write(proc.stdout)
-            raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
-        result = json.loads(proc.stdout)
+def checkpoint_job(batch, name, jobs, result):
     job_id = result["job_id"]
     require(isinstance(job_id, str) and re.fullmatch(r"[\w.-]+", job_id), "missing job ID")
     jobs[name] = job_id
     save(batch / "accepted.json", jobs)
+    return job_id
+
+
+def accepted_job(batch, name, jobs):
+    if name in jobs:
+        return jobs[name]
+    # klt checkpoints the launch before returning control to submit.
+    receipt = batch / Path(name).stem / "batch-receipt.json"
+    if receipt.exists():
+        return checkpoint_job(batch, name, jobs, load(receipt))
+    return None
+
+
+def submit(batch, name, jobs):
+    if accepted_job(batch, name, jobs) is not None:
+        return
+    out = batch / Path(name).stem
+    cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
+           "-o", str(out), "--format", "json"]
+    print(f"Submitting {name}", flush=True)
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
+    if proc.returncode:
+        sys.stderr.write(proc.stdout)
+        raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
+    checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
 def collect(batch, name, job_id, units):
@@ -206,8 +227,13 @@ def collect(batch, name, job_id, units):
         digest = result.get("stdout_sha256", row.get("stdout_sha256"))
         require(digest is None or digest == sha(data),
                 f"{tag}: stdout differs from the worker's digest")
-        receipt = {"id": tag, "job_id": job_id, "key": record["key"],
+        receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                    "worker_environment": worker, "stdout_sha256": sha(data)}
+        # A job ID identifies a launch. Only an identity reported for the
+        # executing worker can attribute that launch to a machine.
+        host = execution_host(worker.get("hostname"), remote.get("hostname"), remote.get("instance_id"))
+        if host:
+            receipt["execution_host"] = host
         check_unit(tag, units[tag], receipt, data)
         directory = batch.parent.parent / tag
         directory.mkdir(exist_ok=True)
@@ -247,7 +273,11 @@ def main(action, batch):
             if action == "submit":
                 submit(batch, name, jobs)
             elif action == "collect":
-                collect(batch, name, jobs[name], units)
+                job_id = accepted_job(batch, name, jobs)
+                if job_id is None:
+                    print(f"not submitted: {name}")
+                else:
+                    collect(batch, name, job_id, units)
             else:
                 subprocess.run(["klt", "sim", str(batch / name), "--job-status", jobs[name],
                                 "--format", "json"], check=True)

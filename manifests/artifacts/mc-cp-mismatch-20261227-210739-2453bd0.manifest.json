@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "sha256": "c5bb7b4b8ebd53576976034e6c84bdf9bfc0cb17a429387ca779400a7c335b01",
+      "size": 1204227,
+      "kind": "evidence",
+      "producer": {
+        "tool": "klt",
+        "version": "0.10.14.dev1239+ga53d10ccab03",
+        "loom.repo": "2AMLogic/gf180-pll",
+        "commit": "2453bd0f9e6d3fa26a2ab290507d97b30a678e8c"
+      },
+      "uri": "artifact:evidence/2AMLogic__gf180-pll/c5/c5bb7b4b8ebd53576976034e6c84bdf9bfc0cb17a429387ca779400a7c335b01",
+      "name": "sim/mc-cp-mismatch/work/tmp0blwq_gj/20261227-210739-2453bd0.tar.gz",
+      "media_type": "application/x-tar"
+    }
+  ]
+}

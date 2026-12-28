@@ -10,9 +10,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from fleet_batch import EXP, cached, expected_units, load, require, sha
+from fleet_batch import EXP, cached, execution_host, expected_units, load, require, sha
 
 WORK = EXP / "work"
 REPO = EXP.parents[1]
@@ -74,6 +75,59 @@ def manifest(rid):
     return REPO / "manifests" / "artifacts" / f"{BENCH}-{rid}.manifest.json"
 
 
+def legacy_job_grids(units):
+    """Consult launch ledgers only for measured units missing their source grid."""
+    needed = {unit["job_id"] for unit in units if not unit.get("source_grid")}
+    if not needed:
+        return {}
+    origins = {}
+    for grid in ("control", "full", "nominal"):
+        batch = WORK / "batch" / grid
+        ledger = batch / "accepted.json"
+        jobs = set(load(ledger).values()) if ledger.exists() else set()
+        legacy = batch / "jobs.tsv"
+        if legacy.exists():
+            with legacy.open() as stream:
+                jobs.update(job for _, job in csv.reader(stream, delimiter="\t"))
+        for job in jobs & needed:
+            require(origins.setdefault(job, grid) == grid, f"{job}: conflicting launch grids")
+    return origins
+
+
+def execution_summary(evidence, grid):
+    """Count only the units in this record, by executing host and launch grid."""
+    origins = legacy_job_grids(evidence["units"].values())
+    hosts = Counter()
+    sources = defaultdict(Counter)
+    jobs = set()
+    for tag, unit in evidence["units"].items():
+        job = unit["job_id"]
+        jobs.add(job)
+        worker = evidence["jobs"][job]
+        hosts[execution_host(unit.get("execution_host"), worker.get("hostname"))] += 1
+        source = unit.get("source_grid") or origins.get(job, "")
+        kind = "control" if tag.startswith("ctl_") else "sample"
+        sources[kind, source][job] += 1
+
+    labels = [f"`{name}` ({hosts[name]:,})" for name in sorted(hosts) if name]
+    if hosts[""]:
+        labels.append(f"unattributed ({hosts['']:,})")
+    lines = [
+        ("  - Execution backend: `batch` (klt deck list). The receipts cover "
+         f"{len(evidence['units']):,} units from {len(jobs)} jobs."),
+        "  - Execution hosts (unit counts): " + ", ".join(labels),
+    ]
+    for (kind, source), counts in sorted(sources.items()):
+        if source:
+            origin = "from" if source == grid else "reused from"
+            origin += f" the `{source}` grid"
+        else:
+            origin = "with unavailable source grid"
+        lines.append(f"  - {kind.capitalize()} units: {sum(counts.values()):,} {origin} "
+                     f"({len(counts)} {'job' if len(counts) == 1 else 'jobs'}).")
+    return "\n".join(lines)
+
+
 def publish(directory, grid, rid):
     # Stable metadata makes retries produce the same content-addressed object.
     with tempfile.TemporaryDirectory(dir=WORK) as scratch:
@@ -93,8 +147,11 @@ def publish(directory, grid, rid):
                     f"{rid}: existing manifest describes different evidence")
         else:
             subprocess.run([str(REPO / "sim/lib/artifact-put.sh"), BENCH, rid, archive.name],
-                           cwd=scratch, check=True)
-        subprocess.run(["klt", "artifact", "verify", str(path)], cwd=REPO, check=True)
+                           cwd=scratch, check=True, stdout=sys.stderr)
+        subprocess.run(["klt", "artifact", "verify", str(path)], cwd=REPO, check=True, stdout=sys.stderr)
+        # Render from the very same receipt index whose archive was verified.
+        with tarfile.open(archive) as tar:
+            return json.load(tar.extractfile("fleet.json"))
 
 
 def restore(rid, directory):
@@ -128,7 +185,9 @@ def main(args):
     if action == "restore":
         restore(rid, directory)
     elif action == "publish" and rest[0] in ("control", "full", "nominal"):
-        publish(directory, rest[0], rid)
+        grid = rest[0]
+        evidence = publish(directory, grid, rid)
+        print(execution_summary(evidence, grid))
     else:
         raise ValueError(f"unknown operation {args}")
 
