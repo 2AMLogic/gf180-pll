@@ -100,6 +100,149 @@ class PairedControlProbe(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("Both pins resolve to", run.stderr)
 
+    def test_the_family_paired_block_also_refuses_two_paths_to_one_pin(self):
+        # The vco-tuning-range family's paired control (2026-12-28) sits
+        # above the mc-cp-mismatch one and carries its own heading; extract
+        # it by that heading so the mc block's test keeps targeting the mc
+        # block, and check the same refusal.
+        heading = "**The PDK alone, paired, on this family (2026-12-28).**"
+        text = _doc_text()
+        self.assertLess(text.index(heading), text.index("**The PDK alone, paired.**"))
+        section = text.split(heading, 1)[1]
+        probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            root = directory / "installed"
+            root.mkdir()
+            alias = directory / "retired"
+            alias.symlink_to(root, target_is_directory=True)
+            run = subprocess.run(["bash", "-c", probe], cwd=directory, capture_output=True,
+                                 text=True, timeout=10, check=False,
+                                 env={**os.environ, "GF180_PDK_ROOT": str(root), "OLD": str(alias)})
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("Both pins resolve to", run.stderr)
+
+
+class FamilyPairedProbeGuards(unittest.TestCase):
+    """Run the family's paired block against stand-in runners and simulator.
+
+    `sha256sum` is stubbed as well, so the two empty PDK trees pass the digest
+    check and the deck and measurement guards are what is under test."""
+
+    HEADING = "**The PDK alone, paired, on this family (2026-12-28).**"
+
+    RUNNER = r"""#!/usr/bin/env bash
+case "$(basename "$0") $2 $3" in
+  "run_mismatch.sh 0 0") u=../work-mismatch/band0_seed001 mos=typical tb=mismatch ;;
+  "run_mismatch.sh 7 1") u=../work-mismatch/band7_seed001 mos=typical tb=mismatch ;;
+  run_band0*) u=../work-band0-worst-corner/band0_seed001 mos=ss tb=mismatch ;;
+  *" 8 1") u=../work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001 mos=ss tb=band_pair ;;
+  *) u=../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001 mos=ss tb=band_pair ;;
+esac
+mkdir -p "$u"
+# ngspice would take either of these over the pinned model file.
+if [[ -e $u/sm141064.spice || -n ${NGSPICE_INPUT_DIR:-} ]]; then
+  echo "stand-in: a local model shadows the pin" >&2; exit 9
+fi
+root="${DECK_ROOT:-$GF180_PDK_ROOT}/libs.tech/${DECK_DIR:-ngspice}"
+{
+  echo ".include \"$root/design.ngspice\""
+  for s in $mos res_typical moscap_typical; do
+    echo ".lib \"$root/sm141064.ngspice\" $s"
+  done
+  echo ".option rndseed=1"
+  echo ".include \"/r/sim/vco-tuning-range/testbench/tb_vco_$tb.sp\""
+} > "$u/deck.sp"
+if [[ $tb == mismatch ]]; then
+  printf 'f1                  =  7.1e+06\ni1                  =  6.5e-05\n'
+else
+  printf 'MCVCOPAIR_A tp=4e-07 f=9.7e+06 i=1e-04\nMCVCOPAIR_B tp=5e-07 f=7.4e+06 i=8e-05\n'
+fi | grep -v "^${DROP:-none}" > "$u/ngspice.log"
+"""
+
+    SHA = r"""#!/usr/bin/env bash
+for f in "$@"; do
+  case "$PWD/$f" in
+    */retired/*/sm141064.ngspice) d=6edba54d23b3 ;;
+    */retired/*/design.ngspice) d=091cb530bf85 ;;
+    */retired/*/sm141064_mim.ngspice) d=b7918b5ad4f4 ;;
+    */design.ngspice) d=7e222f050318 ;;
+    */sm141064_mim.ngspice) d=9b85cd009968 ;;
+    */sm141064.spice) d=${SIBLING_DIGEST:-f6f4a96e18fc} ;;
+    *) d=f6f4a96e18fc ;;
+  esac
+  printf '%s  %s\n' "$d" "$f"
+done
+"""
+
+    def _run(self, stale=(), **extra):
+        section = _doc_text().split(self.HEADING, 1)[1]
+        probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            bench = directory / "sim" / "vco-tuning-range" / "testbench"
+            stubs = directory / "stubs"
+            for d in (bench, stubs, directory / "scratch",
+                      directory / "retired" / "libs.tech" / "ngspice",
+                      directory / "installed" / "libs.tech" / "ngspice"):
+                d.mkdir(parents=True)
+            scripts = {stubs / "ngspice": "#!/bin/sh\necho '** ngspice-47 : x'\n",
+                       stubs / "sha256sum": self.SHA}
+            for name in ("run_mismatch.sh", "run_band0_worst_corner.sh",
+                         "run_band_pair_worst_corner.sh"):
+                scripts[bench / name] = self.RUNNER
+            for path, body in scripts.items():
+                path.write_text(body, encoding="utf-8")
+                path.chmod(0o755)
+            for unit in stale:
+                leftover = bench.parent / unit / "sm141064.spice"
+                leftover.parent.mkdir(parents=True)
+                leftover.write_text("* retired models\n", encoding="utf-8")
+            env = {**os.environ, "OLD": str(directory / "retired"),
+                   "GF180_PDK_ROOT": str(directory / "installed"),
+                   "SIMDIR": str(stubs), "SCRATCH": str(directory / "scratch")}
+            env.update({k: v.format(tmp=tmp) for k, v in extra.items()})
+            return subprocess.run(["bash", "-c", probe], cwd=directory, env=env,
+                                  capture_output=True, text=True, timeout=30,
+                                  check=False)
+
+    def test_complete_units_on_their_own_pins_report_agreement(self):
+        run = self._run()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("IDENTICAL: all 10 measurement lines", run.stdout)
+
+    def test_a_stale_local_model_sibling_cannot_shadow_the_pin(self):
+        run = self._run(stale=(
+            "work-mismatch/band0_seed001",
+            "work-mismatch/band7_seed001",
+            "work-band0-worst-corner/band0_seed001",
+            "work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001",
+            "work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001",
+        ), NGSPICE_INPUT_DIR="{tmp}")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("IDENTICAL: all 10 measurement lines", run.stdout)
+
+    def test_a_replaced_model_sibling_is_refused(self):
+        run = self._run(SIBLING_DIGEST="6edba54d23b3")
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertNotIn("IDENTICAL", run.stdout)
+
+    def test_decks_that_do_not_name_the_selected_pin_are_refused(self):
+        for case in ({"DECK_ROOT": "{tmp}/installed"}, {"DECK_DIR": "models"}):
+            with self.subTest(case=case):
+                run = self._run(**case)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn("does not load the PDK under", run.stderr)
+                self.assertNotIn("IDENTICAL", run.stdout)
+
+    def test_a_missing_measurement_is_refused_before_the_diff(self):
+        for name in ("f1", "i1", "MCVCOPAIR_A", "MCVCOPAIR_B"):
+            with self.subTest(missing=name):
+                run = self._run(DROP=name)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn("lacks exactly one match", run.stderr)
+                self.assertNotIn("IDENTICAL", run.stdout)
+
 
 class TheFlipListTheDocumentTabulates(unittest.TestCase):
     """#826's acceptance criterion: every flip is called out, tabulated in
@@ -589,13 +732,53 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
             with self.subTest(record=old_id):
                 self.assertIn("Simulator: ngspice-46", self._record_text(old_id))
 
-    def test_document_states_the_family_and_what_is_still_owed(self):
+    def test_document_states_the_family_and_its_paired_pdk_control(self):
         text = _doc_text()
         self.assertIn("### Band-select mirror Monte Carlo family (2026-12-28)", text)
         for _, new_id, _ in self.PAIRS:
             self.assertIn(new_id, text)
         self.assertIn('reports "0 graded rows" on every pair in this', text)
         self.assertIn("deck-list", text)
+        # The eighth and ninth increments left the family's PDK-only
+        # attribution open; the tenth ran it on a worker carrying both PDK
+        # trees, and the document must say so and no longer say otherwise.
+        self.assertIn("**The PDK alone, paired, on this family (2026-12-28).**", text)
+        self.assertIn("two pins, at both builds** (`diff` empty, twice)", text)
+        self.assertIn("| unit (seed 1) | ngspice-42, `c6d73a3` → `f6eeac7` | "
+                      "ngspice-47, `c6d73a3` → `f6eeac7` |", text)
+        self.assertNotIn("PDK-only attribution is outstanding", text)
+        self.assertNotIn("PDK-only control is still outstanding", text)
+        self.assertIn("unresolved between host and simulator build", text)
+
+    def test_paired_table_matches_the_earlier_probes_cell_by_cell(self):
+        # The paired table's `f6eeac7` side is the earlier probes' table: each
+        # unit, build and metric is compared in its own cell, and each old-pin
+        # reading with its own new-pin reading.
+        text = _doc_text()
+
+        def rows(header):
+            table = text.split(header, 1)[1].split("\n\n", 1)[0]
+            cells = (line.split("|")[1:-1] for line in table.splitlines()[2:])
+            return {c[0].strip(): (c[1], c[2]) for c in cells}
+
+        paired = rows("| unit (seed 1) | ngspice-42, `c6d73a3`")
+        probes = rows("| unit (seed 1) | ngspice-42 + `f6eeac7` |")
+        self.assertEqual(len(probes), 5)
+        self.assertEqual(set(paired), set(probes))
+        number = r"(\d\.\d+e[+-]\d+)"
+        reading = re.compile(rf"`(f1|i1|f_A|f_B)` {number}(?: → \*\*{number}\*\*)?")
+        for unit, probe_cells in probes.items():
+            metrics = ["f_A", "f_B"] if "joint draw" in unit else ["f1", "i1"]
+            for build, probe_cell, paired_cell in zip((42, 47), probe_cells, paired[unit]):
+                with self.subTest(unit=unit, build=build):
+                    expected = {m: v for m, v, _ in reading.findall(probe_cell)}
+                    self.assertEqual(sorted(expected), sorted(metrics))
+                    found = reading.findall(paired_cell)
+                    self.assertEqual({m: old for m, old, _ in found}, expected)
+                    if "joint draw" in unit:
+                        self.assertIn("→ **unchanged**", paired_cell)
+                    else:
+                        self.assertEqual({m: new for m, _, new in found}, expected)
 
 
 class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
@@ -687,10 +870,12 @@ class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
                        f"| **mean−3σ** | 1.28194 | **{new['lo']}** |"):
             self.assertIn(quoted, text)
 
-    def test_document_accounts_for_the_two_residuals_and_keeps_the_pdk_control_open(self):
+    def test_document_accounts_for_the_two_residuals_and_closes_the_pdk_control(self):
         text = _doc_text()
         self.assertIn(f"### `{self.NEW}` vs `{self.OLD_GRID}` (11-point joint two-band grid)", text)
-        self.assertIn("**The mismatch-family PDK-only control remains open under #826.**", text)
+        self.assertIn("**The mismatch-family PDK-only control is closed (2026-12-28):**", text)
+        self.assertIn("Nothing in\n#826's scope is owed a re-run or a PDK attribution.", text)
+        self.assertNotIn("PDK-only control remains open under #826", text)
         self.assertIn("### The two records without their own `Supersedes` edge", text)
         self.assertIn("**3 listed\nrecords, none needing a re-run**", text)
         for residual in ("20260927-081930-d004d5b", "20260927-094524-b994116", "20260802-033728-c24ee3a"):
