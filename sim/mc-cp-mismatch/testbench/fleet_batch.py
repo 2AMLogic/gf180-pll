@@ -14,6 +14,11 @@ HERE = Path(__file__).resolve().parent
 EXP = HERE.parent
 PDK = json.loads((EXP.parent / "pdk.json").read_text())
 ENGINE = "47"
+# The worker and completion rules are shared with sim/vco-tuning-range.
+LIB = EXP.parent / "lib"
+if str(LIB) not in sys.path:
+    sys.path.insert(0, str(LIB))
+import fleet_receipt  # noqa: E402
 METRICS = {
     "dc": {f"MCDC_{v}": ["iup", "idn"] for v in ("LO", "MID", "HI")},
     "sw": {"MCSW": ["iup_ss", "idn_ss", "qup", "qdn", "wup", "wdn", "wskew"]},
@@ -77,15 +82,13 @@ def expected_units(batch):
     return units
 
 
-def check_worker(worker):
-    pdk = worker["pdk"]
-    require(worker["capture"] == "ok" and pdk["variant"] == PDK["variant"]
-            and pdk["stamp_scope"] == "executed"
-            and ["open_pdks", PDK["open_pdks"]] in [s.split() for s in pdk["stamp_text"].splitlines()],
-            "worker PDK differs from sim/pdk.json or lacks an executed stamp")
-    require(worker["simulator"]["version_probe"] == "ok"
-            and re.search(rf"\bngspice-{ENGINE}\b", worker["simulator"]["version_banner"]),
-            f"worker simulator differs from ngspice-{ENGINE}")
+def execution_host(*observations):
+    """Return a reported machine identifier suitable for a record, if any."""
+    for name in observations:
+        if (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                and name.lower() not in ("unavailable", "unknown", "unattributed")):
+            return name
+    return ""
 
 
 def check_unit(tag, unit, receipt, data):
@@ -93,7 +96,7 @@ def check_unit(tag, unit, receipt, data):
             f"{tag}: deck/DUT or simulator differs")
     require(bool(receipt["job_id"]) and receipt["stdout_sha256"] == sha(data),
             f"{tag}: missing fleet job or changed stdout")
-    check_worker(receipt["worker_environment"])
+    fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
     check_log(data, unit["stage"])
 
 
@@ -112,6 +115,10 @@ def request_name(request, units):
 
 def compose(batch, units, jobs):
     work = batch.parent.parent
+    # Ledger every launched request before regrouping: a unit cached since the
+    # launch changes the request names, and an unledgered receipt is then lost.
+    for path in sorted(batch.glob("request-*.json")):
+        accepted_job(batch, path.name, jobs)
     pending = {}
     for tag, unit in units.items():
         try:
@@ -134,8 +141,11 @@ def compose(batch, units, jobs):
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
     for decks in by_corner.values():
+        # One thread per unit, as the predecessor records ran under run.sh's
+        # OMP pin. Without a pin, oversubscription is the suspected cause of
+        # fleet units running far slower than pinned local ones.
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800},
+                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)
@@ -145,28 +155,36 @@ def compose(batch, units, jobs):
     print(f"{len(units)} expected units, {len(units) - count} verified cached, {count} pending")
 
 
-def submit(batch, name, jobs):
-    if name in jobs:
-        return
-    # klt writes this receipt immediately after launch, before returning to
-    # us. Recover it if the parent was interrupted before saving its ledger.
-    out = batch / Path(name).stem
-    receipt = out / "batch-receipt.json"
-    if receipt.exists():
-        result = load(receipt)
-    else:
-        cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
-               "-o", str(out), "--format", "json"]
-        print(f"Submitting {name}", flush=True)
-        proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
-        if proc.returncode:
-            sys.stderr.write(proc.stdout)
-            raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
-        result = json.loads(proc.stdout)
+def checkpoint_job(batch, name, jobs, result):
     job_id = result["job_id"]
     require(isinstance(job_id, str) and re.fullmatch(r"[\w.-]+", job_id), "missing job ID")
     jobs[name] = job_id
     save(batch / "accepted.json", jobs)
+    return job_id
+
+
+def accepted_job(batch, name, jobs):
+    if name in jobs:
+        return jobs[name]
+    # klt checkpoints the launch before returning control to submit.
+    receipt = batch / Path(name).stem / "batch-receipt.json"
+    if receipt.exists():
+        return checkpoint_job(batch, name, jobs, load(receipt))
+    return None
+
+
+def submit(batch, name, jobs):
+    if accepted_job(batch, name, jobs) is not None:
+        return
+    out = batch / Path(name).stem
+    cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
+           "-o", str(out), "--format", "json"]
+    print(f"Submitting {name}", flush=True)
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
+    if proc.returncode:
+        sys.stderr.write(proc.stdout)
+        raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
+    checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
 def collect(batch, name, job_id, units):
@@ -179,20 +197,25 @@ def collect(batch, name, job_id, units):
     require(report["status"] == "pass" and report["backend"] == "batch"
             and remote["job_id"] == job_id, f"{job_id}: unexpected fleet report")
     worker = remote["worker_environment"]
-    check_worker(worker)
+    fleet_receipt.check_worker(worker, PDK, ENGINE)
     returned = {row["id"]: row for row in report["units"]}
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
     for tag in tags:
         record = load(out / tag / "unit.json")
-        row = returned[tag]
-        require(row == record["result"] and row["status"] == "pass"
-                and row["exit_code"] == 0 and row["deck_sha256"] == units[tag]["key"]["deck_sha256"],
-                f"{tag}: unsuccessful or mismatched completion record")
-        data = (out / tag / "stdout.bin").read_bytes()
-        receipt = {"id": tag, "job_id": job_id, "key": record["key"],
+        # The receipt digests the bytes received here, so the shared check
+        # compares them with the worker's (or report's) own digest first.
+        data = fleet_receipt.check_completion(tag, record["result"], returned[tag],
+                                              units[tag]["key"]["deck_sha256"],
+                                              (out / tag / "stdout.bin").read_bytes)
+        receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                    "worker_environment": worker, "stdout_sha256": sha(data)}
+        # A job ID identifies a launch. Only an identity reported for the
+        # executing worker can attribute that launch to a machine.
+        host = execution_host(worker.get("hostname"), remote.get("hostname"), remote.get("instance_id"))
+        if host:
+            receipt["execution_host"] = host
         check_unit(tag, units[tag], receipt, data)
         directory = batch.parent.parent / tag
         directory.mkdir(exist_ok=True)
@@ -232,7 +255,11 @@ def main(action, batch):
             if action == "submit":
                 submit(batch, name, jobs)
             elif action == "collect":
-                collect(batch, name, jobs[name], units)
+                job_id = accepted_job(batch, name, jobs)
+                if job_id is None:
+                    print(f"not submitted: {name}")
+                else:
+                    collect(batch, name, job_id, units)
             else:
                 subprocess.run(["klt", "sim", str(batch / name), "--job-status", jobs[name],
                                 "--format", "json"], check=True)

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "sha256": "1308e1e4b6ae03d44cdfc61355d64ea1a256e26aea8361e352fa5f6ca5b9eba0",
+      "size": 1264725,
+      "kind": "evidence",
+      "producer": {
+        "tool": "klt",
+        "version": "0.10.15.dev183+ge5995b9c21b3",
+        "loom.repo": "2AMLogic/gf180-pll",
+        "commit": "c2203a470fe7f3c1c6ee237841d5c1d835e61d7a"
+      },
+      "uri": "artifact:evidence/2AMLogic__gf180-pll/13/1308e1e4b6ae03d44cdfc61355d64ea1a256e26aea8361e352fa5f6ca5b9eba0",
+      "name": "sim/vco-tuning-range/work/pairgrid/tmpk3d7rl6_/20261228-052608-c2203a4.tar.gz",
+      "media_type": "application/x-tar"
+    }
+  ]
+}

@@ -9,6 +9,20 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-28
+
+- **PR #1242**: docs(sim): paired PDK-only control for the vco mismatch family closes the attribution #826 left open
+- **PR #1241**: refactor(sim): share the fleet worker and completion checks between the VCO and charge-pump collectors
+- **PR #1239**: sim(vco-tuning-range): re-qualify the 11-point joint two-band mismatch grid under f6eeac7 on fleet receipts
+- **PR #1238**: sim(vco-tuning-range): re-qualify three band-select mirror Monte Carlo records under f6eeac7 on fleet receipts (part of #826)
+- **PR #1237**: Re-qualify the mc-cp-mismatch records under f6eeac7 on fleet receipts (part of #826)
+- **Issue #826** (closed): Re-qualify VCO, output, charge-pump and PFD block records under open_pdks f6eeac7 (child of #790)
+- **Issue #1240** (closed): Share fleet receipt validation for the VCO and charge-pump mismatch campaigns
+
+### 2026-12-27
+
+- **PR #1236**: sim(mc-cp-mismatch): repair fleet collection and record the attested negative-control re-run (#826 increment 7)
+
 ### 2026-12-25
 
 - **PR #1074**: sim(mc-cp-mismatch): re-qualify the three Monte Carlo records under open_pdks f6eeac7 (#826 increment 6)
