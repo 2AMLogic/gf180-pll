@@ -495,7 +495,7 @@ case "${1:-}" in
       evidence_tmp=$(mktemp -d)
       trap 'rm -rf "${evidence_tmp}"' EXIT
       python3 "${HERE}/fleet_archive.py" restore "${evidence_tmp}" "$1"
-      set -- "$1" "${evidence_tmp}"
+      set -- "${evidence_tmp}"
     fi
     simenv_recheck_control "${1:-}" "${EXP}" "run_mismatch.sh" "vco-tuning-range negative control" \
       "that record predates this campaign's own
