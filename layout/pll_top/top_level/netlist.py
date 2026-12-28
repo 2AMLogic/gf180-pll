@@ -11,6 +11,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from harness import spice_flatten
+except ImportError:  # "layout/" (harness's own package root) is not on sys.path
+    # when sys.path holds layout/pll_top/ but not layout/ itself -- the same
+    # try/except shape as pfd_cp/block.py and lock_detector/build.py, one
+    # level further up (``parents[2]`` from this file is ``layout/``).
+    import sys as _sys
+
+    _LAYOUT_DIR = Path(__file__).resolve().parents[2]
+    if str(_LAYOUT_DIR) not in _sys.path:
+        _sys.path.insert(0, str(_LAYOUT_DIR))
+    from harness import spice_flatten
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NETLIST = REPO_ROOT / "design" / "netlist" / "pll_top.spice"
 TOP_SUBCKT = "pll_top"
@@ -47,38 +60,13 @@ class TopNetlist:
         return out
 
 
-def _logical_lines(text: str) -> list[str]:
-    lines: list[str] = []
-    for raw in text.splitlines():
-        line = raw.rstrip()
-        if not line or line.startswith("*"):
-            continue
-        if line.startswith("+") and lines:
-            lines[-1] += " " + line[1:].strip()
-        else:
-            lines.append(line.strip())
-    return lines
-
-
 def read(path: Path = NETLIST) -> TopNetlist:
-    lines = _logical_lines(Path(path).read_text(encoding="utf-8"))
-    ports: dict[str, tuple[str, ...]] = {}
-    bodies: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in lines:
-        tok = line.split()
-        if tok[0].lower() == ".subckt":
-            current = tok[1]
-            ports[current] = tuple(tok[2:])
-            bodies[current] = []
-        elif tok[0].lower() == ".ends":
-            current = None
-        elif current is not None:
-            bodies[current].append(line)
-    if TOP_SUBCKT not in ports:
+    subckts = spice_flatten.parse_subckts(Path(path).read_text(encoding="utf-8"))
+    if TOP_SUBCKT not in subckts:
         raise ValueError(f"{path}: no .subckt {TOP_SUBCKT}")
+    top = subckts[TOP_SUBCKT]
     instances = []
-    for line in bodies[TOP_SUBCKT]:
+    for line in top.lines:
         tok = line.split()
         if not tok[0].upper().startswith("X"):
             raise ValueError(f"{path}: unexpected top-level element {tok[0]!r}")
@@ -87,9 +75,11 @@ def read(path: Path = NETLIST) -> TopNetlist:
             raise ValueError(f"{path}: top-level instance {tok[0]} carries parameters {params}")
         subckt = tok[-1]
         nets = tuple(tok[1:-1])
-        if subckt not in ports:
+        if subckt not in subckts:
             raise ValueError(f"{path}: {tok[0]} instantiates undefined subckt {subckt}")
-        if len(nets) != len(ports[subckt]):
-            raise ValueError(f"{path}: {tok[0]} has {len(nets)} nets, {subckt} has {len(ports[subckt])} ports")
-        instances.append(Instance(tok[0], subckt, nets, ports[subckt]))
-    return TopNetlist(pins=ports[TOP_SUBCKT], instances=tuple(instances))
+        if len(nets) != len(subckts[subckt].ports):
+            raise ValueError(
+                f"{path}: {tok[0]} has {len(nets)} nets, {subckt} has {len(subckts[subckt].ports)} ports"
+            )
+        instances.append(Instance(tok[0], subckt, nets, subckts[subckt].ports))
+    return TopNetlist(pins=top.ports, instances=tuple(instances))
