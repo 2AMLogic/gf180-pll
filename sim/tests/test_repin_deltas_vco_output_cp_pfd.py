@@ -100,6 +100,28 @@ class PairedControlProbe(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("Both pins resolve to", run.stderr)
 
+    def test_the_family_paired_block_also_refuses_two_paths_to_one_pin(self):
+        # The vco-tuning-range family's paired control (2026-12-28) sits
+        # above the mc-cp-mismatch one and carries its own heading; extract
+        # it by that heading so the mc block's test keeps targeting the mc
+        # block, and check the same refusal.
+        heading = "**The PDK alone, paired, on this family (2026-12-28).**"
+        text = _doc_text()
+        self.assertLess(text.index(heading), text.index("**The PDK alone, paired.**"))
+        section = text.split(heading, 1)[1]
+        probe = section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            root = directory / "installed"
+            root.mkdir()
+            alias = directory / "retired"
+            alias.symlink_to(root, target_is_directory=True)
+            run = subprocess.run(["bash", "-c", probe], cwd=directory, capture_output=True,
+                                 text=True, timeout=10, check=False,
+                                 env={**os.environ, "GF180_PDK_ROOT": str(root), "OLD": str(alias)})
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("Both pins resolve to", run.stderr)
+
 
 class TheFlipListTheDocumentTabulates(unittest.TestCase):
     """#826's acceptance criterion: every flip is called out, tabulated in
@@ -589,13 +611,32 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
             with self.subTest(record=old_id):
                 self.assertIn("Simulator: ngspice-46", self._record_text(old_id))
 
-    def test_document_states_the_family_and_what_is_still_owed(self):
+    def test_document_states_the_family_and_its_paired_pdk_control(self):
         text = _doc_text()
         self.assertIn("### Band-select mirror Monte Carlo family (2026-12-28)", text)
         for _, new_id, _ in self.PAIRS:
             self.assertIn(new_id, text)
         self.assertIn('reports "0 graded rows" on every pair in this', text)
         self.assertIn("deck-list", text)
+        # The eighth and ninth increments left the family's PDK-only
+        # attribution open; the tenth ran it on a worker carrying both PDK
+        # trees, and the document must say so and no longer say otherwise.
+        self.assertIn("**The PDK alone, paired, on this family (2026-12-28).**", text)
+        self.assertIn("two pins, at both builds** (`diff` empty, twice)", text)
+        self.assertIn("| unit (seed 1) | ngspice-42, `c6d73a3` → `f6eeac7` | "
+                      "ngspice-47, `c6d73a3` → `f6eeac7` |", text)
+        self.assertNotIn("PDK-only attribution is outstanding", text)
+        self.assertNotIn("PDK-only control is still outstanding", text)
+        # The paired table's five units are the earlier probes' five units,
+        # read under the same simulator on the same pin, so its `f6eeac7`
+        # cells are the earlier table's two columns: every quoted readout of
+        # the earlier table reappears in the paired one.
+        paired = text.split("| unit (seed 1) | ngspice-42, `c6d73a3`", 1)[1].split("\n\n", 1)[0]
+        probes = text.split("| unit (seed 1) | ngspice-42 + `f6eeac7` |", 1)[1].split("\n\n", 1)[0]
+        for quoted in re.findall(r"`f1` ([\d.e+-]+)", probes):
+            self.assertIn(quoted, paired, quoted)
+        for quoted in re.findall(r"`f_A` ([\d.e+-]+)", probes):
+            self.assertIn(quoted, paired, quoted)
 
 
 class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
@@ -687,10 +728,12 @@ class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
                        f"| **mean−3σ** | 1.28194 | **{new['lo']}** |"):
             self.assertIn(quoted, text)
 
-    def test_document_accounts_for_the_two_residuals_and_keeps_the_pdk_control_open(self):
+    def test_document_accounts_for_the_two_residuals_and_closes_the_pdk_control(self):
         text = _doc_text()
         self.assertIn(f"### `{self.NEW}` vs `{self.OLD_GRID}` (11-point joint two-band grid)", text)
-        self.assertIn("**The mismatch-family PDK-only control remains open under #826.**", text)
+        self.assertIn("**The mismatch-family PDK-only control is closed (2026-12-28):**", text)
+        self.assertIn("Nothing in\n#826's scope is owed a re-run or an attribution.", text)
+        self.assertNotIn("PDK-only control remains open under #826", text)
         self.assertIn("### The two records without their own `Supersedes` edge", text)
         self.assertIn("**3 listed\nrecords, none needing a re-run**", text)
         for residual in ("20260927-081930-d004d5b", "20260927-094524-b994116", "20260802-033728-c24ee3a"):
