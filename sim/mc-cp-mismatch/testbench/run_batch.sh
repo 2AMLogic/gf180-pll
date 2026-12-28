@@ -52,8 +52,9 @@
 # because a job's units run concurrently on its instance's worker pool and
 # the fleet kills a job at its whole-job ceiling whatever the pool width.
 # At 100/16/16/20 (184 units) a corner is one job; at the 200/200/200/20 of
-# #1092 (1,020 units) it is two. Override N_DC/N_SW/N_PFD/N_DFF identically
-# for compose, submit, collect and the SIM_FLEET_REPLAY=1 reduction.
+# #1092 (1,020 units) it is two. A pending PFD seed needs a cap of at least
+# three to keep its phase-offset decks together. Override N_DC/N_SW/N_PFD/N_DFF
+# identically for compose, submit, collect and the SIM_FLEET_REPLAY=1 reduction.
 #
 # Usage:
 #   ./run_batch.sh compose <grid> [record-id] # export DUTs, or use the record's frozen DUTs

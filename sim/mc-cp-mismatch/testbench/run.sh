@@ -431,11 +431,6 @@ nonconverged_tags() {
     if [ -f "${WORK}/${tag}/errored.json" ]; then echo "${tag}"; fi
   done
 }
-# excluded_seeds <stage> <corner-tag> -> the seed numbers of this (stage,
-# corner) the file leaves out (a pfd seed stands for its three dphi units).
-excluded_seeds() {
-  nonconverged_tags | awk -F_seed -v p="$1_$2" '$1 == p { s = $2; sub(/_.*/, "", s); printf "%d\n", s }'
-}
 # excluded_list -> "<stage> <corner-tag> <seed>" per draw THIS grid leaves
 # out, once (a pfd seed stands for its three dphi units). An entry outside
 # the corner array or past the stream's N is not this grid's to leave out.
@@ -444,7 +439,11 @@ excluded_list() {
     -v n_dc="${N_DC}" -v n_sw="${N_SW}" -v n_pfd="${N_PFD}" -v n_dff="${N_DFF}" '
     { s = $2; sub(/_.*/, "", s); split($1, f, "_"); c = substr($1, length(f[1]) + 2)
       n = (f[1] == "dc") ? n_dc : (f[1] == "sw") ? n_sw : (f[1] == "pfd") ? n_pfd : n_dff
-      if (s + 0 <= n && index(corners, " " c " ")) print f[1], c, s }' | sort -u
+      if (s + 0 <= n && index(corners, " " c " ")) print f[1], c, s + 0 }' | sort -u
+}
+# Use the same in-grid draws for replay, row checks and the record's usable n.
+excluded_seeds() {
+  excluded_list | awk -v stage="$1" -v corner="$2" '$1 == stage && $2 == corner { print $3 }'
 }
 # excluded_rows <stage> -> CSV rows the file removes from this grid.
 excluded_rows() { excluded_list | awk -v s="$1" '$1 == s' | wc -l | tr -d ' '; }
@@ -1857,7 +1856,7 @@ EXCLUDED_LIST=""
 while read -r __stage __ctag __seed; do
   [ -n "${__stage}" ] || continue
   case "${__stage}" in dc) __n=${N_DC} ;; sw) __n=${N_SW} ;; pfd) __n=${N_PFD} ;; *) __n=${N_DFF} ;; esac
-  __n=$(( __n - $(excluded_seeds "${__stage}" "${__ctag}" | sort -u | wc -l) ))
+  __n=$(( __n - $(excluded_seeds "${__stage}" "${__ctag}" | wc -l) ))
   EXCLUDED_LIST="${EXCLUDED_LIST}\`${__stage}\` at \`${__ctag}\` seed ${__seed} (n=${__n}), "
 done < <(excluded_list)
 if [ -n "${EXCLUDED_LIST}" ]; then

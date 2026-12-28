@@ -33,7 +33,6 @@ import fleet_receipt  # noqa: E402
 # Units allowed to END in a solver error (testbench/nonconverged-units.txt).
 # They are composed and run like any other; only these may be collected as
 # errored attempts. Anything else not passing fails the collection.
-SOLVER_ERROR = "Timestep too small"
 NONCONVERGED = frozenset(
     line.split("#", 1)[0].strip()
     for line in (HERE / "nonconverged-units.txt").read_text().splitlines()
@@ -142,15 +141,24 @@ def split_groups(receipts):
             if len({receipts[tag]["job_id"] for tag in tags}) > 1]
 
 
+def solver_error_reason(tag, stdout, stderr):
+    evidence = b"\n".join((stdout, stderr)).decode(errors="replace")
+    match = re.search(r"Timestep too small[^\r\n]*", evidence)
+    require(match, f"{tag}: error is not a solver non-convergence")
+    return match[0]
+
+
 def cached(work, tag, unit):
     directory = work / tag
     if tag in NONCONVERGED and (directory / "errored.json").exists():
         receipt = load(directory / "errored.json")
         data = (directory / "ngspice.log").read_bytes()
+        stderr = (directory / "stderr.log").read_bytes()
         require(receipt["id"] == tag and receipt["key"] == unit["key"]
                 and receipt["status"] == "error" and bool(receipt["job_id"])
                 and receipt["stdout_sha256"] == sha(data)
-                and receipt["stderr_sha256"] == sha((directory / "stderr.log").read_bytes()),
+                and receipt["stderr_sha256"] == sha(stderr)
+                and receipt["reason"] == solver_error_reason(tag, data, stderr),
                 f"{tag}: errored attempt differs from the grid")
         fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
         return receipt
@@ -208,7 +216,9 @@ def compose(batch, units, jobs):
     for decks in by_corner.values():
         by_id = {deck["id"]: deck for deck in decks}
         current = []
-        for tags in grouped(by_id).values():
+        for name, tags in grouped(by_id).items():
+            require(len(tags) <= UNITS_PER_JOB,
+                    f"{name} needs {len(tags)} decks in one job; FLEET_UNITS_PER_JOB={UNITS_PER_JOB}")
             if current and len(current) + len(tags) > UNITS_PER_JOB:
                 slices.append(current)
                 current = []
@@ -302,10 +312,8 @@ def collect(batch, name, job_id, units):
             data = (out / tag / "stdout.bin").read_bytes()
             # ngspice reports the stall on stderr; keep it with the attempt.
             stderr = (out / tag / "stderr.bin").read_bytes()
-            evidence = (data + stderr).decode(errors="replace")
-            require(SOLVER_ERROR in evidence, f"{tag}: error is not a solver non-convergence")
+            reason = solver_error_reason(tag, data, stderr)
             require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
-            reason = re.search(rf"{SOLVER_ERROR}[^\r\n]*", evidence)[0]
             directory.mkdir(exist_ok=True)
             (directory / "fleet.json").unlink(missing_ok=True)
             (directory / "ngspice.log").write_bytes(data)

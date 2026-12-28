@@ -271,6 +271,21 @@ class Transport(unittest.TestCase):
             name, = fleet.load(self.batch / "requests.json")["requests"]
             self.assertEqual([d["id"] for d in fleet.load(self.batch / name)["decks"]], [bad])
 
+    def test_cache_rechecks_solver_error_against_the_saved_logs(self):
+        bad, _ = self.tags
+        with patch.object(fleet, "NONCONVERGED", frozenset({bad})):
+            self.one_job(["error", "pass"], "error", b"Timestep too small\n")
+            directory = self.work / bad
+            receipt = fleet.load(directory / "errored.json")
+            stderr = b"worker interrupted\n"
+            (directory / "stderr.log").write_bytes(stderr)
+            receipt["stderr_sha256"] = fleet.sha(stderr)
+            fleet.save(directory / "errored.json", receipt)
+            with self.assertRaisesRegex(ValueError, "not a solver non-convergence"):
+                fleet.main("verify", self.batch)
+            fleet.main("compose", self.batch)
+            self.assertEqual(self.requested(), [[bad]])
+
     def test_compose_runs_a_listed_draw_that_has_no_attempt(self):
         with patch.object(fleet, "NONCONVERGED", frozenset(self.tags)):
             fleet.main("compose", self.batch)
@@ -306,7 +321,11 @@ class Transport(unittest.TestCase):
 
     def test_a_pfd_seed_is_never_split_across_jobs(self):
         tags, units = self.pfd_grid((1, 2))
-        for cap in (1, 4, 5):
+        for cap in (1, 2):
+            with self.subTest(cap=cap), patch.object(fleet, "UNITS_PER_JOB", cap):
+                with self.assertRaisesRegex(ValueError, "FLEET_UNITS_PER_JOB"):
+                    fleet.main("compose", self.batch)
+        for cap in (3, 4, 5):
             with self.subTest(cap=cap), patch.object(fleet, "UNITS_PER_JOB", cap):
                 fleet.main("compose", self.batch)
                 self.assertEqual(self.requested(), [tags[:3], tags[3:]])
@@ -532,7 +551,7 @@ class DeckComposition(unittest.TestCase):
 class RecordGrid(unittest.TestCase):
     """Render the production reports on a small grid without a simulator."""
 
-    def render(self, points, predecessor=None, replay=False):
+    def render(self, points, predecessor=None, replay=False, errored_tags=()):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             runner = repo / "sim/mc-cp-mismatch/testbench/run.sh"
@@ -594,6 +613,12 @@ simenv_run_deck_retried() {
                         unit = runner.parent.parent / "work" / log.stem
                         unit.mkdir(parents=True)
                         (unit / "ngspice.log").symlink_to(log)
+            if errored_tags:
+                (runner.parent / "nonconverged-units.txt").write_text("\n".join(errored_tags) + "\n")
+                for tag in errored_tags:
+                    unit = runner.parent.parent / "work" / tag
+                    unit.mkdir(parents=True, exist_ok=True)
+                    (unit / "errored.json").write_text("{}")
             netlist = repo / "design/netlist.sh"
             netlist.parent.mkdir()
             netlist.write_text('#!/bin/sh\ntouch "$3/dut.spice"\n')
@@ -631,6 +656,14 @@ simenv_run_deck_retried() {
                 self.assertIn("  - Recording host: test recorder OS / arch\n"
                               f"  - Execution hosts (unit counts): unattributed ({count})", record)
                 self.assertNotIn("  - Host:", record)
+
+    def test_record_counts_only_errored_draws_inside_the_replayed_grid(self):
+        corner = "typical_27c_3.30v"
+        record = self.render("typical 27 3.30", "20260731-212614-640560e",
+                             replay=True, errored_tags=[f"sw_{corner}_seed002",
+                                                        f"sw_{corner}_seed003"])
+        self.assertIn(f"`sw` at `{corner}` seed 2 (n=1)", record)
+        self.assertNotIn("seed 3 (n=", record)
 
     def test_ff_sample_uses_the_declared_predecessor_and_requires_overlap(self):
         prior = "20260927-102154-d004d5b"
