@@ -529,8 +529,8 @@ class TheVcoTuningRangeIncrementRequalifiesTwoBenches(unittest.TestCase):
         self.assertIn("288 on the supply bench", text)
         self.assertIn(self.FLIP_ISSUE, text)
         # The Monte Carlo family was this increment's stated remainder; the
-        # 2026-12-28 increment re-qualified three of its six records.
-        self.assertIn("partly re-qualified here (2026-12-28, on fleet receipts)",
+        # 2026-12-28 increments re-qualified all six of its records.
+        self.assertIn("all six re-qualified here (2026-12-28, on fleet receipts)",
                       text)
 
 
@@ -541,8 +541,8 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
     `record_delta.py` grades zero rows by design and the document's
     campaign-form tables are the comparison; what is asserted here is the
     record-level provenance, the supersession edges, the verdicts, and that
-    the document names the records still owed rather than implying the
-    family is closed."""
+    the document names the records. The joint grid is the next class's
+    subject."""
 
     SLUG = "vco-tuning-range"
     #: (predecessor, successor, expected Result verdict fragment)
@@ -596,6 +596,107 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
             self.assertIn(new_id, text)
         self.assertIn('reports "0 graded rows" on every pair in this', text)
         self.assertIn("deck-list", text)
+
+
+class TheJointTwoBandGridIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
+    """The family's last owed campaign (2026-12-28): the 11-point joint
+    two-band grid, whose `ss_125c_3.63v_b0b1` point is the single-point
+    record `20260927-081930-d004d5b` re-drawn. The record's Result table is
+    generated from its committed `per_point.csv`, so both records' tables
+    are the data the document's table is checked against, offline; the
+    archive itself is restored only by the command the document carries."""
+
+    SLUG = "vco-tuning-range"
+    OLD_GRID = "20260927-220631-546a397"
+    OLD_SINGLE = "20260927-081930-d004d5b"
+    NEW = "20261228-052608-c2203a4"
+    CONTROL = "20261228-015130-7926b7d"
+    #: The record's Result rows: "| `point` [**(binding)**] | group | pair | n |
+    #: ratio mean | ratio sd | mean-3sigma | sys | % kept | **verdict** |".
+    ROW = re.compile(r"^\s*\| `(?P<point>[\w.-]+)`(?: \*\*\(binding\)\*\*)? \| \w+ \| B\d -> B\d \| 200 \| "
+                     r"(?P<mean>[\d.]+) \| (?P<sd>[\d.]+) \| (?P<lo>[\d.]+) \| (?P<sys>[\d.]+) \| (?P<kept>[\d.]+) \| \*\*(?P<verdict>\w+)\*\* \|$", re.M)
+
+    def _text(self, rid):
+        return (SIM_DIR / self.SLUG / "records" / f"{rid}.md").read_text(encoding="utf-8")
+
+    def rows(self, rid):
+        return {m["point"]: m for m in self.ROW.finditer(self._text(rid))}
+
+    def test_record_delta_grades_zero_rows_on_both_pairs(self):
+        for old in (self.OLD_GRID, self.OLD_SINGLE):
+            lines, _ = record_delta.compare(SIM_DIR / self.SLUG / "records" / f"{old}.md",
+                                            SIM_DIR / self.SLUG / "records" / f"{self.NEW}.md")
+            self.assertFalse([ln for ln in lines if ln.startswith("| `")], old)
+
+    def test_new_record_is_clean_f6eeac7_batch_ngspice_47(self):
+        text = self._text(self.NEW)
+        self.assertIn("open_pdks `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`", text)
+        self.assertIn("(clean tree)", text)
+        self.assertNotIn("DIRTY tree", text)
+        self.assertIn("Execution backend: `batch` (klt deck list). The receipts cover 2,200 units from 5 jobs.", text)
+        self.assertIn("Simulator: ngspice-47", text)
+        self.assertIn(f"records/{self.CONTROL}.md", text)
+        self.assertTrue((SIM_DIR.parent / "manifests" / "artifacts" /
+                         f"vco-tuning-range-{self.NEW}.manifest.json").is_file())
+
+    def test_new_record_supersedes_the_grid_on_both_fields(self):
+        text = self._text(self.NEW)
+        self.assertIn(f"**Supersedes**: {self.OLD_GRID}", text)
+        self.assertIn(f"**This record supersedes `{self.OLD_GRID}`**", text)
+        self.assertNotIn("No prior record is superseded", text)
+        self.assertIn("agent-builder (issue #826)", text)
+
+    def test_every_point_keeps_its_verdict_and_the_lowest_tail_rises(self):
+        old, new = self.rows(self.OLD_GRID), self.rows(self.NEW)
+        self.assertEqual(len(old), 11)
+        self.assertEqual(set(old), set(new))
+        self.assertEqual({new[p]["verdict"] for p in new}, {"PASS"})
+        self.assertEqual({old[p]["verdict"] for p in old}, {"PASS"})
+        old_bind = min(old, key=lambda p: float(old[p]["lo"]))
+        new_bind = min(new, key=lambda p: float(new[p]["lo"]))
+        self.assertEqual((old_bind, new_bind), ("ss_125c_3.63v_b3b4", "sf_125c_3.63v_b3b4"))
+        self.assertEqual((old[old_bind]["lo"], new[new_bind]["lo"]), ("1.13935", "1.14545"))
+        text = self._text(self.NEW)
+        self.assertIn(f"The lowest observed mismatch tail is at `{new_bind}` (1.14545)", text)
+        current_sweep = self._text("20261118-021803-deb4ec0")
+        self.assertIn("| B3 -> B4 | 1.267 | 27% | sf/125C/3.63V |", current_sweep)
+        self.assertIn("as the deterministic minimum (1.267)", text)
+        self.assertIn("The observed mismatch tail there is 1.14585, 0.00040 above the `sf` tail.", text)
+        self.assertNotIn("sampling noise", text)
+
+    def test_document_table_is_the_two_records_own_tables(self):
+        text = _doc_text()
+        old, new = self.rows(self.OLD_GRID), self.rows(self.NEW)
+        for point in old:
+            with self.subTest(point=point):
+                change = 100 * (float(new[point]["mean"]) / float(old[point]["mean"]) - 1)
+                row = (f"| `{point}` | {old[point]['mean']} → **{new[point]['mean']}** "
+                       f"({change:+.2f} %) | {old[point]['sd']} → {new[point]['sd']} | "
+                       f"{old[point]['lo']} → **{new[point]['lo']}** |")
+                self.assertIn(row, text)
+
+    def test_the_single_point_record_is_redrawn_inside_the_grid_successor(self):
+        old_single = self._text(self.OLD_SINGLE)
+        self.assertIn("| **per-draw overlap ratio f_A / f_B** | **1.31991** | **0.0126595** | 200 |", old_single)
+        new = self.rows(self.NEW)["ss_125c_3.63v_b0b1"]
+        self.assertEqual((new["mean"], new["sd"], new["lo"]), ("1.31812", "0.0133256", "1.27814"))
+        text = _doc_text()
+        self.assertIn(f"### `{self.OLD_SINGLE}`: re-drawn at the successor's `ss_125c_3.63v_b0b1` point", text)
+        for quoted in ("| ratio mean | 1.31991 | **1.31812** (-0.14 %) |",
+                       f"| ratio sd | 0.0126595 | **{new['sd']}** |",
+                       f"| **mean−3σ** | 1.28194 | **{new['lo']}** |"):
+            self.assertIn(quoted, text)
+
+    def test_document_accounts_for_the_two_residuals_and_keeps_the_pdk_control_open(self):
+        text = _doc_text()
+        self.assertIn(f"### `{self.NEW}` vs `{self.OLD_GRID}` (11-point joint two-band grid)", text)
+        self.assertIn("**The mismatch-family PDK-only control remains open under #826.**", text)
+        self.assertIn("### The two records without their own `Supersedes` edge", text)
+        self.assertIn("**3 listed\nrecords, none needing a re-run**", text)
+        for residual in ("20260927-081930-d004d5b", "20260927-094524-b994116", "20260802-033728-c24ee3a"):
+            self.assertIn(residual, text)
+        self.assertNotIn("Still owed, and why this increment stops at three", text)
+        self.assertIn("No verdict flips, and the lowest tail moved away from the floor", text)
 
 
 if __name__ == "__main__":
