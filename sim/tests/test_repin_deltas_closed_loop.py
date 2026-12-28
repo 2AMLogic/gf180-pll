@@ -926,14 +926,17 @@ class SupplySensitivityRepin(unittest.TestCase):
     def test_the_calibration_reproduces_the_predecessors_warm_start(self):
         """Same operating point on both sides: the solve lands on the
         predecessors' committed `vctrl0` at every point, to 0.1 mV."""
-        frozen = self.repin._frozen_headers()
-        worst = 0.0
+        predecessor = self.EXP / "corners" / self.PREDECESSOR
+        corners = []
         for row in self._csv(self.CAL, "vctrl_cal"):
             tag = "f100" if float(row["fout_target_hz"]) >= 9e7 else "f050"
             stem = f"{tag}_{row['bundle']}_{row['temp_c']}c_{row['vdd_v']}v"
-            self.assertIn(stem, frozen, stem)
-            worst = max(worst, abs(float(row["vctrl_cal_v"]) - float(frozen[stem])))
-        self.assertLessEqual(round(worst, 4), 1e-4)
+            corners.append(stem)
+            with self.subTest(corner=stem):
+                params = self.repin._header_params(predecessor / f"{stem}.log")
+                self.assertAlmostEqual(Decimal(row["vctrl_cal_v"]), Decimal(params["vctrl0"]),
+                                       delta=Decimal("0.0001"))
+        self.assertCountEqual(corners, [log.stem for log in predecessor.glob("f*_*.log")])
         self.assertIn("to within 0.1 mV", self._prose())
 
     def test_every_phase_log_has_one_producing_job_with_the_pdk_stamp(self):

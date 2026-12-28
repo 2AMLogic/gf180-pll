@@ -882,9 +882,6 @@ def pulse_widths(t, v, level: float):
     return out
 
 
-_NUM = r"[-+0-9.eEdD]+"
-
-
 def parse_op_currents(text: str, pattern: str) -> dict:
     """`@m.<path>.m0[id] = <value>` lines whose path matches `pattern`."""
     out = {}

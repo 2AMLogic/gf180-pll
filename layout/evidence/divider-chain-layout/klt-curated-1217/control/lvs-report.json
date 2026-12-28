@@ -1,0 +1,1307 @@
+{
+  "schema_version": 3,
+  "engine": "klayout",
+  "layout": {
+    "path": "layout/evidence/divider-chain-layout/divider_chain.gds",
+    "scope": "repo"
+  },
+  "reference": {
+    "path": "layout/evidence/divider-chain-layout/klt-curated-1217/control/reference-altered.spice",
+    "scope": "repo"
+  },
+  "top": "divider_chain",
+  "reference_top": "DIVIDER_CHAIN",
+  "reference_conversion": {
+    "form": "subckt-call",
+    "deck": "gf180mcu",
+    "device_map": null
+  },
+  "parameter_tolerance": null,
+  "options": {
+    "combine_devices": true,
+    "combine_devices_per_circuit": null,
+    "combine_devices_max_attempts": 5,
+    "flatten_layout": false,
+    "flatten_reference": false,
+    "netgen_setup": null,
+    "parameter_tolerance": null,
+    "compare_parameters": null,
+    "power_connectivity": null,
+    "anchor_top_level_pins": null,
+    "strict_top_level_pin_count": false,
+    "compare_mos_flavour": false,
+    "ignore_mos_bulk": false,
+    "supply_nets": [
+      "GND",
+      "VCC",
+      "VDD",
+      "VGND",
+      "VPWR",
+      "VSS"
+    ],
+    "finfet_bulk": null
+  },
+  "hints_applied": null,
+  "constant_nets_applied": null,
+  "status": "mismatch",
+  "power_connectivity": {
+    "status": "unchecked",
+    "reason": "reference.form is 'subckt-call', whose reference netlist carries its own power/ground pins and nets -- they take part in the ordinary compare, so this check (which exists to cover the signal-only 'gate-level-verilog' form) does not apply",
+    "power_pins": [],
+    "power_pins_derivation": null,
+    "instance_count": 0,
+    "expected_nets": null,
+    "unchecked_expected_pins": [],
+    "excluded_pins": [],
+    "findings": [],
+    "finding_count": 0
+  },
+  "body_verification": {
+    "status": "verified",
+    "reason": null,
+    "device_classes": [],
+    "device_count": 0,
+    "findings": [],
+    "finding_count": 0
+  },
+  "device_parameter_coverage": [],
+  "mismatch_count": 4,
+  "error_count": 3,
+  "category_counts": {
+    "device.property": 1,
+    "device.unmatched": 1,
+    "topology": 2
+  },
+  "category_error_counts": {
+    "device.property": 1,
+    "device.unmatched": 1,
+    "topology": 1
+  },
+  "counts": {
+    "nets": {
+      "layout": 215,
+      "reference": 215,
+      "matched": 211
+    },
+    "devices": {
+      "layout": 452,
+      "reference": 451,
+      "matched": 450
+    },
+    "pins": {
+      "layout": 71,
+      "reference": 17,
+      "matched": 71
+    }
+  },
+  "device_classes": [
+    "nfet",
+    "pfet",
+    "bjt",
+    "cap_mim_2f0_m4m5_noshield",
+    "cap_nmos_03v3",
+    "cap_nmos_03v3_dn",
+    "cap_pmos_03v3",
+    "cap_pmos_03v3_dn",
+    "cap_nmos_06v0",
+    "cap_nmos_06v0_dn",
+    "cap_pmos_06v0",
+    "cap_pmos_06v0_dn",
+    "cap_nmos_03v3_b",
+    "cap_pmos_03v3_b",
+    "cap_nmos_06v0_b",
+    "cap_pmos_06v0_b",
+    "resistor",
+    "diode_nd2ps_06v0",
+    "diode_pd2nw_06v0"
+  ],
+  "environment": {
+    "engine": "klayout",
+    "engine_version": "0.30.12",
+    "netgen_binary": null,
+    "layout_sha256": "bb5d78a0f80130bd8fbcc766b0e71d07493c7d0e5c92edf549044f66a7704404",
+    "reference_sha256": "23b3008472038d6cc3616019a265d01802a70ef5549c8086e3674feea38995d5",
+    "extracted_netlist": null
+  },
+  "provenance": {
+    "klt_version": "0.9.2",
+    "klt_git_commit": "046ba74652fc096bd97071fc3237f7159dd40183",
+    "klt_reinstall_spec": "klayout-tools==0.9.2",
+    "klayout_version": "0.30.12",
+    "pdk": null,
+    "deck": {
+      "name": "gf180mcu",
+      "content_hash": "sha256:c3f2cce49000857a3a71cb65203aabf0eb27cd0ee6b1c60e29792355c455c4b1",
+      "released": true,
+      "options": {
+        "metal_top": "9K",
+        "mim_cap": "cap_mim_2f0_m4m5_noshield",
+        "poly_res": "3k"
+      },
+      "options_explicit": {
+        "metal_top": false,
+        "mim_cap": false,
+        "poly_res": true
+      },
+      "options_hash": "sha256:df52f5d3649629175a75f1fd8b8ad9f66cc6204b375d93fa3107be5f4a96588e"
+    },
+    "input": {
+      "content_hash": "sha256:bb5d78a0f80130bd8fbcc766b0e71d07493c7d0e5c92edf549044f66a7704404",
+      "role": "layout"
+    },
+    "klayout_version_mismatch": false
+  },
+  "mismatches": [
+    {
+      "category": "device.property",
+      "severity": "error",
+      "description": "matched device parameter 'w_um' differs",
+      "side": "both",
+      "net": null,
+      "device": {
+        "layout": "\\$231",
+        "reference": "_XD0_XN3_MPA",
+        "class": "pfet"
+      },
+      "property": {
+        "name": "w_um",
+        "layout": 2.5,
+        "reference": 5.0
+      },
+      "details": {
+        "derived": [
+          {
+            "name": "as",
+            "layout": 1.25,
+            "reference": 0.0
+          },
+          {
+            "name": "ad",
+            "layout": 1.25,
+            "reference": 0.0
+          },
+          {
+            "name": "ps",
+            "layout": 6.0,
+            "reference": 0.0
+          },
+          {
+            "name": "pd",
+            "layout": 6.0,
+            "reference": 0.0
+          }
+        ]
+      },
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "device.unmatched",
+      "severity": "error",
+      "description": "device has no counterpart on the other side",
+      "side": "layout",
+      "net": null,
+      "device": {
+        "layout": "\\$229",
+        "reference": null,
+        "class": "pfet"
+      },
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology",
+      "severity": "error",
+      "description": "nets were paired despite a name/identity conflict",
+      "side": "both",
+      "net": {
+        "layout": "\\$104",
+        "reference": "XD0_SB"
+      },
+      "device": null,
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology",
+      "severity": "warning",
+      "description": "device class has no counterpart on the other side, but no devices of this class were extracted either -- not a real topology mismatch: 'bjt'",
+      "side": "layout",
+      "net": null,
+      "device": {
+        "layout": null,
+        "reference": null,
+        "class": "bjt"
+      },
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    }
+  ],
+  "net_correspondence": [
+    {
+      "layout": "CK1",
+      "reference": "CK1",
+      "pin": true
+    },
+    {
+      "layout": "CK2",
+      "reference": "CK2",
+      "pin": true
+    },
+    {
+      "layout": "CK3",
+      "reference": "CK3",
+      "pin": true
+    },
+    {
+      "layout": "CK4",
+      "reference": "CK4",
+      "pin": true
+    },
+    {
+      "layout": "CK5",
+      "reference": "CK5",
+      "pin": true
+    },
+    {
+      "layout": "CK6",
+      "reference": "CK6",
+      "pin": true
+    },
+    {
+      "layout": "DIVOUT",
+      "reference": "DIVOUT",
+      "pin": true
+    },
+    {
+      "layout": "DIVOUTB",
+      "reference": "DIVOUTB",
+      "pin": true
+    },
+    {
+      "layout": "FB",
+      "reference": "FB",
+      "pin": true
+    },
+    {
+      "layout": "FBB",
+      "reference": "FBB",
+      "pin": true
+    },
+    {
+      "layout": "MA",
+      "reference": "MA",
+      "pin": true
+    },
+    {
+      "layout": "MB",
+      "reference": "MB",
+      "pin": true
+    },
+    {
+      "layout": "MI1",
+      "reference": "MI1",
+      "pin": true
+    },
+    {
+      "layout": "MI2",
+      "reference": "MI2",
+      "pin": true
+    },
+    {
+      "layout": "MI3",
+      "reference": "MI3",
+      "pin": true
+    },
+    {
+      "layout": "MI4",
+      "reference": "MI4",
+      "pin": true
+    },
+    {
+      "layout": "MO1",
+      "reference": "MO1",
+      "pin": true
+    },
+    {
+      "layout": "MO2",
+      "reference": "MO2",
+      "pin": true
+    },
+    {
+      "layout": "MO3",
+      "reference": "MO3",
+      "pin": true
+    },
+    {
+      "layout": "MO4",
+      "reference": "MO4",
+      "pin": true
+    },
+    {
+      "layout": "MO5",
+      "reference": "MO5",
+      "pin": true
+    },
+    {
+      "layout": "NMI0",
+      "reference": "NMI0",
+      "pin": true
+    },
+    {
+      "layout": "NMI1",
+      "reference": "NMI1",
+      "pin": true
+    },
+    {
+      "layout": "NMI2",
+      "reference": "NMI2",
+      "pin": true
+    },
+    {
+      "layout": "NMI3",
+      "reference": "NMI3",
+      "pin": true
+    },
+    {
+      "layout": "NMI4",
+      "reference": "NMI4",
+      "pin": true
+    },
+    {
+      "layout": "P0",
+      "reference": "P0",
+      "pin": true
+    },
+    {
+      "layout": "P1",
+      "reference": "P1",
+      "pin": true
+    },
+    {
+      "layout": "P2",
+      "reference": "P2",
+      "pin": true
+    },
+    {
+      "layout": "P3",
+      "reference": "P3",
+      "pin": true
+    },
+    {
+      "layout": "P4",
+      "reference": "P4",
+      "pin": true
+    },
+    {
+      "layout": "P5",
+      "reference": "P5",
+      "pin": true
+    },
+    {
+      "layout": "SEL0",
+      "reference": "SEL0",
+      "pin": true
+    },
+    {
+      "layout": "SEL1",
+      "reference": "SEL1",
+      "pin": true
+    },
+    {
+      "layout": "SEL2",
+      "reference": "SEL2",
+      "pin": true
+    },
+    {
+      "layout": "SEL3",
+      "reference": "SEL3",
+      "pin": true
+    },
+    {
+      "layout": "SEL4",
+      "reference": "SEL4",
+      "pin": true
+    },
+    {
+      "layout": "SEL5",
+      "reference": "SEL5",
+      "pin": true
+    },
+    {
+      "layout": "T0",
+      "reference": "T0",
+      "pin": true
+    },
+    {
+      "layout": "T1",
+      "reference": "T1",
+      "pin": true
+    },
+    {
+      "layout": "T2",
+      "reference": "T2",
+      "pin": true
+    },
+    {
+      "layout": "T3",
+      "reference": "T3",
+      "pin": true
+    },
+    {
+      "layout": "T4",
+      "reference": "T4",
+      "pin": true
+    },
+    {
+      "layout": "T5",
+      "reference": "T5",
+      "pin": true
+    },
+    {
+      "layout": "VCO",
+      "reference": "VCO",
+      "pin": true
+    },
+    {
+      "layout": "VSS",
+      "reference": "VSS",
+      "pin": true
+    },
+    {
+      "layout": "\\$42",
+      "reference": "XD0_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$32",
+      "reference": "XD0_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$30",
+      "reference": "XD0_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$49",
+      "reference": "XD0_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$40",
+      "reference": "XD0_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$39",
+      "reference": "XD0_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$29",
+      "reference": "XD0_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$43",
+      "reference": "XD0_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$44",
+      "reference": "XD0_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$45",
+      "reference": "XD0_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$46",
+      "reference": "XD0_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$47",
+      "reference": "XD0_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$48",
+      "reference": "XD0_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$33",
+      "reference": "XD0_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$34",
+      "reference": "XD0_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$35",
+      "reference": "XD0_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$36",
+      "reference": "XD0_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$37",
+      "reference": "XD0_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$38",
+      "reference": "XD0_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$41",
+      "reference": "XD0_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$31",
+      "reference": "XD0_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$28",
+      "reference": "XD0_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$3",
+      "reference": "XD0_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "\\$67",
+      "reference": "XD1_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$56",
+      "reference": "XD1_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$54",
+      "reference": "XD1_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$74",
+      "reference": "XD1_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$65",
+      "reference": "XD1_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$63",
+      "reference": "XD1_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$53",
+      "reference": "XD1_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$106",
+      "reference": "XD1_SB",
+      "pin": false
+    },
+    {
+      "layout": "\\$68",
+      "reference": "XD1_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$69",
+      "reference": "XD1_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$70",
+      "reference": "XD1_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$71",
+      "reference": "XD1_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$72",
+      "reference": "XD1_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$73",
+      "reference": "XD1_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$57",
+      "reference": "XD1_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$58",
+      "reference": "XD1_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$59",
+      "reference": "XD1_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$60",
+      "reference": "XD1_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$61",
+      "reference": "XD1_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$62",
+      "reference": "XD1_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$66",
+      "reference": "XD1_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$55",
+      "reference": "XD1_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$51",
+      "reference": "XD1_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$52",
+      "reference": "XD1_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "\\$92",
+      "reference": "XD2_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$81",
+      "reference": "XD2_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$79",
+      "reference": "XD2_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$99",
+      "reference": "XD2_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$91",
+      "reference": "XD2_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$88",
+      "reference": "XD2_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$78",
+      "reference": "XD2_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$108",
+      "reference": "XD2_SB",
+      "pin": false
+    },
+    {
+      "layout": "\\$93",
+      "reference": "XD2_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$94",
+      "reference": "XD2_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$95",
+      "reference": "XD2_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$96",
+      "reference": "XD2_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$97",
+      "reference": "XD2_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$98",
+      "reference": "XD2_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$82",
+      "reference": "XD2_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$83",
+      "reference": "XD2_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$84",
+      "reference": "XD2_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$85",
+      "reference": "XD2_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$86",
+      "reference": "XD2_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$87",
+      "reference": "XD2_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$90",
+      "reference": "XD2_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$80",
+      "reference": "XD2_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$77",
+      "reference": "XD2_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$5",
+      "reference": "XD2_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "\\$140",
+      "reference": "XD3_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$131",
+      "reference": "XD3_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$195",
+      "reference": "XD3_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$147",
+      "reference": "XD3_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$196",
+      "reference": "XD3_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$138",
+      "reference": "XD3_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$194",
+      "reference": "XD3_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$211",
+      "reference": "XD3_SB",
+      "pin": false
+    },
+    {
+      "layout": "\\$141",
+      "reference": "XD3_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$142",
+      "reference": "XD3_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$143",
+      "reference": "XD3_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$144",
+      "reference": "XD3_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$145",
+      "reference": "XD3_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$146",
+      "reference": "XD3_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$132",
+      "reference": "XD3_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$133",
+      "reference": "XD3_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$134",
+      "reference": "XD3_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$135",
+      "reference": "XD3_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$136",
+      "reference": "XD3_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$137",
+      "reference": "XD3_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$139",
+      "reference": "XD3_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$130",
+      "reference": "XD3_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$193",
+      "reference": "XD3_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$129",
+      "reference": "XD3_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "\\$161",
+      "reference": "XD4_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$153",
+      "reference": "XD4_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$201",
+      "reference": "XD4_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$168",
+      "reference": "XD4_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$202",
+      "reference": "XD4_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$159",
+      "reference": "XD4_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$200",
+      "reference": "XD4_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$212",
+      "reference": "XD4_SB",
+      "pin": false
+    },
+    {
+      "layout": "\\$162",
+      "reference": "XD4_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$163",
+      "reference": "XD4_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$164",
+      "reference": "XD4_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$165",
+      "reference": "XD4_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$166",
+      "reference": "XD4_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$167",
+      "reference": "XD4_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$154",
+      "reference": "XD4_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$155",
+      "reference": "XD4_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$156",
+      "reference": "XD4_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$157",
+      "reference": "XD4_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$214",
+      "reference": "XD4_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$158",
+      "reference": "XD4_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$160",
+      "reference": "XD4_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$152",
+      "reference": "XD4_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$199",
+      "reference": "XD4_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$151",
+      "reference": "XD4_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "\\$182",
+      "reference": "XD5_DMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$173",
+      "reference": "XD5_DQ",
+      "pin": false
+    },
+    {
+      "layout": "\\$207",
+      "reference": "XD5_DQN",
+      "pin": false
+    },
+    {
+      "layout": "\\$189",
+      "reference": "XD5_MOB",
+      "pin": false
+    },
+    {
+      "layout": "\\$208",
+      "reference": "XD5_NMO",
+      "pin": false
+    },
+    {
+      "layout": "\\$180",
+      "reference": "XD5_Q",
+      "pin": false
+    },
+    {
+      "layout": "\\$206",
+      "reference": "XD5_QB",
+      "pin": false
+    },
+    {
+      "layout": "\\$213",
+      "reference": "XD5_SB",
+      "pin": false
+    },
+    {
+      "layout": "\\$183",
+      "reference": "XD5_XFMO_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$184",
+      "reference": "XD5_XFMO_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$185",
+      "reference": "XD5_XFMO_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$186",
+      "reference": "XD5_XFMO_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$187",
+      "reference": "XD5_XFMO_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$188",
+      "reference": "XD5_XFMO_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$174",
+      "reference": "XD5_XFQ_CKB",
+      "pin": false
+    },
+    {
+      "layout": "\\$175",
+      "reference": "XD5_XFQ_CKBB",
+      "pin": false
+    },
+    {
+      "layout": "\\$176",
+      "reference": "XD5_XFQ_NM",
+      "pin": false
+    },
+    {
+      "layout": "\\$177",
+      "reference": "XD5_XFQ_NMA",
+      "pin": false
+    },
+    {
+      "layout": "\\$178",
+      "reference": "XD5_XFQ_NMB",
+      "pin": false
+    },
+    {
+      "layout": "\\$179",
+      "reference": "XD5_XFQ_NS",
+      "pin": false
+    },
+    {
+      "layout": "\\$181",
+      "reference": "XD5_XN2M_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$172",
+      "reference": "XD5_XN2Q_NMID",
+      "pin": false
+    },
+    {
+      "layout": "\\$205",
+      "reference": "XD5_XN3_NM1",
+      "pin": false
+    },
+    {
+      "layout": "\\$171",
+      "reference": "XD5_XN3_NM2",
+      "pin": false
+    },
+    {
+      "layout": "XFRT_CKB",
+      "reference": "XFRT_CKB",
+      "pin": true
+    },
+    {
+      "layout": "XFRT_CKBB",
+      "reference": "XFRT_CKBB",
+      "pin": true
+    },
+    {
+      "layout": "XFRT_NM",
+      "reference": "XFRT_NM",
+      "pin": true
+    },
+    {
+      "layout": "XFRT_NMA",
+      "reference": "XFRT_NMA",
+      "pin": true
+    },
+    {
+      "layout": "XFRT_NMB",
+      "reference": "XFRT_NMB",
+      "pin": true
+    },
+    {
+      "layout": "XFRT_NS",
+      "reference": "XFRT_NS",
+      "pin": true
+    },
+    {
+      "layout": "XM0_NMID",
+      "reference": "XM0_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XM1_NMID",
+      "reference": "XM1_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XM2_NMID",
+      "reference": "XM2_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XM3_NMID",
+      "reference": "XM3_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XM4_NMID",
+      "reference": "XM4_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XM5_NMID",
+      "reference": "XM5_NMID",
+      "pin": true
+    },
+    {
+      "layout": "XMA_NM1",
+      "reference": "XMA_NM1",
+      "pin": true
+    },
+    {
+      "layout": "XMA_NM2",
+      "reference": "XMA_NM2",
+      "pin": true
+    },
+    {
+      "layout": "XMB_NM1",
+      "reference": "XMB_NM1",
+      "pin": true
+    },
+    {
+      "layout": "XMB_NM2",
+      "reference": "XMB_NM2",
+      "pin": true
+    },
+    {
+      "layout": "XMNO_PMID",
+      "reference": "XMNO_PMID",
+      "pin": true
+    },
+    {
+      "layout": "XNR0_PMID",
+      "reference": "XNR0_PMID",
+      "pin": true
+    },
+    {
+      "layout": "XNR1_PMID",
+      "reference": "XNR1_PMID",
+      "pin": true
+    },
+    {
+      "layout": "XNR2_PMID",
+      "reference": "XNR2_PMID",
+      "pin": true
+    },
+    {
+      "layout": "XNR3_PMID",
+      "reference": "XNR3_PMID",
+      "pin": true
+    },
+    {
+      "layout": "XNR4_PMID",
+      "reference": "XNR4_PMID",
+      "pin": true
+    }
+  ]
+}

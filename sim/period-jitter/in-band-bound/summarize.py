@@ -13,7 +13,6 @@ without re-running ngspice.
 from __future__ import annotations
 
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -21,7 +20,6 @@ HERE = Path(__file__).resolve().parent
 RES = HERE / "results"
 sys.path.insert(0, str(HERE))
 
-import ib_extract as ib  # noqa: E402
 import run  # noqa: E402
 
 

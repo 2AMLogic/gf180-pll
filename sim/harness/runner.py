@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .corners import PvtPoint
 from .derived import DerivedError, PointView, RawFile, derive_point_measures
-from .execution import DeckRun, LocalBackend, simulator_of, solver_of
+from .execution import LocalBackend, simulator_of, solver_of
 from .siminit import init_of
 from .omp import omp_env_overrides
 from .pdk import Pdk
@@ -92,13 +92,6 @@ def ngspice_executable() -> str | None:
     report) can compare it against ``sim/lib/simenv.sh``'s pinned-binary
     discipline (#259) without re-running ``ngspice --version``."""
     return shutil.which(NGSPICE)
-
-
-def ngspice_major_version(version: str) -> int | None:
-    """Parse the leading ``ngspice-<N>`` major version, or ``None`` if it
-    cannot be found (e.g. a HEAD/dev build with no such token)."""
-    match = re.search(r"ngspice-(\d+)", version)
-    return int(match.group(1)) if match else None
 
 
 def dut_uses_nonlinear_moscap(sources) -> str | None:

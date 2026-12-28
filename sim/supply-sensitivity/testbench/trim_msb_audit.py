@@ -212,19 +212,6 @@ def predict_assert(t_win_ns: float | None, abs_phi_ns: float) -> str:
     return "assert" if t_win_ns > abs_phi_ns else "unpredicted"
 
 
-def crossing_verdict(dr013_crossed: bool, asserted: bool) -> str:
-    """The source record's own verdict key, transcribed and never typed.
-
-    inferred crossed + asserted        -> confirmed
-    inferred crossed + not asserted    -> refuted
-    inferred not-crossed + asserted    -> moved
-    inferred not-crossed + not         -> confirmed
-    """
-    if dr013_crossed:
-        return "confirmed" if asserted else "refuted"
-    return "moved" if asserted else "confirmed"
-
-
 def parse_log_name(name: str) -> dict[str, str] | None:
     """(deck, bundle, temp_c, vdd_v) from a committed per-corner log name."""
     m = LOG_NAME_RE.match(name)

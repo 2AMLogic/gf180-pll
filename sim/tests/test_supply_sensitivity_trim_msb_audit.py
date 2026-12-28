@@ -11,7 +11,7 @@ it, so the detector saw `code & 0b0111` — and the one committed record that
 programmed a code with its MSB set ran eight codes below its own stated
 configuration.
 
-Five of the script's judgements are load-bearing enough that a silent bug in
+Four of the script's judgements are load-bearing enough that a silent bug in
 any of them would change a decision record's conclusion, so each is tested
 against an input whose right answer is known by construction:
 
@@ -30,8 +30,6 @@ against an input whose right answer is known by construction:
    states. `t_win` above the offset predicts an assert; below it the bound
    predicts nothing. Turning the second case into a "predicts no assert"
    would convert a bound into a claim.
-5. **`crossing_verdict`** — the source record's own confirmed/refuted/moved
-   key, which decides whether DR-013's inference at the affected cell stands.
 
 No PDK, no ngspice, and no committed evidence is read by these tests: every
 input is built analytically.
@@ -196,19 +194,6 @@ class TestPredictAssert(unittest.TestCase):
         phi = 1.2331
         self.assertEqual(MOD.predict_assert(1.2801, phi), "assert")
         self.assertEqual(MOD.predict_assert(0.9721, phi), "unpredicted")
-
-
-class TestCrossingVerdict(unittest.TestCase):
-    def test_the_four_cases_of_the_source_records_own_key(self):
-        self.assertEqual(MOD.crossing_verdict(True, True), "confirmed")
-        self.assertEqual(MOD.crossing_verdict(True, False), "refuted")
-        self.assertEqual(MOD.crossing_verdict(False, True), "moved")
-        self.assertEqual(MOD.crossing_verdict(False, False), "confirmed")
-
-    def test_the_ff_cell_flips_from_confirmed_to_moved_if_it_asserts(self):
-        """DR-013 inferred not-crossed there; an assert would be `moved`."""
-        self.assertEqual(MOD.crossing_verdict(False, False), "confirmed")
-        self.assertEqual(MOD.crossing_verdict(False, True), "moved")
 
 
 class TestParseLogName(unittest.TestCase):

@@ -70,8 +70,6 @@ LAYER: dict[str, tuple[int, int]] = _layers.subset(
 )
 
 METALS = ("metal1", "metal2", "metal3", "metal4", "metal5")
-#: via layer between METALS[i] and METALS[i + 1]
-VIAS = ("via1", "via2", "via3", "via4")
 
 #: Pin-purpose (text) datatype of each metal, keyed by the metal's own name
 #: (``libs.tech/klayout/tech/gf180mcu.map``: ``MetalN PIN <layer> 10``).

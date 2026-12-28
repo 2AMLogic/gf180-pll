@@ -306,7 +306,8 @@ was compared) and `lock_detector` (a `match` produced by #930).~~ —
 cells — `vco_block` (a topology-only `match` whose `RECORD.md` states no
 device value was compared), `lock_detector` (a `match` produced by #930) and
 `pfd_cp` (a `match` produced by #945: 92/92 nets and 168/168 devices,
-`error_count: 0` on the first attempt). What still
+`error_count: 0` on the first attempt). (**Added 2026-12-25, issue #1217:**
+`divider_chain` is a fourth; see the per-cell picture below.) What still
 blocks item 11 is citability, not existence: no block has a *citable* ERC+LVS
 pair on file — every committed `klt erc` envelope is `status: not_checked`
 (its antenna coverage checked nothing, every entry `missing_antenna_pdk`),
@@ -644,8 +645,14 @@ all.~~ — **corrected (2026-11-17, issue #929):** `lock_detector` and
 uncitable for the ERC half's sake: the envelopes are
 `status: not_checked` — the antenna half of every committed ERC report was skipped
 (`missing_antenna_pdk`) — so there is no passing ERC half to pair with
-either. The per-cell picture: `divider_chain` still has the clean ERC half
-but no LVS envelope; `vco_block`'s ERC half carries the
+either. The per-cell picture: ~~`divider_chain` still has the clean ERC half
+but no LVS envelope;~~ — **corrected (2026-12-25, issue #1217):**
+`divider_chain` now has both halves on file: the clean ERC envelope
+(`layout/evidence/divider-chain-layout/erc-antenna-20261120/erc-report.json`)
+and a curated-deck LVS `match` on the same GDS
+(`klt-curated-1217/lvs-report.json`: 215/215 nets, 452/452 devices,
+`error_count: 0`). Neither is cited in `signoff/block-manifest.json`, so no
+verdict changes. `vco_block`'s ERC half carries the
 `supply_not_continuous` finding named above and its LVS `match` is
 topology-only (its `RECORD.md` states no device value was compared);
 ~~`pfd_cp`'s ERC half renders `supply_spec_disclosed_tool_limitation` (its

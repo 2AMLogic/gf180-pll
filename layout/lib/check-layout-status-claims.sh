@@ -883,9 +883,11 @@ OFF_PIN_DISCLOSED = {
     # DR-042 Decision 4). No 0.28.16 binary exists on the capturing host, so
     # these logs are from 0.30.12. The loop_filter cell's only on-pin match log
     # is the #748 patched-deck option-A diagnostic, which is not a warrant for
-    # this run: reproducing this match on the pin is an open item on #753.
+    # this run: the match is not reproduced on the pin. The operator's ruling
+    # of 2026-12-19 on #753 accepts this run as recorded, with that
+    # provenance; the pin itself is unchanged.
     "loop-filter-optionB-variantD/lvs-variant-D/lvs.stdout.log":
-        "stock variant-D LVS of the option-B loop filter (issue #753, DR-042); no 0.28.16 binary on the capturing host, on-pin reproduction open on #753",
+        "stock variant-D LVS of the option-B loop filter (issue #753, DR-042); no 0.28.16 binary on the capturing host, not reproduced on the pin, accepted as recorded by the operator ruling of 2026-12-19",
     "loop-filter-optionB-variantD/lvs-variant-D-before-class-fix/lvs.stdout.log":
         "reference-class probe, deliberately a mismatch (issue #753, DR-042)",
     "loop-filter-optionB-variantD/lvs-variant-D-control-open-link/lvs.stdout.log":

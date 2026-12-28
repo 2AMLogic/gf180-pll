@@ -155,13 +155,16 @@ layout/
     loop-filter-layout/      loop_filter GDS, DRC (variants D and A) + LVS attempts, connectivity (issue #748);
                              NOT DRC-clean on variant D (1 x MIMTM.3) and not LVS-matched -- see PROOF.md.
                              Drawn with DR-006's option-A C2 (historical, reproduced with --mim-option A);
-                             DR-042 (proposed) moves C2 to the option-B MIM
+                             DR-042 (ratified 2026-12-24, PR #1201) moves C2 to the option-B MIM;
+                             that ratification is not signoff
     loop-filter-optionB-variantD/
                              the option-B loop filter (the generator's default) on the stock variant-D decks
                              (issue #753, DR-042 Decision 4): DRC clean, 0 violations (the option-A file still
                              reports MIMTM.3 there, kept as a control); LVS matched once the reference's MIM
                              card names the extractor's class; three negative controls mismatch. All on
-                             KLayout 0.30.12, off the pin -- the match is not reproduced on 0.28.16 -- see PROOF.md
+                             KLayout 0.30.12, off the pin -- the match is not reproduced on 0.28.16 -- see PROOF.md.
+                             The operator's ruling of 2026-12-19 accepts this run as recorded, with PROOF.md's
+                             no-0.28.16-binary provenance note; the pin itself is unchanged
     work/                    scratch re-run tree (git-ignored)
 ```
 

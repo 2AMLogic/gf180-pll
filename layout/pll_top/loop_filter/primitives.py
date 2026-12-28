@@ -455,8 +455,3 @@ def metal1_to_top_stack(canvas: Canvas, x: float, y: float, top_level: int) -> t
     sq = (x - h, y - h, x + h, y + h)
     canvas.rect(_STACK_METALS[top_level - 1], *sq)
     return sq
-
-
-def metal1_to_metal3_stack(canvas: Canvas, x: float, y: float) -> tuple[float, float, float, float]:
-    """The option-A stack (Metal1 -> Metal3); see :func:`metal1_to_top_stack`."""
-    return metal1_to_top_stack(canvas, x, y, 3)
