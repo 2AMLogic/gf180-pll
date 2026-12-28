@@ -413,6 +413,43 @@ N_SW="${N_SW:-16}"
 N_PFD="${N_PFD:-16}"
 N_DFF="${N_DFF:-20}"
 
+# --- Draws left out of the grid ---------------------------------------------
+#
+# A mismatch draw whose transient does not converge is a recorded fact about
+# the deck, not a sample: the PDK's agauss() mismatch terms are untruncated,
+# so a large enough draw can stall the transient. nonconverged-units.txt
+# (beside this script) names every such unit by its composed tag with the
+# evidence that put it there. run_batch.sh's compose drops those units from
+# the grid; the loops below skip the seed; the record states the omission and
+# the per-corner n it leaves. Nothing else may be skipped: a seed absent from
+# the file and from the CSVs still fails the row-count assertions below.
+NONCONVERGED="${HERE}/nonconverged-units.txt"
+nonconverged_tags() {
+  { [ -s "${NONCONVERGED}" ] && awk '{ sub(/#.*/, ""); if ($1) print $1 }' "${NONCONVERGED}"; true; }
+}
+# excluded_seeds <stage> <corner-tag> -> the seed numbers of this (stage,
+# corner) the file leaves out (a pfd seed stands for its three dphi units).
+excluded_seeds() {
+  nonconverged_tags | awk -F_seed -v p="$1_$2" '$1 == p { s = $2; sub(/_.*/, "", s); printf "%d\n", s }'
+}
+# excluded_list -> "<stage> <corner-tag> <seed>" per draw THIS grid leaves
+# out, once (a pfd seed stands for its three dphi units). An entry outside
+# the corner array or past the stream's N is not this grid's to leave out.
+excluded_list() {
+  nonconverged_tags | awk -F_seed -v corners="${GRID_CORNER_TAGS}" \
+    -v n_dc="${N_DC}" -v n_sw="${N_SW}" -v n_pfd="${N_PFD}" -v n_dff="${N_DFF}" '
+    { s = $2; sub(/_.*/, "", s); split($1, f, "_"); c = substr($1, length(f[1]) + 2)
+      n = (f[1] == "dc") ? n_dc : (f[1] == "sw") ? n_sw : (f[1] == "pfd") ? n_pfd : n_dff
+      if (s + 0 <= n && index(corners, " " c " ")) print f[1], c, s }' | sort -u
+}
+# excluded_rows <stage> -> CSV rows the file removes from this grid.
+excluded_rows() { excluded_list | awk -v s="$1" '$1 == s' | wc -l | tr -d ' '; }
+# seeds_to_run <stage> <corner-tag> <N> -> the seeds of one (stage, corner).
+seeds_to_run() {
+  # An empty pattern set passes every line through `grep -v`.
+  seq 1 "$3" | grep -vxF -f <(excluded_seeds "$1" "$2") || true
+}
+
 DC_HEADER="corner,seed,vctrl_v,iup_a,idn_a,mism_pct"
 SW_HEADER="corner,seed,vctrl_v,wskew_s"
 PFD_HEADER="corner,seed,qnet0_c,qplus_c,qminus_c,kd_wide_a,t_offset_s"
@@ -637,6 +674,9 @@ if [ -n "${MCCP_CORNER_POINTS:-}" ]; then
   }
 fi
 NUM_CORNERS=${#CORNER_POINTS[@]}
+# The corner tags of the grid above, padded for awk's index() test in
+# excluded_list -- the same <bundle>_<temp>c_<supply>v spelling the tags use.
+GRID_CORNER_TAGS=" $(printf '%s\n' "${CORNER_POINTS[@]}" | awk '{ printf "%s_%sc_%sv ", $1, $2, $3 }')"
 
 # Markdown rendering of the grid above,
 # built from the SAME array the run loop and `--restat` iterate. The minted
@@ -1017,6 +1057,11 @@ compute_term_stats() {
   DFF_R_MEAN=$(echo "${DFF_R_STATS}" | awk '{print $1}'); DFF_R_SD=$(echo "${DFF_R_STATS}" | awk '{print $2}')
   DFF_F_STATS=$(stats "${OUT_DFF}" 4)
   DFF_F_MEAN=$(echo "${DFF_F_STATS}" | awk '{print $1}'); DFF_F_SD=$(echo "${DFF_F_STATS}" | awk '{print $2}')
+  # Pooled n is the rows each CSV holds, not N x corners: a corner missing a
+  # recorded non-converged draw (nonconverged-units.txt) holds one fewer.
+  SW_ROWS=$(simenv_datarows "${OUT_SW}" | wc -l | tr -d ' ')
+  PFD_ROWS=$(simenv_datarows "${OUT_PFD}" | wc -l | tr -d ' ')
+  DFF_ROWS=$(simenv_datarows "${OUT_DFF}" | wc -l | tr -d ' ')
 
   DC_3S=$(sig3 "${DC_MEAN}" "${DC_SD}")
   DC_S_3S=$(sig3 "${DC_S_MEAN}" "${DC_S_SD}")
@@ -1187,11 +1232,11 @@ compute_term_stats() {
 print_stats_summary() {
   echo "DC term1 SIGNED worst-of-3 (verdict statistic), pooled: mean=${DC_S_MEAN}% sd=${DC_S_SD}% |mean|+3sigma=${DC_S_3S}% (n=${DC_N})"
   echo "DC term1 FOLDED |worst mismatch|, pooled:               mean=${DC_MEAN}% sd=${DC_SD}% mean(|x|)+3*sd(|x|)=${DC_3S}% (n=${DC_N})"
-  echo "SW term2a wskew, pooled: mean=${SW_MEAN}s sd=${SW_SD}s |mean|+3sigma=${SW_3S}s (n=$(( N_SW * NUM_CORNERS )))"
-  echo "PFD term3 qnet0, pooled: mean=${PFD_Q_MEAN}C sd=${PFD_Q_SD}C |mean|+3sigma=${PFD_Q_3S}C (n=$(( N_PFD * NUM_CORNERS )))"
-  echo "PFD term4 t_offset, pooled: mean=${PFD_T_MEAN}s sd=${PFD_T_SD}s |mean|+3sigma=${PFD_T_3S}s (n=$(( N_PFD * NUM_CORNERS )))"
-  echo "DFF tcq_r, pooled: mean=${DFF_R_MEAN}s sd=${DFF_R_SD}s |mean|+3sigma=${DFF_R_3S}s (n=$(( N_DFF * NUM_CORNERS )))"
-  echo "DFF tcq_f, pooled: mean=${DFF_F_MEAN}s sd=${DFF_F_SD}s |mean|+3sigma=${DFF_F_3S}s (n=$(( N_DFF * NUM_CORNERS )))"
+  echo "SW term2a wskew, pooled: mean=${SW_MEAN}s sd=${SW_SD}s |mean|+3sigma=${SW_3S}s (n=${SW_ROWS})"
+  echo "PFD term3 qnet0, pooled: mean=${PFD_Q_MEAN}C sd=${PFD_Q_SD}C |mean|+3sigma=${PFD_Q_3S}C (n=${PFD_ROWS})"
+  echo "PFD term4 t_offset, pooled: mean=${PFD_T_MEAN}s sd=${PFD_T_SD}s |mean|+3sigma=${PFD_T_3S}s (n=${PFD_ROWS})"
+  echo "DFF tcq_r, pooled: mean=${DFF_R_MEAN}s sd=${DFF_R_SD}s |mean|+3sigma=${DFF_R_3S}s (n=${DFF_ROWS})"
+  echo "DFF tcq_f, pooled: mean=${DFF_F_MEAN}s sd=${DFF_F_SD}s |mean|+3sigma=${DFF_F_3S}s (n=${DFF_ROWS})"
 }
 
 # --restat <record-id | corners dir>: re-derive this campaign's statistics
@@ -1644,16 +1689,16 @@ for point in "${CORNER_POINTS[@]}"; do
   read -r pc pt pv <<<"${point}"
   ctag="${pc}_${pt}c_${pv}v"
   echo "mc-cp-mismatch: corner ${ctag} ..."
-  seq 1 "${N_DC}" | xargs -P "$(simenv_jobs)" -I{} \
+  seeds_to_run dc "${ctag}" "${N_DC}" | xargs -P "$(simenv_jobs)" -I{} \
     env SIM_CORNER="${pc}" SIM_TEMP="${pt}" SIM_VDD="${pv}" \
     "${BASH:-/bin/bash}" -c "\"${HERE}/run.sh\" --one-dc {} \"${WORK}/dc_${ctag}_{}.csv\""
-  seq 1 "${N_SW}" | xargs -P "$(simenv_jobs)" -I{} \
+  seeds_to_run sw "${ctag}" "${N_SW}" | xargs -P "$(simenv_jobs)" -I{} \
     env SIM_CORNER="${pc}" SIM_TEMP="${pt}" SIM_VDD="${pv}" \
     "${BASH:-/bin/bash}" -c "\"${HERE}/run.sh\" --one-sw {} \"${WORK}/sw_${ctag}_{}.csv\""
-  seq 1 "${N_PFD}" | xargs -P "$(simenv_jobs)" -I{} \
+  seeds_to_run pfd "${ctag}" "${N_PFD}" | xargs -P "$(simenv_jobs)" -I{} \
     env SIM_CORNER="${pc}" SIM_TEMP="${pt}" SIM_VDD="${pv}" \
     "${BASH:-/bin/bash}" -c "\"${HERE}/run.sh\" --one-pfd {} \"${WORK}/pfd_${ctag}_{}.csv\""
-  seq 1 "${N_DFF}" | xargs -P "$(simenv_jobs)" -I{} \
+  seeds_to_run dff "${ctag}" "${N_DFF}" | xargs -P "$(simenv_jobs)" -I{} \
     env SIM_CORNER="${pc}" SIM_TEMP="${pt}" SIM_VDD="${pv}" \
     "${BASH:-/bin/bash}" -c "\"${HERE}/run.sh\" --one-dff {} \"${WORK}/dff_${ctag}_{}.csv\""
 done
@@ -1677,10 +1722,12 @@ GOT_DC=$(wc -l <"${WORK}/dc_all.csv" | tr -d ' ')
 GOT_SW=$(wc -l <"${WORK}/sw_all.csv" | tr -d ' ')
 GOT_PFD=$(wc -l <"${WORK}/pfd_all.csv" | tr -d ' ')
 GOT_DFF=$(wc -l <"${WORK}/dff_all.csv" | tr -d ' ')
-[ "${GOT_DC}" -eq $(( N_DC * 3 * NUM_CORNERS )) ] || { echo "ERROR: expected $(( N_DC * 3 * NUM_CORNERS )) dc rows, got ${GOT_DC}" >&2; exit 1; }
-[ "${GOT_SW}" -eq $(( N_SW * NUM_CORNERS )) ] || { echo "ERROR: expected $(( N_SW * NUM_CORNERS )) sw rows, got ${GOT_SW}" >&2; exit 1; }
-[ "${GOT_PFD}" -eq $(( N_PFD * NUM_CORNERS )) ] || { echo "ERROR: expected $(( N_PFD * NUM_CORNERS )) pfd rows, got ${GOT_PFD}" >&2; exit 1; }
-[ "${GOT_DFF}" -eq $(( N_DFF * NUM_CORNERS )) ] || { echo "ERROR: expected $(( N_DFF * NUM_CORNERS )) dff rows, got ${GOT_DFF}" >&2; exit 1; }
+EXCLUDED_DC=$(( $(excluded_rows dc) * 3 )); EXCLUDED_SW=$(excluded_rows sw)
+EXCLUDED_PFD=$(excluded_rows pfd); EXCLUDED_DFF=$(excluded_rows dff)
+[ "${GOT_DC}" -eq $(( N_DC * 3 * NUM_CORNERS - EXCLUDED_DC )) ] || { echo "ERROR: expected $(( N_DC * 3 * NUM_CORNERS - EXCLUDED_DC )) dc rows, got ${GOT_DC}" >&2; exit 1; }
+[ "${GOT_SW}" -eq $(( N_SW * NUM_CORNERS - EXCLUDED_SW )) ] || { echo "ERROR: expected $(( N_SW * NUM_CORNERS - EXCLUDED_SW )) sw rows, got ${GOT_SW}" >&2; exit 1; }
+[ "${GOT_PFD}" -eq $(( N_PFD * NUM_CORNERS - EXCLUDED_PFD )) ] || { echo "ERROR: expected $(( N_PFD * NUM_CORNERS - EXCLUDED_PFD )) pfd rows, got ${GOT_PFD}" >&2; exit 1; }
+[ "${GOT_DFF}" -eq $(( N_DFF * NUM_CORNERS - EXCLUDED_DFF )) ] || { echo "ERROR: expected $(( N_DFF * NUM_CORNERS - EXCLUDED_DFF )) dff rows, got ${GOT_DFF}" >&2; exit 1; }
 
 # --------------------------------------------------------------------------
 # Mint the evidence record.
@@ -1793,6 +1840,27 @@ else
 "
 fi
 
+# The draws nonconverged-units.txt leaves out, stated in the record with the
+# n each affected (stage, corner) still holds; empty when the file is empty.
+EXCLUDED_MD=""
+EXCLUDED_LIST=""
+while read -r __stage __ctag __seed; do
+  [ -n "${__stage}" ] || continue
+  case "${__stage}" in dc) __n=${N_DC} ;; sw) __n=${N_SW} ;; pfd) __n=${N_PFD} ;; *) __n=${N_DFF} ;; esac
+  __n=$(( __n - $(excluded_seeds "${__stage}" "${__ctag}" | sort -u | wc -l) ))
+  EXCLUDED_LIST="${EXCLUDED_LIST}\`${__stage}\` at \`${__ctag}\` seed ${__seed} (n=${__n}), "
+done < <(excluded_list)
+if [ -n "${EXCLUDED_LIST}" ]; then
+  EXCLUDED_LIST="${EXCLUDED_LIST%, }"
+  EXCLUDED_MD="  **Draws left out.** \`sim/mc-cp-mismatch/testbench/nonconverged-units.txt\`
+  names, with the evidence, every mismatch draw this campaign does not
+  reduce: its transient does not converge, which is a property of the draw
+  on this deck rather than a sample of the term. Affected (stage, corner)
+  and the draws it still holds: ${EXCLUDED_LIST}. The grid omits them, so
+  the archive holds no log for them and the row-count assertions above
+  subtract them; no other draw is skipped.
+"
+fi
 SAMPLE_COMPARISON_MD=$(sample_comparison)
 case "$(grid_key "${CORNER_POINTS[@]}")" in
   "${DEFAULT_GRID_KEY}")
@@ -1988,6 +2056,7 @@ ${SAMPLE_COMPARISON_MD}
   replicate of any predecessor's campaign, not a continuation of its
   sample, so the two compare at the distribution level (N, mean, sigma)
   only.
+${EXCLUDED_MD}
 - **Result -- worst corner (binding on the budget verdict)**:
 
   | # | Term | Statistical, worst-corner \|mean\|+3sigma (signed samples) | Budget (design/README.md) | Verdict |
@@ -2032,9 +2101,9 @@ ${PERCORNER_ROWS}
   |---|---|---|
   | 1 | DC UP/DN mismatch, worst of 0.9/1.65/2.4 V (signed) | ${DC_S_MEAN}% / ${DC_S_SD}% / ${DC_S_3S}% (n=${DC_N}) |
   | 1' | -- the same samples folded to \|x\| first (\`mean(\|x\|)+3*sd(\|x\|)\`, the pre-#487 convention) | ${DC_MEAN}% / ${DC_SD}% / ${DC_3S}% (n=${DC_N}) |
-  | 2/2a | Switching-time skew, mid-window | ${SW_MEAN} s / ${SW_SD} s / ${SW_3S} s (n=$(( N_SW * NUM_CORNERS ))) |
-  | 3 | Residual net charge at zero phase error | ${PFD_Q_MEAN} C / ${PFD_Q_SD} C / ${PFD_Q_3S} C (n=$(( N_PFD * NUM_CORNERS ))) |
-  | 4 | Static phase offset, q_zero / Kd | ${PFD_T_MEAN} s / ${PFD_T_SD} s / ${PFD_T_3S} s (n=$(( N_PFD * NUM_CORNERS ))) |
+  | 2/2a | Switching-time skew, mid-window | ${SW_MEAN} s / ${SW_SD} s / ${SW_3S} s (n=${SW_ROWS}) |
+  | 3 | Residual net charge at zero phase error | ${PFD_Q_MEAN} C / ${PFD_Q_SD} C / ${PFD_Q_3S} C (n=${PFD_ROWS}) |
+  | 4 | Static phase offset, q_zero / Kd | ${PFD_T_MEAN} s / ${PFD_T_SD} s / ${PFD_T_3S} s (n=${PFD_ROWS}) |
 
   **Systematic vs. statistical, kept distinct** (unchanged convention from
   the nominal-only record): design/README.md's "Systematic (measured, all 45

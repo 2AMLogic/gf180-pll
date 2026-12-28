@@ -263,6 +263,12 @@ do_compose() {
 
   local tag stage ctag deck pc pt pv tmo kvs
   grid_units >"${BATCH_DIR}/grid.tsv"
+  # Drop the campaign's non-converged draws (nonconverged-units.txt, which
+  # run.sh reads too), so the expected grid -- and with it the archive's
+  # membership check -- is exactly the units the record reduces.
+  awk 'NR == FNR { sub(/#.*/, ""); if ($1) skip[$1] = 1; next } !($1 in skip)' \
+    "${HERE}/nonconverged-units.txt" "${BATCH_DIR}/grid.tsv" >"${BATCH_DIR}/grid.kept"
+  mv "${BATCH_DIR}/grid.kept" "${BATCH_DIR}/grid.tsv"
   while IFS=$'\t' read -r tag stage ctag deck pc pt pv tmo kvs; do
     # shellcheck disable=SC2086
     write_unit_deck "${tag}" "${deck}" "${pc}" "${pt}" "${pv}" ${kvs}

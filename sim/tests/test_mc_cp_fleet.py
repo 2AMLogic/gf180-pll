@@ -19,6 +19,15 @@ import fleet_archive
 import fleet_batch as fleet
 
 
+def attach_run(attach):
+    """Adapt a check_output-style `klt sim --attach` stub to the
+    subprocess.run call fleet_batch.collect() makes (a completed job whose
+    report is on stdout, exit 0 for a passing one)."""
+    def run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, attach(cmd).encode(), b"")
+    return run
+
+
 class Transport(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -118,7 +127,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": row})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach), contextlib.redirect_stdout(io.StringIO()) as out:
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)), contextlib.redirect_stdout(io.StringIO()) as out:
             fleet.main("collect", self.batch)
         self.assertTrue((self.work / self.tags[0] / "fleet.json").exists())
         self.assertFalse((self.work / self.tags[1]).exists())
@@ -183,7 +192,7 @@ class Transport(unittest.TestCase):
             # klt's attached report carries a field the worker's unit.json lacks.
             return json.dumps({"backend": "batch", "status": "pass", "units": [dict(row, output_sha256={})],
                                "environment": {"remote": remote}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             fleet.main("collect", self.batch)
         fleet.main("compose", self.batch)
         self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [])
@@ -217,6 +226,63 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deck/DUT"):
             fleet.cached(self.work, self.tags[1], fleet.expected_units(self.batch)[self.tags[1]])
 
+    def test_collect_keeps_a_job_whose_only_failed_unit_is_a_recorded_draw(self):
+        # The composer dropped one unit from the grid (nonconverged-units.txt)
+        # and its job report shows that unit errored and the rest passed.
+        # The job's goods are collected; the same report without the record,
+        # or with a grid unit errored, is refused.
+        fleet.main("compose", self.batch)
+        ff, ss = (fleet.load(self.batch / n)["decks"][0]["id"]
+                  for n in fleet.load(self.batch / "requests.json")["requests"])
+        self.assertEqual((ff, ss), tuple(self.tags))
+        dropped, kept = self.tags
+        table = self.batch / "units.tsv"
+        table.write_text("".join(l for l in table.read_text().splitlines(True)
+                                 if not l.startswith(dropped)))
+        units = fleet.expected_units(self.batch)
+        self.assertNotIn(dropped, units)
+
+        def attach(cmd):
+            out = Path(cmd[cmd.index("-o") + 1])
+            tag = fleet.load(Path(cmd[2]))["decks"][0]["id"]
+            key = self.units[tag]["key"]
+            row = {"id": tag, "deck_sha256": key["deck_sha256"], "status": "pass", "exit_code": 0}
+            status = "pass"
+            if tag == dropped:
+                row = dict(row, status="error", exit_code=1)
+                status = "error"
+                out.mkdir(parents=True, exist_ok=True)
+                return json.dumps({"backend": "batch", "status": status, "units": [row],
+                                   "environment": {"remote": {
+                                       "job_id": "job-1", "worker_environment": self.worker}}})
+            (out / tag).mkdir(parents=True, exist_ok=True)
+            (out / tag / "stdout.bin").write_text("tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n")
+            fleet.save(out / tag / "unit.json", {"key": key, "result": row})
+            return json.dumps({"backend": "batch", "status": status, "units": [row],
+                               "environment": {"remote": {
+                                   "job_id": "job-2", "worker_environment": self.worker}}})
+
+        requests = fleet.load(self.batch / "requests.json")["requests"]
+        def run(cmd, **kwargs):
+            out = attach(cmd).encode()
+            return subprocess.CompletedProcess(cmd, 4 if b'"status": "error"' in out else 0,
+                                               out, b"")
+        with patch.object(subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "outside the expected grid"):
+                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][0],
+                              "job-1", units)
+            with patch.object(fleet, "NONCONVERGED", frozenset({dropped})):
+                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][0],
+                              "job-1", units)
+                self.assertFalse((self.work / dropped).exists())
+                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][1],
+                              "job-2", units)
+                self.assertTrue((self.work / kept / "ngspice.log").exists())
+                # A grid unit that errored is never accepted.
+                with self.assertRaisesRegex(ValueError, "unexpected fleet report"):
+                    fleet.collect(self.batch, requests[0], "job-1",
+                                  units | {dropped: self.units[dropped]})
+
     def test_collect_rejects_a_report_row_that_contradicts_the_worker_record(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -232,7 +298,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": dict(row, duration_s=99.0)})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             with self.assertRaisesRegex(ValueError, "mismatched completion record"):
                 fleet.main("collect", self.batch)
         self.assertFalse((self.work / self.tags[0] / "fleet.json").exists())
@@ -257,7 +323,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": result})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             fleet.collect(self.batch, names[0], "job-1", self.units)
 
     def assert_no_receipt(self):
@@ -448,7 +514,7 @@ simenv_run_deck_retried() {
                 # Use two archived draws per stage to exercise the sample report,
                 # including the original nominal CSV schema on the older side.
                 args = []
-                for name in ("fleet_batch.py", "fleet_archive.py"):
+                for name in ("fleet_batch.py", "fleet_archive.py", "nonconverged-units.txt"):
                     shutil.copyfile(BENCH / name, runner.parent / name)
                 shutil.copyfile(SIM / "lib/fleet_receipt.py", lib.parent / "fleet_receipt.py")
                 shutil.copyfile(SIM / "pdk.json", repo / "sim/pdk.json")

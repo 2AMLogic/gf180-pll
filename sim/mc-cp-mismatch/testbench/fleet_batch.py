@@ -30,6 +30,13 @@ LIB = EXP.parent / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 import fleet_receipt  # noqa: E402
+# Drawn units the campaign leaves out of its grid (testbench/nonconverged-
+# units.txt): compose never expects them, and a job report may show exactly
+# these units not passing. Anything else not passing fails the collection.
+NONCONVERGED = frozenset(
+    line.split("#", 1)[0].strip()
+    for line in (HERE / "nonconverged-units.txt").read_text().splitlines()
+    if line.split("#", 1)[0].strip())
 METRICS = {
     "dc": {f"MCDC_{v}": ["iup", "idn"] for v in ("LO", "MID", "HI")},
     "sw": {"MCSW": ["iup_ss", "idn_ss", "qup", "qdn", "wup", "wdn", "wskew"]},
@@ -213,17 +220,35 @@ def collect(batch, name, job_id, units):
     out = batch / f"attached-{job_id}"
     cmd = ["klt", "sim", str(batch / name), "--attach", job_id, "-o", str(out),
            "--format", "json"]
-    report = json.loads(subprocess.check_output(cmd))
+    # klt exits 0 / 3 / 4 for a completed job whose aggregate status is
+    # pass / fail / error and still prints the report; only a tool or
+    # transport failure leaves nothing to read. The verdict on the units the
+    # grid expects is taken below, unit by unit.
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(proc.returncode in (0, 3, 4) and proc.stdout,
+            f"{job_id}: attach failed (exit {proc.returncode}): "
+            f"{proc.stderr.decode(errors='replace')[-400:]}")
+    report = json.loads(proc.stdout)
     remote = report["environment"]["remote"]
-    require(report["status"] == "pass" and report["backend"] == "batch"
-            and remote["job_id"] == job_id, f"{job_id}: unexpected fleet report")
-    worker = remote["worker_environment"]
-    fleet_receipt.check_worker(worker, PDK, ENGINE)
     returned = {row["id"]: row for row in report["units"]}
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
+    # The grid decides what the job owed: a unit compose dropped (a recorded
+    # non-converged draw) may be absent from `units` and may not have passed,
+    # and the report's aggregate status then reads `error` over that unit
+    # alone. Every unit the grid does expect must have passed.
+    dropped = [tag for tag in tags if tag not in units]
+    require(all(tag in NONCONVERGED for tag in dropped),
+            f"{job_id}: units outside the expected grid: {dropped}")
+    require(report["backend"] == "batch" and remote["job_id"] == job_id
+            and all(returned[tag]["status"] == "pass" for tag in tags if tag in units),
+            f"{job_id}: unexpected fleet report")
+    worker = remote["worker_environment"]
+    fleet_receipt.check_worker(worker, PDK, ENGINE)
     for tag in tags:
+        if tag not in units:
+            continue
         record = load(out / tag / "unit.json")
         # The receipt digests the bytes received here, so the shared check
         # compares them with the worker's (or report's) own digest first.

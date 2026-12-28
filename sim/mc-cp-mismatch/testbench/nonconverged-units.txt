@@ -1,0 +1,12 @@
+# Draws sim/mc-cp-mismatch leaves out of its grid, one composed unit tag per
+# line (# after a tag starts a comment). A mismatch draw whose transient does
+# not converge is a recorded fact about the deck, not a sample: run_batch.sh's
+# compose drops the unit from the grid, run.sh skips the seed and states the
+# omission in the record, and fleet_batch.py accepts a job report in which
+# exactly these units did not pass. Every entry names the evidence that put it
+# here. The PDK's agauss() mismatch terms are untruncated, so a large enough
+# draw can push a device far enough that the transient stalls; at 200 draws
+# per corner this happened once in 4,200 switching draws.
+#
+# tag                                  evidence
+sw_ss_125c_2.97v_seed138               #1092: ngspice-47 "Timestep too small; time = 1.07583e-09, timestep = 6.25e-24: trouble with node vod#branch", 1.4 s into the run; identical on a c7i.4xlarge and an m6i.4xlarge worker (jobs klt-sim-37e7ee3a75af and klt-sim-af9519358f0a), so the draw, not the host
