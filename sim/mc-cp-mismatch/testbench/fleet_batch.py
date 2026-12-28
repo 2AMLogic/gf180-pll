@@ -14,6 +14,11 @@ HERE = Path(__file__).resolve().parent
 EXP = HERE.parent
 PDK = json.loads((EXP.parent / "pdk.json").read_text())
 ENGINE = "47"
+# The worker and completion rules are shared with sim/vco-tuning-range.
+LIB = EXP.parent / "lib"
+if str(LIB) not in sys.path:
+    sys.path.insert(0, str(LIB))
+import fleet_receipt  # noqa: E402
 METRICS = {
     "dc": {f"MCDC_{v}": ["iup", "idn"] for v in ("LO", "MID", "HI")},
     "sw": {"MCSW": ["iup_ss", "idn_ss", "qup", "qdn", "wup", "wdn", "wskew"]},
@@ -86,23 +91,12 @@ def execution_host(*observations):
     return ""
 
 
-def check_worker(worker):
-    pdk = worker["pdk"]
-    require(worker["capture"] == "ok" and pdk["variant"] == PDK["variant"]
-            and pdk["stamp_scope"] == "executed"
-            and ["open_pdks", PDK["open_pdks"]] in [s.split() for s in pdk["stamp_text"].splitlines()],
-            "worker PDK differs from sim/pdk.json or lacks an executed stamp")
-    require(worker["simulator"]["version_probe"] == "ok"
-            and re.search(rf"\bngspice-{ENGINE}\b", worker["simulator"]["version_banner"]),
-            f"worker simulator differs from ngspice-{ENGINE}")
-
-
 def check_unit(tag, unit, receipt, data):
     require(receipt["id"] == tag and receipt["key"] == unit["key"],
             f"{tag}: deck/DUT or simulator differs")
     require(bool(receipt["job_id"]) and receipt["stdout_sha256"] == sha(data),
             f"{tag}: missing fleet job or changed stdout")
-    check_worker(receipt["worker_environment"])
+    fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
     check_log(data, unit["stage"])
 
 
@@ -203,30 +197,18 @@ def collect(batch, name, job_id, units):
     require(report["status"] == "pass" and report["backend"] == "batch"
             and remote["job_id"] == job_id, f"{job_id}: unexpected fleet report")
     worker = remote["worker_environment"]
-    check_worker(worker)
+    fleet_receipt.check_worker(worker, PDK, ENGINE)
     returned = {row["id"]: row for row in report["units"]}
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
     for tag in tags:
         record = load(out / tag / "unit.json")
-        result, row = record["result"], returned[tag]
-        # The attached report's row can carry fields the worker's own
-        # unit.json predates (the client adds them). The reverse is not
-        # allowed: the worker must have recorded a completion, and every
-        # field it recorded must be present in the row and agree.
-        require({"id", "status", "exit_code", "deck_sha256"} <= result.keys()
-                and all(field in row and row[field] == value for field, value in result.items())
-                and result["id"] == tag and result["status"] == "pass"
-                and result["exit_code"] == 0
-                and result["deck_sha256"] == units[tag]["key"]["deck_sha256"],
-                f"{tag}: unsuccessful or mismatched completion record")
-        data = (out / tag / "stdout.bin").read_bytes()
-        # The receipt digests the bytes received here, so compare them with
-        # the worker's (or report's) own digest before that one is replaced.
-        digest = result.get("stdout_sha256", row.get("stdout_sha256"))
-        require(digest is None or digest == sha(data),
-                f"{tag}: stdout differs from the worker's digest")
+        # The receipt digests the bytes received here, so the shared check
+        # compares them with the worker's (or report's) own digest first.
+        data = fleet_receipt.check_completion(tag, record["result"], returned[tag],
+                                              units[tag]["key"]["deck_sha256"],
+                                              (out / tag / "stdout.bin").read_bytes)
         receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                    "worker_environment": worker, "stdout_sha256": sha(data)}
         # A job ID identifies a launch. Only an identity reported for the

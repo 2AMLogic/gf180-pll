@@ -424,6 +424,7 @@ simenv_run_deck_retried() {
                 args = []
                 for name in ("fleet_batch.py", "fleet_archive.py"):
                     shutil.copyfile(BENCH / name, runner.parent / name)
+                shutil.copyfile(SIM / "lib/fleet_receipt.py", lib.parent / "fleet_receipt.py")
                 shutil.copyfile(SIM / "pdk.json", repo / "sim/pdk.json")
                 corners = runner.parent.parent / "corners"
                 corners.mkdir()
