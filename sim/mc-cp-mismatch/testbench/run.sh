@@ -1426,6 +1426,7 @@ if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
   flock 9
   # Replay the same frozen DUTs that compose hashed into each unit key.
   # Publishing verifies both DUTs against the measured units and snapshots.
+  DUT_DFF="${WORK}/dut_dff.spice"
   for dut in "${NETLIST}" "${DUT_DFF}"; do
     [ -f "${dut}" ] || { echo "ERROR: missing composed DUT: ${dut}" >&2; exit 1; }
   done
