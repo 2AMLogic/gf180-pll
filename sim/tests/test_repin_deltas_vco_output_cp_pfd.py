@@ -528,9 +528,74 @@ class TheVcoTuningRangeIncrementRequalifiesTwoBenches(unittest.TestCase):
         self.assertIn("504 graded rows on the tuning", text)
         self.assertIn("288 on the supply bench", text)
         self.assertIn(self.FLIP_ISSUE, text)
-        self.assertIn(
-            "six band-select-mirror Monte Carlo / negative-control records",
-            text)
+        # The Monte Carlo family was this increment's stated remainder; the
+        # 2026-12-28 increment re-qualified three of its six records.
+        self.assertIn("partly re-qualified here (2026-12-28, on fleet receipts)",
+                      text)
+
+
+class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
+    """The `vco-tuning-range` band-select mirror Monte Carlo family
+    (2026-12-28) re-qualifies on batch-fleet receipts through the deck-list
+    transport. These records carry statistics over Monte Carlo draws, so
+    `record_delta.py` grades zero rows by design and the document's
+    campaign-form tables are the comparison; what is asserted here is the
+    record-level provenance, the supersession edges, the verdicts, and that
+    the document names the records still owed rather than implying the
+    family is closed."""
+
+    SLUG = "vco-tuning-range"
+    #: (predecessor, successor, expected Result verdict fragment)
+    PAIRS = (
+        ("20260927-214737-546a397", "20261228-015130-7926b7d", "Result -- PASS"),
+        ("20260817-143524-0e9cfc9", "20261228-015245-ff9e7d6", "| **OVER** | 25 |"),
+        ("20260923-084925-1655e11", "20261228-021800-5819c33", "| **under** | 100 |"),
+    )
+
+    def _record_text(self, rid):
+        return (SIM_DIR / self.SLUG / "records" / f"{rid}.md").read_text(encoding="utf-8")
+
+    def test_record_delta_grades_zero_rows_on_every_pair(self):
+        for old_id, new_id, _ in self.PAIRS:
+            with self.subTest(pair=f"{old_id} -> {new_id}"):
+                lines, _ = record_delta.compare(
+                    SIM_DIR / self.SLUG / "records" / f"{old_id}.md",
+                    SIM_DIR / self.SLUG / "records" / f"{new_id}.md")
+                self.assertFalse([ln for ln in lines if ln.startswith("| `")])
+
+    def test_each_new_record_is_clean_f6eeac7_batch_ngspice_47(self):
+        for _, new_id, _ in self.PAIRS:
+            with self.subTest(record=new_id):
+                text = self._record_text(new_id)
+                self.assertIn("open_pdks `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`", text)
+                self.assertIn("(clean tree)", text)
+                self.assertNotIn("DIRTY tree", text)
+                self.assertIn("Execution backend: `batch` (klt deck list)", text)
+                self.assertIn("Simulator: ngspice-47", text)
+                self.assertIn("manifests/artifacts/vco-tuning-range-%s.manifest.json" % new_id, text)
+                self.assertTrue((SIM_DIR.parent / "manifests" / "artifacts" /
+                                 f"vco-tuning-range-{new_id}.manifest.json").exists())
+
+    def test_each_new_record_supersedes_its_own_predecessor_with_its_verdict(self):
+        for old_id, new_id, verdict in self.PAIRS:
+            with self.subTest(record=new_id):
+                text = self._record_text(new_id)
+                self.assertIn(f"**Supersedes**: {old_id}", text)
+                self.assertIn(verdict, text)
+                self.assertIn(verdict, self._record_text(old_id))
+
+    def test_every_predecessor_ran_ngspice_46(self):
+        for old_id, _, _ in self.PAIRS:
+            with self.subTest(record=old_id):
+                self.assertIn("Simulator: ngspice-46", self._record_text(old_id))
+
+    def test_document_states_the_family_and_what_is_still_owed(self):
+        text = _doc_text()
+        self.assertIn("### Band-select mirror Monte Carlo family (2026-12-28)", text)
+        for _, new_id, _ in self.PAIRS:
+            self.assertIn(new_id, text)
+        self.assertIn('reports "0 graded rows" on every pair in this', text)
+        self.assertIn("deck-list", text)
 
 
 if __name__ == "__main__":
