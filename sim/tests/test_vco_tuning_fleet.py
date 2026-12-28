@@ -547,6 +547,9 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         self.assertIn("**Result**: 11 PASS / 0 FAIL over 11 points", text)
         self.assertIn(f"records/{self.CONTROL}.md", text)
         self.assertIn("**No prior record is superseded**", text)
+        # On the common-mode draws every tail is its systematic ratio, so
+        # the deterministic prediction is also the lowest one.
+        self.assertIn("**Mismatch did NOT move the binding point.**", text)
         evidence, = (self.exp / "work/evidence").iterdir()
         self.assertIn("# simulator: ngspice-47", (evidence / "per_point.csv").read_text())
         # Under replay the logs are not copied: they are members of the
@@ -568,6 +571,44 @@ printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \
         self.assertNotIn("No prior record is superseded", text)
         self.assertNotIn("supersedes by CITATION only", text)
         self.assertIn("agent-builder (issue #826)", text)
+
+    def redraw(self, point, ratios):
+        """Give one point's draws these per-draw ratios (band B unmoved)."""
+        batch = self.exp / "work/pairgrid/batch"
+        grid = run([str(self.exp / "testbench/run_band_pair_worst_corner.sh"), "--grid"],
+                   env=self.env).stdout
+        nb = {row.split()[0]: float(row.split()[6]) for row in grid.splitlines()
+              if row.startswith(("typical_", "ff_", "fs_", "sf_", "ss_"))}[point]
+        for tag, ratio in zip(sorted(batch.parent.glob(f"pair_{point}_seed*")), ratios):
+            fa, fb = nb * ratio, nb
+            data = (f"MCVCOPAIR_A tp=1.00000E-07 f={fa:.6E} i=1.000000E-04\n"
+                    f"MCVCOPAIR_B tp=1.00000E-07 f={fb:.6E} i=1.000000E-04\n").encode()
+            (tag / "ngspice.log").write_bytes(data)
+            receipt = fleet.load(tag / "fleet.json")
+            receipt["stdout_sha256"] = fleet.sha(data)
+            fleet.save(tag / "fleet.json", receipt)
+
+    def record_text(self):
+        record, = [p for p in (self.exp / "records").glob("*.md") if p.stem != self.CONTROL]
+        return record.read_text()
+
+    def test_a_binding_point_decided_by_less_than_one_standard_error_is_a_tie(self):
+        # ss is the deterministic prediction and, on the common-mode draws, the
+        # lowest tail. Lift its ratio mean so that sf reads lower by 0.0005 --
+        # under one standard error (0.000707 at n = 2) of ss's ratio mean.
+        self.redraw("ss_125c_3.63v_b3b4", [1.27157 + 0.000707, 1.27157 - 0.000707])
+        self.assertEqual(self.replay().returncode, 0)
+        text = self.record_text()
+        self.assertIn("`sf_125c_3.63v_b3b4` **(binding)**", text)
+        self.assertIn("**The lowest tail is a TIE within sampling noise.**", text)
+        self.assertIn("less than one standard error (0.000707", text)
+        self.assertNotIn("Mismatch MOVED the binding point", text)
+
+    def test_a_binding_point_moved_by_more_than_one_standard_error_is_reported(self):
+        self.redraw("ss_125c_3.63v_b3b4", [1.27157 + 0.000707, 1.27157 - 0.000707])
+        self.redraw("sf_125c_3.63v_b3b4", [1.26807 - 0.02, 1.26807 - 0.02])
+        self.assertEqual(self.replay().returncode, 0)
+        self.assertIn("**Mismatch MOVED the binding point, and this is the finding.**", self.record_text())
 
 
 if __name__ == "__main__":

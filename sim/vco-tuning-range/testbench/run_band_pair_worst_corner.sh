@@ -741,6 +741,15 @@ BIND_VERDICT=$(ppcol "${BIND_PID}" 24)
 # grid exists to answer.
 SYS_BIND_PID="$(point_id ss 125 3.63 3)"
 SYS_BIND_R_LO=$(ppcol "${SYS_BIND_PID}" 15)
+SYS_BIND_SE=$(ppcol "${SYS_BIND_PID}" 16)
+# Empty unless the lowest tail and the deterministic prediction sit on
+# DIFFERENT points closer than one standard error of the ratio's mean; see
+# the ORDER_NOTE tie branch below.
+TIE_GAP=""
+if [ "${BIND_PID}" != "${SYS_BIND_PID}" ]; then
+  TIE_GAP=$(awk -v a="${BIND_R_LO}" -v b="${SYS_BIND_R_LO}" -v se="${SYS_BIND_SE}" \
+    'BEGIN{ d = a - b; if (d < 0) d = -d; if (d < se) printf "%.4g", d }')
+fi
 
 FAIL_COUNT=$(simenv_datarows "${PER_POINT}" | awk -F, '$24=="FAIL"' | wc -l | tr -d ' ')
 PASS_COUNT=$(simenv_datarows "${PER_POINT}" | awk -F, '$24=="PASS"' | wc -l | tr -d ' ')
@@ -810,6 +819,21 @@ if [ "${BIND_PID}" = "${SYS_BIND_PID}" ]; then
   MEASUREMENT over ${#GRID[@]} points rather than the assumption the
   single-point version of this campaign rested on, and it is the specific thing
   #622 said had never been checked."
+elif [ -n "${TIE_GAP}" ]; then
+  # The lowest tail and the deterministic prediction sit on different points
+  # closer than one standard error of the ratio's mean -- a conservative
+  # yardstick, since the tail's own uncertainty also carries 3x the standard
+  # deviation's. Which of the two reads lower is then this sample's coin toss,
+  # and a record that said "moved" would be asserting an ordering its own
+  # table does not establish.
+  ORDER_NOTE="**The lowest tail is a TIE within sampling noise.** The grid's
+  lowest 3-sigma tail reads at \`${BIND_PID}\` (${BIND_R_LO}), with the point
+  the systematic sweep's \`band_overlap.csv\` names as deterministically
+  thinnest, \`${SYS_BIND_PID}\`, at ${SYS_BIND_R_LO}: the two differ by
+  ${TIE_GAP}, less than one standard error (${SYS_BIND_SE}) of the ratio's mean
+  at that point, so this sample does not separate them. Whether mismatch
+  reorders the deterministic ordering is NOT resolved between these two points;
+  they bind jointly, and a record naming one of them alone names a coin toss."
 else
   ORDER_NOTE="**Mismatch MOVED the binding point, and this is the finding.** The
   grid's lowest 3-sigma tail is at \`${BIND_PID}\` (${BIND_R_LO}), NOT at
