@@ -415,17 +415,21 @@ N_DFF="${N_DFF:-20}"
 
 # --- Draws left out of the grid ---------------------------------------------
 #
-# A mismatch draw whose transient does not converge is a recorded fact about
-# the deck, not a sample: the PDK's agauss() mismatch terms are untruncated,
-# so a large enough draw can stall the transient. nonconverged-units.txt
-# (beside this script) names every such unit by its composed tag with the
-# evidence that put it there. run_batch.sh's compose drops those units from
-# the grid; the loops below skip the seed; the record states the omission and
-# the per-corner n it leaves. Nothing else may be skipped: a seed absent from
-# the file and from the CSVs still fails the row-count assertions below.
+# A mismatch draw whose transient does not converge is an errored draw, not a
+# sample: the PDK's agauss() mismatch terms are untruncated, so a large enough
+# draw can stall the transient. nonconverged-units.txt (beside this script)
+# names the units ALLOWED to end that way. The fleet transport still runs
+# them; only one whose collected attempt errored (${WORK}/<tag>/errored.json)
+# is left out of the reduction, and it is written to mc_cp_errored.csv so the
+# record and the yield evidence count it. A local run skips nothing. A seed
+# absent from both CSVs still fails the row-count assertions below.
 NONCONVERGED="${HERE}/nonconverged-units.txt"
 nonconverged_tags() {
-  { [ -s "${NONCONVERGED}" ] && awk '{ sub(/#.*/, ""); if ($1) print $1 }' "${NONCONVERGED}"; true; }
+  local tag
+  [ "${SIM_FLEET_REPLAY:-0}" = 1 ] && [ -s "${NONCONVERGED}" ] || return 0
+  awk '{ sub(/#.*/, ""); if ($1) print $1 }' "${NONCONVERGED}" | while read -r tag; do
+    if [ -f "${WORK}/${tag}/errored.json" ]; then echo "${tag}"; fi
+  done
 }
 # excluded_seeds <stage> <corner-tag> -> the seed numbers of this (stage,
 # corner) the file leaves out (a pfd seed stands for its three dphi units).
@@ -1748,6 +1752,12 @@ OUT_SW="${CORNERSDIR}/mc_cp_switch.csv"
 OUT_PFD="${CORNERSDIR}/mc_pfd_cp.csv"
 OUT_DFF="${CORNERSDIR}/mc_dff_ctq.csv"
 {
+  simenv_provenance "mc-cp-mismatch (errored draws)" "${RID}" "design/pfd_cp.sch (xschem export)" \
+    "${NUM_CORNERS} corners, draws whose transient did not converge" "${SWITCHES_NOTE}"
+  echo "corner,seed,stage"
+  excluded_list | awk '{ printf "%s,%d,%s\n", $2, $3, $1 }'
+} >"${CORNERSDIR}/mc_cp_errored.csv"
+{
   simenv_provenance "mc-cp-mismatch (dc)" "${RID}" "design/cp.sch (xschem export)" \
     "${NUM_CORNERS} corners x N=${N_DC} mismatch samples/corner" "${SWITCHES_NOTE}"
   echo "${DC_HEADER}"; cat "${WORK}/dc_all.csv"
@@ -1852,13 +1862,12 @@ while read -r __stage __ctag __seed; do
 done < <(excluded_list)
 if [ -n "${EXCLUDED_LIST}" ]; then
   EXCLUDED_LIST="${EXCLUDED_LIST%, }"
-  EXCLUDED_MD="  **Draws left out.** \`sim/mc-cp-mismatch/testbench/nonconverged-units.txt\`
-  names, with the evidence, every mismatch draw this campaign does not
-  reduce: its transient does not converge, which is a property of the draw
-  on this deck rather than a sample of the term. Affected (stage, corner)
-  and the draws it still holds: ${EXCLUDED_LIST}. The grid omits them, so
-  the archive holds no log for them and the row-count assertions above
-  subtract them; no other draw is skipped.
+  EXCLUDED_MD="  **Errored draws.** These draws were run and their transient did not
+  converge (attempts allowed by
+  \`sim/mc-cp-mismatch/testbench/nonconverged-units.txt\`). They carry no
+  value: \`mc_cp_errored.csv\` lists them, the archive holds each failed
+  attempt's log and receipt, and the yield evidence counts them as errored.
+  Affected (stage, corner) and the usable draws: ${EXCLUDED_LIST}.
 "
 fi
 SAMPLE_COMPARISON_MD=$(sample_comparison)

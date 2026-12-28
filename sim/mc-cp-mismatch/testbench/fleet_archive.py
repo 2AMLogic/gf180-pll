@@ -13,7 +13,8 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from fleet_batch import EXP, cached, execution_host, expected_units, load, require, sha
+from fleet_batch import (EXP, cached, execution_host, expected_units, load, require, sha,
+                         split_groups)
 
 WORK = EXP / "work"
 REPO = EXP.parents[1]
@@ -27,6 +28,8 @@ def record_tags(directory, samples):
     tags = set()
     files = dict(SAMPLES) if samples else {}
     files["control"] = "negative_control.csv"
+    if samples and (directory / "mc_cp_errored.csv").exists():
+        files["errored"] = "mc_cp_errored.csv"
     for stage, name in files.items():
         with (directory / name).open() as stream:
             for row in csv.DictReader(line for line in stream if not line.startswith("#")):
@@ -34,8 +37,9 @@ def record_tags(directory, samples):
                 if stage == "control":
                     tags.add(f"ctl_{row['stage']}_{corner}_{row['run']}")
                 else:
-                    base = f"{stage}_{corner}_seed{int(row['seed']):03}"
-                    suffixes = ("_dm1n", "_d0", "_d1n") if stage == "pfd" else ("",)
+                    kind = row["stage"] if stage == "errored" else stage
+                    base = f"{kind}_{corner}_seed{int(row['seed']):03}"
+                    suffixes = ("_dm1n", "_d0", "_d1n") if kind == "pfd" else ("",)
                     tags.update(base + suffix for suffix in suffixes)
     require(all(re.fullmatch(r"[\w.\-]+", tag) for tag in tags), "invalid unit ID")
     return tags, files.values()
@@ -66,6 +70,8 @@ def members(directory, grid, rid):
         if archived.exists():
             require(archived.read_bytes() == log, f"{rid}: {tag} differs from recorded output")
         yield f"{tag}.log", log
+    split = split_groups(receipts)
+    require(not split, f"{rid}: PFD seeds split across jobs: {split[:5]}")
     for name in sorted(csvs):
         yield name, (directory / name).read_bytes()
     yield "fleet.json", json.dumps({"jobs": workers, "units": receipts}, sort_keys=True).encode()

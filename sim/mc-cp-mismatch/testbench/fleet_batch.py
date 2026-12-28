@@ -30,9 +30,10 @@ LIB = EXP.parent / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 import fleet_receipt  # noqa: E402
-# Drawn units the campaign leaves out of its grid (testbench/nonconverged-
-# units.txt): compose never expects them, and a job report may show exactly
-# these units not passing. Anything else not passing fails the collection.
+# Units allowed to END in a solver error (testbench/nonconverged-units.txt).
+# They are composed and run like any other; only these may be collected as
+# errored attempts. Anything else not passing fails the collection.
+SOLVER_ERROR = "Timestep too small"
 NONCONVERGED = frozenset(
     line.split("#", 1)[0].strip()
     for line in (HERE / "nonconverged-units.txt").read_text().splitlines()
@@ -121,8 +122,37 @@ def check_unit(tag, unit, receipt, data):
     check_log(data, unit["stage"])
 
 
+def group_of(tag):
+    """Units that must execute on one worker: a PFD seed's three dphi decks."""
+    match = re.fullmatch(r"(pfd_.+_seed\d+)_(?:dm1n|d0|d1n)", tag)
+    return match[1] if match else tag
+
+
+def grouped(tags):
+    groups = {}
+    for tag in tags:
+        groups.setdefault(group_of(tag), []).append(tag)
+    return groups
+
+
+def split_groups(receipts):
+    """Groups whose receipts name more than one fleet job. One job is one
+    worker, the only common execution host the receipts establish."""
+    return [name for name, tags in grouped(receipts).items()
+            if len({receipts[tag]["job_id"] for tag in tags}) > 1]
+
+
 def cached(work, tag, unit):
     directory = work / tag
+    if tag in NONCONVERGED and (directory / "errored.json").exists():
+        receipt = load(directory / "errored.json")
+        data = (directory / "ngspice.log").read_bytes()
+        require(receipt["id"] == tag and receipt["key"] == unit["key"]
+                and receipt["status"] == "error" and bool(receipt["job_id"])
+                and receipt["stdout_sha256"] == sha(data),
+                f"{tag}: errored attempt differs from the grid")
+        fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
+        return receipt
     receipt = load(directory / "fleet.json")
     check_unit(tag, unit, receipt, (directory / "ngspice.log").read_bytes())
     return receipt
@@ -140,12 +170,17 @@ def compose(batch, units, jobs):
     # launch changes the request names, and an unledgered receipt is then lost.
     for path in sorted(batch.glob("request-*.json")):
         accepted_job(batch, path.name, jobs)
-    pending = {}
+    receipts = {}
     for tag, unit in units.items():
         try:
-            cached(work, tag, unit)
+            receipts[tag] = cached(work, tag, unit)
         except (OSError, ValueError, KeyError, TypeError):
-            pending[tag] = unit
+            pass
+    groups = grouped(units)
+    split = set(split_groups(receipts))
+    pending = {tag: units[tag] for name, tags in groups.items()
+               if name in split or any(tag not in receipts for tag in tags)
+               for tag in tags}
     count = len(pending)
     active = []
     # Re-attach an accepted, partially collected request after interruption.
@@ -153,6 +188,7 @@ def compose(batch, units, jobs):
         request = load(batch / name)
         tags = [d["id"] for d in request["decks"]]
         if (all(tag in units for tag in tags) and any(tag in pending for tag in tags)
+                and all(set(groups[group_of(tag)]) <= set(tags) for tag in tags)
                 and request_name(request, units) == name):
             active.append(name)
             for tag in tags:
@@ -162,9 +198,22 @@ def compose(batch, units, jobs):
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
     # Slices keep the corner's stage order (dc, sw, pfd, dff), so a slice's
-    # cost is bounded by the cap, not by where the stage boundaries fall.
-    slices = [decks[start:start + UNITS_PER_JOB]
-              for decks in by_corner.values() for start in range(0, len(decks), UNITS_PER_JOB)]
+    # cost is bounded by the cap, not by where the stage boundaries fall. A
+    # group is never cut: a slice closes early rather than split a PFD seed.
+    # FLEET_PACK_CORNERS=1 lets a small re-run share jobs across corners.
+    if os.environ.get("FLEET_PACK_CORNERS") == "1":
+        by_corner = {"": [deck for decks in by_corner.values() for deck in decks]}
+    slices = []
+    for decks in by_corner.values():
+        by_id = {deck["id"]: deck for deck in decks}
+        current = []
+        for tags in grouped(by_id).values():
+            if current and len(current) + len(tags) > UNITS_PER_JOB:
+                slices.append(current)
+                current = []
+            current.extend(by_id[tag] for tag in tags)
+        if current:
+            slices.append(current)
     for decks in slices:
         # One thread per unit, as the predecessor records ran under run.sh's
         # OMP pin. The pin is the in-deck `num_threads` write_unit_deck emits:
@@ -234,22 +283,34 @@ def collect(batch, name, job_id, units):
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
-    # The grid decides what the job owed: a unit compose dropped (a recorded
-    # non-converged draw) may be absent from `units` and may not have passed,
-    # and the report's aggregate status then reads `error` over that unit
-    # alone. Every unit the grid does expect must have passed.
-    dropped = [tag for tag in tags if tag not in units]
-    require(all(tag in NONCONVERGED for tag in dropped),
-            f"{job_id}: units outside the expected grid: {dropped}")
-    require(report["backend"] == "batch" and remote["job_id"] == job_id
-            and all(returned[tag]["status"] == "pass" for tag in tags if tag in units),
-            f"{job_id}: unexpected fleet report")
+    require(all(tag in units for tag in tags),
+            f"{job_id}: units outside the expected grid")
+    failed = [tag for tag in tags if returned[tag]["status"] != "pass"]
+    unexplained = [tag for tag in failed
+                   if tag not in NONCONVERGED or returned[tag]["status"] != "error"]
+    require(report["backend"] == "batch" and remote["job_id"] == job_id and not unexplained,
+            f"{job_id}: unexpected fleet report: {unexplained[:5]}")
+    require(report["status"] == ("error" if failed else "pass"),
+            f"{job_id}: job status {report['status']!r} is not explained by its units")
     worker = remote["worker_environment"]
     fleet_receipt.check_worker(worker, PDK, ENGINE)
     for tag in tags:
-        if tag not in units:
-            continue
         record = load(out / tag / "unit.json")
+        directory = batch.parent.parent / tag
+        if tag in failed:
+            data = (out / tag / "stdout.bin").read_bytes()
+            evidence = data.decode(errors="replace") + json.dumps([returned[tag], record])
+            require(SOLVER_ERROR in evidence, f"{tag}: error is not a solver non-convergence")
+            require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
+            reason = re.search(rf"{SOLVER_ERROR}[^\n\\\"]*", evidence)[0]
+            directory.mkdir(exist_ok=True)
+            (directory / "fleet.json").unlink(missing_ok=True)
+            (directory / "ngspice.log").write_bytes(data)
+            save(directory / "errored.json",
+                 {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
+                  "worker_environment": worker, "stdout_sha256": sha(data),
+                  "status": "error", "reason": reason})
+            continue
         # The receipt digests the bytes received here, so the shared check
         # compares them with the worker's (or report's) own digest first.
         data = fleet_receipt.check_completion(tag, record["result"], returned[tag],
@@ -263,8 +324,8 @@ def collect(batch, name, job_id, units):
         if host:
             receipt["execution_host"] = host
         check_unit(tag, units[tag], receipt, data)
-        directory = batch.parent.parent / tag
         directory.mkdir(exist_ok=True)
+        (directory / "errored.json").unlink(missing_ok=True)
         tmp = directory / "ngspice.log.tmp"
         tmp.write_bytes(data)
         tmp.replace(directory / "ngspice.log")
@@ -282,8 +343,9 @@ def main(action, batch):
     require(plan["expected_sha256"] == sha((batch / "units.tsv").read_bytes()),
             "expected grid changed; compose first")
     if action == "verify":
-        for tag, unit in units.items():
-            cached(batch.parent.parent, tag, unit)
+        split = split_groups({tag: cached(batch.parent.parent, tag, unit)
+                              for tag, unit in units.items()})
+        require(not split, f"PFD seeds split across jobs: {split[:5]}")
         print(f"verified all {len(units)} expected units")
     elif action == "simulator":
         tag = next(iter(units))

@@ -226,62 +226,110 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deck/DUT"):
             fleet.cached(self.work, self.tags[1], fleet.expected_units(self.batch)[self.tags[1]])
 
-    def test_collect_keeps_a_job_whose_only_failed_unit_is_a_recorded_draw(self):
-        # The composer dropped one unit from the grid (nonconverged-units.txt)
-        # and its job report shows that unit errored and the rest passed.
-        # The job's goods are collected; the same report without the record,
-        # or with a grid unit errored, is refused.
-        fleet.main("compose", self.batch)
-        ff, ss = (fleet.load(self.batch / n)["decks"][0]["id"]
-                  for n in fleet.load(self.batch / "requests.json")["requests"])
-        self.assertEqual((ff, ss), tuple(self.tags))
-        dropped, kept = self.tags
+    def one_job(self, statuses, job_status, log=b""):
+        """Collect one two-unit request whose units end in `statuses`."""
         table = self.batch / "units.tsv"
-        table.write_text("".join(l for l in table.read_text().splitlines(True)
-                                 if not l.startswith(dropped)))
-        units = fleet.expected_units(self.batch)
-        self.assertNotIn(dropped, units)
+        table.write_text(table.read_text().replace("\tss\t", "\tff\t"))
+        self.units = fleet.expected_units(self.batch)
+        fleet.main("compose", self.batch)
+        name, = fleet.load(self.batch / "requests.json")["requests"]
 
         def attach(cmd):
             out = Path(cmd[cmd.index("-o") + 1])
-            tag = fleet.load(Path(cmd[2]))["decks"][0]["id"]
-            key = self.units[tag]["key"]
-            row = {"id": tag, "deck_sha256": key["deck_sha256"], "status": "pass", "exit_code": 0}
-            status = "pass"
-            if tag == dropped:
-                row = dict(row, status="error", exit_code=1)
-                status = "error"
-                out.mkdir(parents=True, exist_ok=True)
-                return json.dumps({"backend": "batch", "status": status, "units": [row],
-                                   "environment": {"remote": {
-                                       "job_id": "job-1", "worker_environment": self.worker}}})
-            (out / tag).mkdir(parents=True, exist_ok=True)
-            (out / tag / "stdout.bin").write_text("tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n")
-            fleet.save(out / tag / "unit.json", {"key": key, "result": row})
-            return json.dumps({"backend": "batch", "status": status, "units": [row],
+            rows = []
+            for tag, status in zip(self.tags, statuses):
+                key = self.units[tag]["key"]
+                row = {"id": tag, "deck_sha256": key["deck_sha256"], "status": status,
+                       "exit_code": 0 if status == "pass" else 1}
+                (out / tag).mkdir(parents=True, exist_ok=True)
+                (out / tag / "stdout.bin").write_bytes(
+                    b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n" if status == "pass" else log)
+                fleet.save(out / tag / "unit.json", {"key": key, "result": row})
+                rows.append(row)
+            return json.dumps({"backend": "batch", "status": job_status, "units": rows,
                                "environment": {"remote": {
-                                   "job_id": "job-2", "worker_environment": self.worker}}})
+                                   "job_id": "job-1", "worker_environment": self.worker}}})
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
+            fleet.collect(self.batch, name, "job-1", self.units)
 
-        requests = fleet.load(self.batch / "requests.json")["requests"]
-        def run(cmd, **kwargs):
-            out = attach(cmd).encode()
-            return subprocess.CompletedProcess(cmd, 4 if b'"status": "error"' in out else 0,
-                                               out, b"")
-        with patch.object(subprocess, "run", side_effect=run):
-            with self.assertRaisesRegex(ValueError, "outside the expected grid"):
-                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][0],
-                              "job-1", units)
-            with patch.object(fleet, "NONCONVERGED", frozenset({dropped})):
-                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][0],
-                              "job-1", units)
-                self.assertFalse((self.work / dropped).exists())
-                fleet.collect(self.batch, fleet.load(self.batch / "requests.json")["requests"][1],
-                              "job-2", units)
-                self.assertTrue((self.work / kept / "ngspice.log").exists())
-                # A grid unit that errored is never accepted.
-                with self.assertRaisesRegex(ValueError, "unexpected fleet report"):
-                    fleet.collect(self.batch, requests[0], "job-1",
-                                  units | {dropped: self.units[dropped]})
+    def test_collect_records_a_listed_draw_as_an_errored_attempt(self):
+        bad, good = self.tags
+        stall = b"Timestep too small; time = 1e-09: trouble with node vod#branch\n"
+        with patch.object(fleet, "NONCONVERGED", frozenset({bad})):
+            self.one_job(["error", "pass"], "error", stall)
+            self.assertFalse((self.work / bad / "fleet.json").exists())
+            receipt = fleet.load(self.work / bad / "errored.json")
+            self.assertEqual((receipt["job_id"], receipt["status"]), ("job-1", "error"))
+            self.assertIn("vod#branch", receipt["reason"])
+            self.assertEqual((self.work / bad / "ngspice.log").read_bytes(), stall)
+            # The attempt counts as made; a changed deck tries the draw again.
+            fleet.main("compose", self.batch)
+            self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [])
+            (self.batch / "decks" / f"{bad}.spice").write_text("* changed deck")
+            fleet.main("compose", self.batch)
+            name, = fleet.load(self.batch / "requests.json")["requests"]
+            self.assertEqual([d["id"] for d in fleet.load(self.batch / name)["decks"]], [bad])
+
+    def test_compose_runs_a_listed_draw_that_has_no_attempt(self):
+        with patch.object(fleet, "NONCONVERGED", frozenset(self.tags)):
+            fleet.main("compose", self.batch)
+        self.assertEqual(len(fleet.load(self.batch / "requests.json")["requests"]), 2)
+
+    def test_collect_refuses_every_unexplained_job_error(self):
+        stall = b"Timestep too small\n"
+        cases = [("aggregate error, all units pass", ["pass", "pass"], "error", b"", "not explained"),
+                 ("unlisted unit errored", ["pass", "error"], "error", stall, "unexpected fleet report"),
+                 ("listed unit, no solver evidence", ["error", "pass"], "error", b"killed",
+                  "not a solver non-convergence")]
+        for label, statuses, job_status, log, message in cases:
+            with self.subTest(label), patch.object(fleet, "NONCONVERGED", frozenset(self.tags[:1])):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.one_job(statuses, job_status, log)
+                self.assertFalse((self.work / self.tags[0] / "errored.json").exists())
+
+    def pfd_grid(self, seeds):
+        tags = [f"pfd_ff_seed{s:03d}_{d}" for s in seeds for d in ("dm1n", "d0", "d1n")]
+        (self.batch / "units.tsv").write_text(
+            "".join(f"{t}\tpfd\tff\t1800\ttb_mc_pfd_cp.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_pfd_cp.sp", decks / "tb_mc_pfd_cp.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        return tags, fleet.expected_units(self.batch)
+
+    def requested(self):
+        return [[d["id"] for d in fleet.load(self.batch / n)["decks"]]
+                for n in fleet.load(self.batch / "requests.json")["requests"]]
+
+    def test_a_pfd_seed_is_never_split_across_jobs(self):
+        tags, units = self.pfd_grid((1, 2))
+        for cap in (1, 4, 5):
+            with self.subTest(cap=cap), patch.object(fleet, "UNITS_PER_JOB", cap):
+                fleet.main("compose", self.batch)
+                self.assertEqual(self.requested(), [tags[:3], tags[3:]])
+
+        def cache(tag, job):
+            data = b"MCPFD qnet = 1e-15\n"
+            (self.work / tag).mkdir(exist_ok=True)
+            (self.work / tag / "ngspice.log").write_bytes(data)
+            fleet.save(self.work / tag / "fleet.json", {
+                "id": tag, "job_id": job, "key": units[tag]["key"],
+                "worker_environment": self.worker, "stdout_sha256": fleet.sha(data)})
+        # Seed 1 straddles two jobs; seed 2 lost one leg. Both rerun whole,
+        # and the ledgered request that split seed 1 is not re-attached.
+        for tag, job in zip(tags, ["a", "b", "b", "b", "b"]):
+            cache(tag, job)
+        fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags])
+        with self.assertRaises((ValueError, OSError)):
+            fleet.main("verify", self.batch)
+        cache(tags[5], "b")
+        with self.assertRaisesRegex(ValueError, "split across jobs"):
+            fleet.main("verify", self.batch)
+        cache(tags[0], "b")
+        fleet.main("verify", self.batch)
 
     def test_collect_rejects_a_report_row_that_contradicts_the_worker_record(self):
         fleet.main("compose", self.batch)
