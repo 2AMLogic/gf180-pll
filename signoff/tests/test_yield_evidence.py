@@ -34,6 +34,7 @@ perturbed record and asserts the committed **envelope** changes too.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import re
@@ -50,7 +51,7 @@ REPO_ROOT = SIGNOFF_DIR.parents[0]
 YIELD_DIR = SIGNOFF_DIR / "yield"
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
-MC_RECORD_CSV = "sim/mc-cp-mismatch/corners/20261228-123958-9780310/mc_cp_dc.csv"
+MC_RECORD_CSV = "sim/mc-cp-mismatch/corners/20261228-154956-c3a6435/mc_cp_dc.csv"
 TERM1_CSV = YIELD_DIR / "csv" / "mc-cp-term1-worst-window.csv"
 #: design/README.md's committed worst-corner term-1 figure (signed
 #: |mean| + 3sigma at sf/-40C/3.63V), quoted to 4 decimals there.
@@ -214,6 +215,19 @@ class SampleSizeTestCase(unittest.TestCase):
     own bar (#1092): at the default CI half-width, 21 corners x n >= 183
     per measurement, so no envelope grades `insufficient`."""
 
+    def test_failed_switching_seed_is_retained_in_the_yield_denominator(self):
+        source = (REPO_ROOT / MC_RECORD_CSV).with_name("mc_cp_errored.csv")
+        with source.open() as stream:
+            attempts = list(csv.DictReader(line for line in stream if not line.startswith("#")))
+        self.assertEqual(attempts, [{"corner": "ss_125c_2.97v", "seed": "138", "stage": "sw"}])
+        with (YIELD_DIR / "csv/mc-cp-term2a-wskew.csv").open() as stream:
+            missing = [(row["corner"], row["seed"]) for row in csv.DictReader(stream) if not row["wskew_s"]]
+        self.assertEqual(missing, [(attempts[0]["corner"], attempts[0]["seed"])])
+        report = json.loads((YIELD_DIR / "reports/term2a.json").read_text())
+        corner, = [m for m in report["measurements"] if m["name"] == attempts[0]["corner"]]
+        self.assertEqual((corner["n"], corner["errored"]), (199, 1))
+        self.assertTrue(any("conditional on the 199" in warning for warning in corner["warnings"]))
+
     def test_every_budget_term_measurement_is_sufficiently_sampled(self):
         for name in ("term1", "term2a", "term3", "term4"):
             report = json.loads(
@@ -225,6 +239,7 @@ class SampleSizeTestCase(unittest.TestCase):
                 where = f"{name}/{measurement['name']}"
                 size = measurement["sample_size"]
                 self.assertEqual(size["verdict"], "sufficient", f"{where}: {size}")
+                self.assertEqual(measurement["n"] + measurement["errored"], DRAWS_PER_CORNER, where)
                 self.assertGreaterEqual(measurement["n"], 183, where)
                 # A draw that failed its bound widens the interval; the
                 # count must then still meet what the report itself asks.
@@ -286,7 +301,7 @@ class NegativeControlTestCase(unittest.TestCase):
         corner, seed, vctrl, iup, idn, _mism = lines[target].split(",")
         lines[target] = ",".join([corner, seed, vctrl, iup, idn, "99.0"])
         (mc_dir / "mc_cp_dc.csv").write_text("\n".join(lines) + "\n")
-        for sibling in ("mc_cp_switch.csv", "mc_pfd_cp.csv"):
+        for sibling in ("mc_cp_switch.csv", "mc_pfd_cp.csv", "mc_cp_errored.csv"):
             shutil.copy(
                 (REPO_ROOT / MC_RECORD_CSV).parent / sibling,
                 mc_dir / sibling)

@@ -800,17 +800,17 @@ Notes on how to read this table:
     term 3 uses 27.8 % of its ±20 fC — and what does move is `spec/pll.md`'s
     derived spur rows, in the next bullet.
   - **The per-corner draw count rose to 200, and the figures held (#1092).**
-    `sim/mc-cp-mismatch/records/20261228-123958-9780310.md` re-measures the
-    campaign at the same 21 vertices with **n = 200 per corner** for terms 1,
+    `sim/mc-cp-mismatch/records/20261228-154956-c3a6435.md` re-measures the
+    campaign at the same 21 vertices with **200 attempted draws per corner** for terms 1,
     2/2a, 3 and 4 (n = 100 and n = 16 before), which is what `klt yield`'s
     sample-size verdict for the T1 item-6 envelopes (`signoff/yield/`) needs
-    to read `sufficient` at its default CI half-width. It supersedes
-    `20261227-210739-2453bd0.md` and is an independent replicate of it, not
-    a continuation of its seeds: its 21,419 sample units ran on the batch
-    fleet, which attributes no hosts. Every term still PASSes, at the same
-    binding corners and within sampling noise of the earlier reads:
+    to read `sufficient` at its default CI half-width. The record supersedes
+    `20261228-123958-9780310.md`. It reuses 21,356 measured sample units and
+    420 controls from that batch archive. A single local ngspice-47 host
+    re-executed all three PFD phases for seed 38 at every corner and repeated
+    the failed switching draw. All four terms pass at the same binding corners.
 
-    | # | n = 100 / 16 per corner (`2453bd0`) | n = 200 per corner (`9780310`) | Budget | Verdict |
+    | # | n = 100 / 16 per corner (`2453bd0`) | n = 200 per corner (`c3a6435`) | Budget | Verdict |
     |---|---|---|---|---|
     | 1 | 17.9173 % (`sf`/−40 °C/3.63 V) | **17.5558 %** (`sf`/−40 °C/3.63 V) | ±20 % | PASS |
     | 2/2a | 551.9 ps (`ss`/125 °C/3.63 V) | **563.6 ps** (`ss`/125 °C/3.63 V) | ±3 ns / ±2 ns | PASS |
@@ -821,8 +821,8 @@ Notes on how to read this table:
     binding corner's mean (SE 0.31757 %, n = 200). One of the 4,200 switching
     draws (seed 138 at `ss`/125 °C/2.97 V) does not converge — ngspice's
     transient stalls on `vod#branch`, identically on two worker instance
-    types — and is recorded in `testbench/nonconverged-units.txt` rather than
-    reduced, so that corner's term 2/2a rests on 199 draws. The spec's derived
+    types and in the local correction. The record lists this attempt in
+    `mc_cp_errored.csv`. Term 2a reports 199 usable draws and one error. The spec's derived
     spur rows (`spec/pll.md`) still carry the 17.0863 % figure DR-034 priced
     them at; re-pricing them at a later record's read is a decision record's
     job, not this campaign's.

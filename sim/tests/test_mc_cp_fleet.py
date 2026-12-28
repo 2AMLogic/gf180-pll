@@ -24,7 +24,9 @@ def attach_run(attach):
     subprocess.run call fleet_batch.collect() makes (a completed job whose
     report is on stdout, exit 0 for a passing one)."""
     def run(cmd, **kwargs):
-        return subprocess.CompletedProcess(cmd, 0, attach(cmd).encode(), b"")
+        report = attach(cmd)
+        code = {"pass": 0, "fail": 3, "error": 4}[json.loads(report)["status"]]
+        return subprocess.CompletedProcess(cmd, code, report.encode(), b"")
     return run
 
 
@@ -261,10 +263,14 @@ class Transport(unittest.TestCase):
         bad, good = self.tags
         stall = b"Timestep too small; time = 1e-09: trouble with node vod#branch\n"
         with patch.object(fleet, "NONCONVERGED", frozenset({bad})):
-            self.one_job(["error", "pass"], "error", stall)
+            self.one_job(["error", "pass"], "error", stall,
+                         worker_error={"stdout_sha256": fleet.sha(b"")},
+                         reported_error={"stdout_sha256": fleet.sha(b""), "stderr_sha256": fleet.sha(stall)})
             self.assertFalse((self.work / bad / "fleet.json").exists())
             receipt = fleet.load(self.work / bad / "errored.json")
             self.assertEqual((receipt["job_id"], receipt["status"]), ("job-1", "error"))
+            self.assertEqual(receipt["worker_result"]["exit_code"], 1)
+            self.assertEqual(receipt["reported_result"]["stderr_sha256"], fleet.sha(stall))
             self.assertIn("vod#branch", receipt["reason"])
             self.assertEqual((self.work / bad / "stderr.log").read_bytes(), stall)
             # The attempt counts as made; a changed deck tries the draw again.
@@ -285,6 +291,7 @@ class Transport(unittest.TestCase):
             ({"deck_sha256": "other deck"}, {"deck_sha256": "other deck"}, "completion record"),
             ({"stdout_sha256": fleet.sha(b"wrong")}, {"stdout_sha256": fleet.sha(b"wrong")}, "stdout"),
             ({}, {"stderr_sha256": fleet.sha(b"wrong")}, "stderr"),
+            ({}, {"output_sha256": {"unexpected.raw": fleet.sha(b"")}}, "undeclared output"),
         ]
         for worker, report, message in cases:
             with self.subTest(worker=worker, report=report), patch.object(fleet, "NONCONVERGED", {bad}):
@@ -490,6 +497,13 @@ class Transport(unittest.TestCase):
             "  - Sample units: 2 reused from the `full` grid (1 job).",
             "  - Sample units: 1 from the `nominal` grid (1 job).",
         ])
+
+    def test_correction_provenance_reports_both_backends(self):
+        evidence = {"jobs": {"batch-a": {}, "local-b": {"execution_backend": "local-parallel"}},
+                    "units": {"dc_a": {"job_id": "batch-a", "source_grid": "full"},
+                              "pfd_b": {"job_id": "local-b", "source_grid": "local-correction"}}}
+        summary = fleet_archive.execution_summary(evidence, "full")
+        self.assertIn("Execution backend: `batch` (1 unit), `local-parallel` (1 unit)", summary)
 
     def test_published_archive_round_trips_and_rejects_changed_bytes(self):
         rid = "20261120-000000-abcdef0"

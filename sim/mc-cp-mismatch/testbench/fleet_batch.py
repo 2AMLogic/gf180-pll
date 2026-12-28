@@ -146,6 +146,8 @@ def solver_error_reason(tag, receipt, stdout, stderr):
     result = receipt.get("worker_result", {})
     row = receipt.get("reported_result", {})
     fleet_receipt.check_result(tag, result, row, receipt["key"]["deck_sha256"], expected_status="error")
+    # This grid declares no output files. Its only outputs are the two streams.
+    require(row.get("output_sha256", {}) == {}, f"{tag}: undeclared output digest")
     fleet_receipt.check_stream(tag, row, "stdout", stdout)
     fleet_receipt.check_stream(tag, row, "stderr", stderr)
     evidence = b"\n".join((stdout, stderr)).decode(errors="replace")
@@ -319,6 +321,7 @@ def collect(batch, name, job_id, units):
             # ngspice reports the stall on stderr; keep it with the attempt.
             stderr = (out / tag / "stderr.bin").read_bytes()
             require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
+            require(record.get("output_sha256", {}) == {}, f"{tag}: undeclared output digest")
             receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
                        "worker_environment": worker, "worker_result": record["result"],
                        "reported_result": returned[tag], "status": "error",

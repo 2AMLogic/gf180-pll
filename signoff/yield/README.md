@@ -87,13 +87,21 @@ tune — #1092 raised the draw count to 200 per corner to meet one.
 
 ## Sources current at derivation
 
-`mc-cp-mismatch` record `20261228-123958-9780310` (the 21-corner axis at
-200 draws per corner, open_pdks `f6eeac7`, on batch-fleet receipts; #1092)
+`mc-cp-mismatch` record `20261228-154956-c3a6435` (the 21-corner axis at
+200 attempted draws per corner, open_pdks `f6eeac7`; #1092)
 and `vco-tuning-range` record `20260927-220631-546a397` (11-point joint-draw
-grid). The charge-pump record ran on the fleet, so its raw logs are in the
-artifact store (`manifests/artifacts/mc-cp-mismatch-20261228-123958-9780310.manifest.json`);
-its five extracted CSVs are committed under
-`sim/mc-cp-mismatch/corners/20261228-123958-9780310/` because this
+grid). The charge-pump record reuses 21,356 sample units and 420 controls
+from the verified batch archive. One `klt sim --backend local-parallel`
+run supplied all 63 PFD legs for seed 38 and repeated switching seed 138 at
+`ss_125c_2.97v`. Its worker completion records, expanded decks, report and
+PDK capture are in the archived receipt index (`fleet.json`). Each PFD
+triplet ran on one host. The switching transient exited 1 at `vod#branch`:
+`mc_cp_errored.csv` identifies that attempt, and term 2a reports 199 usable
+draws and one error at that corner. Its yield is conditional on a usable
+measurement. The raw logs are in the
+artifact store (`manifests/artifacts/mc-cp-mismatch-20261228-154956-c3a6435.manifest.json`);
+its six extracted CSVs are committed under
+`sim/mc-cp-mismatch/corners/20261228-154956-c3a6435/` because this
 derivation and its tests read them and CI cannot reach the store. The
 checklist's recorded-seed sub-criterion is met by the records themselves:
 every per-draw row carries its `.option rndseed` value in the `seed` column,

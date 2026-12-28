@@ -24,10 +24,9 @@ is checkable without a simulator.
 
 Sources are the records current when #1092 raised the charge-pump
 campaign's per-corner draw count to `klt yield`'s sample-size bar.
-`MC_RECORD` ran on the batch fleet, so its raw logs live in the artifact
-store (`manifests/artifacts/mc-cp-mismatch-<id>.manifest.json`); its five
-extracted CSVs are committed under `corners/<id>/` because this derivation
-and its tests read them and CI cannot reach the store. Records are
+The raw logs, worker receipts and local correction report for `MC_RECORD`
+live in the artifact store (`manifests/artifacts/mc-cp-mismatch-<id>.manifest.json`).
+The six CSVs under `corners/<id>/` let CI re-derive the same evidence offline. Records are
 append-only; when a successor record supersedes one of these, re-point the
 constants and re-run `signoff/yield/run.sh`.
 
@@ -49,7 +48,7 @@ from pathlib import Path
 YIELD_DIR = Path(__file__).resolve().parent
 REPO_ROOT = YIELD_DIR.parents[1]
 
-MC_RECORD = "sim/mc-cp-mismatch/corners/20261228-123958-9780310"
+MC_RECORD = "sim/mc-cp-mismatch/corners/20261228-154956-c3a6435"
 VCO_RECORD = "sim/vco-tuning-range/corners/20260927-220631-546a397"
 
 TERM1_SPEC_ROW = "cp-budget/1"

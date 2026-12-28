@@ -71,7 +71,9 @@ def members(directory, grid, rid):
             require(archived.read_bytes() == log, f"{rid}: {tag} differs from recorded output")
         yield f"{tag}.log", log
         if "stderr_sha256" in receipt:
-            yield f"{tag}.stderr.log", (WORK / tag / "stderr.log").read_bytes()
+            stderr = (WORK / tag / "stderr.log").read_bytes()
+            require(sha(stderr) == receipt["stderr_sha256"], f"{tag}: changed stderr")
+            yield f"{tag}.stderr.log", stderr
     split = split_groups(receipts)
     require(not split, f"{rid}: PFD seeds split across jobs: {split[:5]}")
     for name in sorted(csvs):
@@ -122,7 +124,8 @@ def execution_summary(evidence, grid):
     labels = [f"`{name}` ({hosts[name]:,})" for name in sorted(hosts) if name]
     if hosts[""]:
         labels.append(f"unattributed ({hosts['']:,})")
-    backend = ", ".join(f"`{name}` ({count:,} units)" for name, count in sorted(backends.items()))
+    backend = ", ".join(f"`{name}` ({count:,} {'unit' if count == 1 else 'units'})"
+                        for name, count in sorted(backends.items()))
     if len(backends) == 1:
         backend = f"`{next(iter(backends))}`"
     lines = [

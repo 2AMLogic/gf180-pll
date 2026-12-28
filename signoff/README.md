@@ -269,7 +269,7 @@ under `signoff/yield/` and cited for
 [item 6](#item-6-statistical-evidence-klt-yield); the analog row grades
 the digital row `not_applicable`. The analog row graded `unmet` /
 `undersized_sample` until **#1092** raised the charge-pump campaign to 200
-draws per corner (record `20261228-123958-9780310`); it now grades `unmet` /
+draws per corner (record `20261228-154956-c3a6435`); it now grades `unmet` /
 `partial_coverage` on its two declared gaps alone.
 
 **2. The artifact does not exist yet.** No PLL-block layout has been drawn.
@@ -829,15 +829,13 @@ and is not a spec change:
   net charge per reference cycle, and the resulting static phase offset.
   Checked against `|mean| + 3σ` at the worst corner by `sim/mc-cp-mismatch`'s
   Monte Carlo campaign (#15), most recently
-  `sim/mc-cp-mismatch/records/20261228-123958-9780310.md` (#1092) — recorded
+  `sim/mc-cp-mismatch/records/20261228-154956-c3a6435.md` (#1092) — recorded
   seed count n = 200/corner over **21 corners**: nominal plus all 20 vertices
   of the process × temperature × supply box, so every MOS bundle appears at
-  both temperature and both supply extremes. That record supersedes
-  `20260923-095854-1655e11.md`, which carried the same n over a 3-point
-  diagonal subset; three of the four terms' binding corner moved to a point
-  the subset did not contain, two of them onto a newly added mixed bundle, so
-  the corner-combination sub-criterion is now satisfied by coverage rather
-  than by a subset argument. All four terms still PASS. ~~`sw_stat_mismatch =
+  both temperature and both supply extremes. The successor replaces the
+  21 split PFD triplets in `20261228-123958-9780310` with same-host
+  measurements. The older three-point diagonal campaign missed three of
+  the four binding corners. All four terms still PASS. ~~`sw_stat_mismatch =
   0` decks are the systematic-only negative control, and #597's record re-ran
   that control at `fs`/125 °C/2.97 V, a bundle no earlier record of this
   campaign visited.~~ — **corrected (#602):** an *available* deck, or a
@@ -1007,10 +1005,10 @@ manifest citation; the manifest's `content_hash` for each citation pins the **sa
   `sample_size` reads `sufficient`. `klt yield`'s sample-size verdict at
   its documented default ±1-percentage-point CI half-width needs n ≥ 183 per
   measurement at zero failures (exact Clopper-Pearson form); the committed
-  charge-pump record (`20261228-123958-9780310`, #1092) holds n = 200 per
+  charge-pump record (`20261228-154956-c3a6435`, #1092) holds n = 200 per
   corner for terms 1, 2/2a, 3 and 4 — 199 for term 2/2a at
   `ss`/125 °C/2.97 V, whose seed 138 does not converge and is recorded in
-  `sim/mc-cp-mismatch/testbench/nonconverged-units.txt` — and the VCO
+  the record's `mc_cp_errored.csv` (one error in 200 attempts) — and the VCO
   band-coverage citation N = 200 per point over 11 points. Before #1092 the
   four charge-pump citations graded `unmet` / `undersized_sample` at
   n = 100 and n = 16; the raise is a property of the campaign, not of the

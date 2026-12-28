@@ -1395,7 +1395,7 @@
       "name": "ss_125c_2.97v",
       "unit": "s",
       "n": 199,
-      "errored": 0,
+      "errored": 1,
       "failed_unmeasurable": 0,
       "censored": 0,
       "inconclusive": 0,
@@ -1485,7 +1485,9 @@
       },
       "status": "pass",
       "warnings": [
-        "measurement 'ss_125c_2.97v': no sample fell outside the limits, so the empirical yield is bounded only from below -- \"at least 98.1634% at 95% confidence, N = 199\" is the honest statement, not \"100% yield\""
+        "measurement 'ss_125c_2.97v': no sample fell outside the limits, so the empirical yield is bounded only from below -- \"at least 98.1634% at 95% confidence, N = 199\" is the honest statement, not \"100% yield\"",
+        "measurement 'ss_125c_2.97v': 1 sample(s) produced no usable value and were excluded from every statistic below",
+        "measurement 'ss_125c_2.97v': 1 of the 200 sample(s) drawn (0.5%) produced no usable value, so the empirical yield reported here is conditional on the 199 sample(s) that produced one -- it is not the fraction of the whole draw that met spec. If a missing value is itself a failure for this measurement (an extraction only defined in-regime, a search that reports no operating point in range, a `.meas` that does not trigger), then counting every errored sample as a failure puts the yield over the whole draw at 0.995000, and the estimate reported here is an upper bound; see docs/cli/yield.md#errored-samples-and-conditional-yield"
       ],
       "spec_row": "cp-budget/2a"
     },
@@ -2079,6 +2081,7 @@
     }
   ],
   "warnings": [
-    "no measurement declared a negative_control -- this campaign has no seeded, known-bad variant demonstrating that the statistics above can actually detect a degraded design; see docs/cli/yield.md#negative-control"
+    "no measurement declared a negative_control -- this campaign has no seeded, known-bad variant demonstrating that the statistics above can actually detect a degraded design; see docs/cli/yield.md#negative-control",
+    "at least one measurement excluded errored samples from its denominator, so its empirical yield is conditional on the samples that produced a value rather than over the whole draw -- see that measurement's own warnings, and docs/cli/yield.md#errored-samples-and-conditional-yield"
   ]
 }
