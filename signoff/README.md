@@ -267,8 +267,10 @@ alongside `klayout-tools==0.9.2`, so the pinned install can run `klt yield`.
 for item 6.~~ **Done (#1081):** the sample sets and envelopes are committed
 under `signoff/yield/` and cited for
 [item 6](#item-6-statistical-evidence-klt-yield); the analog row grades
-`unmet` / `undersized_sample` (more draws owed, #1092) and the digital row
-`not_applicable`.
+the digital row `not_applicable`. The analog row graded `unmet` /
+`undersized_sample` until **#1092** raised the charge-pump campaign to 200
+draws per corner (record `20261228-123958-9780310`); it now grades `unmet` /
+`partial_coverage` on its two declared gaps alone.
 
 **2. The artifact does not exist yet.** No PLL-block layout has been drawn.
 `layout/pll_top/` holds real transistor-level layout for sub-blocks (the
@@ -827,8 +829,8 @@ and is not a spec change:
   net charge per reference cycle, and the resulting static phase offset.
   Checked against `|mean| + 3σ` at the worst corner by `sim/mc-cp-mismatch`'s
   Monte Carlo campaign (#15), most recently
-  `sim/mc-cp-mismatch/records/20260927-102154-d004d5b.md` (#597) — recorded
-  seed count n = 100/corner over **21 corners**: nominal plus all 20 vertices
+  `sim/mc-cp-mismatch/records/20261228-123958-9780310.md` (#1092) — recorded
+  seed count n = 200/corner over **21 corners**: nominal plus all 20 vertices
   of the process × temperature × supply box, so every MOS bundle appears at
   both temperature and both supply extremes. That record supersedes
   `20260923-095854-1655e11.md`, which carried the same n over a 3-point
@@ -998,21 +1000,24 @@ inventing one.
 (record CSV → derived CSV → sample-set document → `klt yield` envelope →
 manifest citation; the manifest's `content_hash` for each citation pins the **sample-set document** under `signoff/yield/samples/` — the bytes the grader hashes — while `file` names the envelope under `signoff/yield/reports/`, and the tests regenerate every envelope from its sample set and limits). The rendered verdicts in `signoff/tier-report.json`:
 
-- **6.analog: `unmet` / `undersized_sample`.** Every measurement of all five
-  envelopes **passes against its own stated 3σ bound** (`target_sigma: 3` —
-  the budget rows' own `|mean| + 3σ` form; worst CI lower bound 3.19 on
-  term 1 at `ff`/−40 °C/3.63 V), and the VCO band-coverage citation (N = 200
-  per point, 11 points) grades `met` with `sample_size: sufficient`. The
-  four charge-pump budget-term citations grade `unmet` / `undersized_sample`
-  because `klt yield`'s sample-size verdict at its documented default
-  ±1-percentage-point CI half-width needs n ≥ 183 per measurement at zero
-  failures (exact Clopper-Pearson form), and the committed record has
-  n = 100/corner for term 1 and n = 16/corner for terms 2/2a/3/4. That is a
-  property of the campaigns, not of the derivation: **#1092** owns raising
-  the draw counts. No limit, spec row or grader input was changed to make
-  any of this pass — in particular `target_ci_halfwidth` stays at the
-  default and no `target_yield` is declared anywhere, because the spec
-  states none.
+- **6.analog: `unmet` / `partial_coverage`.** All five citations grade
+  `met`: every measurement **passes against its own stated 3σ bound**
+  (`target_sigma: 3` — the budget rows' own `|mean| + 3σ` form; worst CI
+  lower bound 3.17 on term 1 at `sf`/−40 °C/3.63 V) and every measurement's
+  `sample_size` reads `sufficient`. `klt yield`'s sample-size verdict at
+  its documented default ±1-percentage-point CI half-width needs n ≥ 183 per
+  measurement at zero failures (exact Clopper-Pearson form); the committed
+  charge-pump record (`20261228-123958-9780310`, #1092) holds n = 200 per
+  corner for terms 1, 2/2a, 3 and 4 — 199 for term 2/2a at
+  `ss`/125 °C/2.97 V, whose seed 138 does not converge and is recorded in
+  `sim/mc-cp-mismatch/testbench/nonconverged-units.txt` — and the VCO
+  band-coverage citation N = 200 per point over 11 points. Before #1092 the
+  four charge-pump citations graded `unmet` / `undersized_sample` at
+  n = 100 and n = 16; the raise is a property of the campaign, not of the
+  derivation. What keeps the row `unmet` is now only its two declared gaps,
+  below. No limit, spec row or grader input was changed to make any of this
+  pass — in particular `target_ci_halfwidth` stays at the default and no
+  `target_yield` is declared anywhere, because the spec states none.
 - **The `period-jitter/random-bound` row is declared, as a gap.** It is in
   the manifest's declared row set with `gap` text naming the shape mismatch
   (a deterministic per-corner bound, not a sampled population — DR-032), so
@@ -1062,8 +1067,8 @@ re-derive byte-for-byte from the committed records, each sample-set
 document's `derivation` block re-hashes its CSV, the committed envelope
 hashes match the manifest's pins, and — the check the old deferral named
 specifically — the term-1 per-draw worst-of-window selection reproduces
-`design/README.md`'s own committed figure (17.0863 % signed `|mean| + 3σ` at
-`sf`/−40 °C/3.63 V) to the digit, so a flattening that silently misstated
+`design/README.md`'s own committed figure (17.5558 % signed `|mean| + 3σ` at
+`sf`/−40 °C/3.63 V, n = 200) to the digit, so a flattening that silently misstated
 the budget quantity the row checks would fail CI. Two capability gaps were
 hit and filed rather than worked around beyond the thinnest possible step
 (see `signoff/yield/README.md`): **klayout-tools#7019** (the `#` metadata
@@ -1148,7 +1153,8 @@ the period-jitter random bound is out of scope for this particular artifact
 regardless of tooling, for the reason stated above.~~ — **resolved
 (#1081)**: the extension is installable from the release pin, the export is
 committed under `signoff/yield/`, and the worst-of-window-selection concern
-is guarded by the derivation test reproducing the committed 17.0863 % figure.
+is guarded by the derivation test reproducing the committed figure (17.5558 %
+at #1092's draw count).
 
 ## Negative controls
 

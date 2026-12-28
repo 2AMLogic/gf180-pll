@@ -66,11 +66,11 @@ The manifest's declared row set (`spec_rows."6.analog"`) and each citation's
 
 | row id | source | value column | limits | per measurement |
 |---|---|---|---|---|
-| `cp-budget/1` | `mc_cp_dc.csv` → worst-of-window | `mism_worst_pct` | ±20 % (DR-018/DR-034) | 21 corners × n=100 |
-| `cp-budget/2a` | `mc_cp_switch.csv` | `wskew_s` | ±2 ns mid-window | 21 corners × n=16 (every draw at Vctrl = 1.65 V) |
+| `cp-budget/1` | `mc_cp_dc.csv` → worst-of-window | `mism_worst_pct` | ±20 % (DR-018/DR-034) | 21 corners × n=200 |
+| `cp-budget/2a` | `mc_cp_switch.csv` | `wskew_s` | ±2 ns mid-window | 21 corners × n=200, one corner n=199 (a recorded non-converged draw; every draw at Vctrl = 1.65 V) |
 | `cp-budget/2` | — (**declared gap**) | — | ±3 ns over the whole Vctrl window | no measurement: the campaign draws only the mid-window point, and mid-window dispersion is a proxy that says nothing about the window's edges, so `2a`'s evidence is not claimed for `2` — raising the sample count cannot supply the missing window points |
-| `cp-budget/3` | `mc_pfd_cp.csv` | `qnet0_c` | ±20 fC | 21 corners × n=16 |
-| `cp-budget/4` | `mc_pfd_cp.csv` | `t_offset_s` | ±3 ns | 21 corners × n=16 |
+| `cp-budget/3` | `mc_pfd_cp.csv` | `qnet0_c` | ±20 fC | 21 corners × n=200 |
+| `cp-budget/4` | `mc_pfd_cp.csv` | `t_offset_s` | ±3 ns | 21 corners × n=200 |
 | `vco-band-coverage/adjacent-pair-ratio` | `mismatch.csv` (record `20260927-220631-546a397`, 11-point joint-draw grid) | `ratio` | ≥ 1.0 one-sided | 11 points × n=200 |
 
 Every measurement also declares `target_sigma: 3`, which is the budget
@@ -83,24 +83,28 @@ the pass/fail the envelopes do carry comes from the 3σ bounds the rows
 themselves state. `target_ci_halfwidth` and `min_samples` stay at klt
 yield's documented defaults; the sample-size verdicts those defaults
 produce (n ≥ 183 at zero failures) are recorded results, not inputs to
-tune — #1092 owns the draw-count raise.
+tune — #1092 raised the draw count to 200 per corner to meet one.
 
 ## Sources current at derivation
 
-`mc-cp-mismatch` record `20260927-102154-d004d5b` (the 21-corner axis, PDK
-hash `c6d73a35…`) and `vco-tuning-range` record `20260927-220631-546a397`
-(11-point joint-draw grid). The checklist's recorded-seed sub-criterion is
-met by the records themselves: every per-draw row carries its
-`.option rndseed` value in the `seed` column, which survives into the
-derived CSVs (and is enforced unique per measurement by `klt yield-csv
---draw-col seed`); the records' own header comments and record docs state
-the seed range and the execution host. PR #1074 re-qualifies the charge-pump records
-under open_pdks `f6eeac7`; it was **open** when this evidence was derived,
-so the `c6d73a35`-era records are used. When a successor record supersedes
-either source, re-point the constants in `derive.py`, re-run
-`bash signoff/yield/run.sh`, re-pin the manifest hashes and re-render
-`signoff/tier-report.json` (`bash signoff/run-signoff.sh`) — the committed
-chain is what makes that a reviewable diff.
+`mc-cp-mismatch` record `20261228-123958-9780310` (the 21-corner axis at
+200 draws per corner, open_pdks `f6eeac7`, on batch-fleet receipts; #1092)
+and `vco-tuning-range` record `20260927-220631-546a397` (11-point joint-draw
+grid). The charge-pump record ran on the fleet, so its raw logs are in the
+artifact store (`manifests/artifacts/mc-cp-mismatch-20261228-123958-9780310.manifest.json`);
+its five extracted CSVs are committed under
+`sim/mc-cp-mismatch/corners/20261228-123958-9780310/` because this
+derivation and its tests read them and CI cannot reach the store. The
+checklist's recorded-seed sub-criterion is met by the records themselves:
+every per-draw row carries its `.option rndseed` value in the `seed` column,
+which survives into the derived CSVs (and is enforced unique per measurement
+by `klt yield-csv --draw-col seed`); the record states the seed range of
+every stream and the execution backend, and names its one non-converged
+draw. When a successor record supersedes either source, re-point the
+constants in `derive.py`, re-run `bash signoff/yield/run.sh`, re-pin the
+manifest hashes and re-render `signoff/tier-report.json`
+(`bash signoff/run-signoff.sh`) — the committed chain is what makes that a
+reviewable diff.
 
 ## The digital partition
 

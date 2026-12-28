@@ -8,13 +8,16 @@ claims about the chain:
   ``limits/`` outputs byte-for-byte from the committed Monte Carlo records,
   so the record -> CSV -> sample-set -> envelope chain is checkable without
   a simulator and without klt;
+* **every budget-term measurement is sufficiently sampled** -- at ``klt
+  yield``'s default CI half-width no charge-pump envelope grades
+  ``insufficient`` (#1092 raised the draw count to 200 per corner);
 * **the hash chain is live** -- each committed sample-set document's
   ``derivation.csv.content_hash`` re-hashes its committed CSV, and the
   manifest's ``content_hash`` pins match the committed sample-set documents;
 * **the term-1 statistic is the budget's own** -- the per-draw
   worst-of-window selection reproduces ``design/README.md``'s committed
-  worst-corner figure (17.0863 % signed ``|mean| + 3sigma`` at
-  ``sf``/-40C/3.63V) from the derived CSV, which is exactly the
+  worst-corner figure (17.5558 % signed ``|mean| + 3sigma`` at
+  ``sf``/-40C/3.63V, n = 200) from the derived CSV, which is exactly the
   mis-flattening trap the old deferral in that README named: a
   ``measurements[]`` built by naive pooling would read a different number
   and fail here.
@@ -47,12 +50,14 @@ REPO_ROOT = SIGNOFF_DIR.parents[0]
 YIELD_DIR = SIGNOFF_DIR / "yield"
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
-MC_RECORD_CSV = "sim/mc-cp-mismatch/corners/20260927-102154-d004d5b/mc_cp_dc.csv"
+MC_RECORD_CSV = "sim/mc-cp-mismatch/corners/20261228-123958-9780310/mc_cp_dc.csv"
 TERM1_CSV = YIELD_DIR / "csv" / "mc-cp-term1-worst-window.csv"
 #: design/README.md's committed worst-corner term-1 figure (signed
 #: |mean| + 3sigma at sf/-40C/3.63V), quoted to 4 decimals there.
-TERM1_README_FIGURE = 17.0863
+TERM1_README_FIGURE = 17.5558
 TERM1_README_CORNER = "sf_-40c_3.63v"
+#: Draws per corner the record holds for every term (200; #1092).
+DRAWS_PER_CORNER = 200
 
 #: The derived artifacts derive.py owns, re-derived and byte-compared.
 DERIVED_OUTPUTS = [
@@ -176,7 +181,7 @@ class Term1StatisticTestCase(unittest.TestCase):
         self.assertEqual(len(by_corner), 21)
         worst_corner, worst_stat = None, -1.0
         for corner, values in by_corner.items():
-            self.assertEqual(len(values), 100, f"{corner}: n != 100")
+            self.assertEqual(len(values), DRAWS_PER_CORNER, f"{corner}: n != {DRAWS_PER_CORNER}")
             stat = abs(statistics.fmean(values)) + 3 * statistics.stdev(values)
             if stat > worst_stat:
                 worst_corner, worst_stat = corner, stat
@@ -202,6 +207,28 @@ class Term1StatisticTestCase(unittest.TestCase):
         for entry in vco.values():
             self.assertEqual(entry["min"], 1.0)
             self.assertNotIn("max", entry)
+
+
+class SampleSizeTestCase(unittest.TestCase):
+    """Every charge-pump budget-term measurement is sized to `klt yield`'s
+    own bar (#1092): at the default CI half-width, 21 corners x n >= 183
+    per measurement, so no envelope grades `insufficient`."""
+
+    def test_every_budget_term_measurement_is_sufficiently_sampled(self):
+        for name in ("term1", "term2a", "term3", "term4"):
+            report = json.loads(
+                (YIELD_DIR / "reports" / f"{name}.json").read_text())
+            self.assertEqual(report["target_ci_halfwidth"], 0.01, name)
+            measurements = report["measurements"]
+            self.assertEqual(len(measurements), 21, name)
+            for measurement in measurements:
+                where = f"{name}/{measurement['name']}"
+                size = measurement["sample_size"]
+                self.assertEqual(size["verdict"], "sufficient", f"{where}: {size}")
+                self.assertGreaterEqual(measurement["n"], 183, where)
+                # A draw that failed its bound widens the interval; the
+                # count must then still meet what the report itself asks.
+                self.assertGreaterEqual(measurement["n"], size["required_n"], where)
 
 
 class DigitalStatementTestCase(unittest.TestCase):
