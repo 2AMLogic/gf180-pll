@@ -39,7 +39,7 @@ stays open** for the remainder. Dispositions so far:
 | `output-driver` | `20260817-100354-0e9cfc9` | **re-qualified here** (`20261115-130526-3be016c`) |
 | `vco-tuning-range` tuning grid | `20260804-162735-72883fb` | **re-qualified here** (`20261118-021803-deb4ec0`); its one check-5 flip (#1059, `all-fast`/27 °C/3.30 V band 1) is resolved by `20261119-145734-a6e4fcb`, which re-runs that one curve with a halved transient timestep, reads it strictly monotonic, and supersedes the band-1 curve only |
 | `vco-tuning-range` supply bench | `20260804-211600-f599a65` | **re-qualified here** (`20261118-023753-1b6f7c2`) |
-| `vco-tuning-range` Monte Carlo family | `20260817-143524-0e9cfc9`, `20260923-084925-1655e11`, `20260927-081930-d004d5b`, `20260927-094524-b994116`, `20260927-214737-546a397`, `20260927-220631-546a397` | **partly re-qualified here (2026-12-28, on fleet receipts)** — `20260817-143524-0e9cfc9` by `20261228-015245-ff9e7d6`, `20260923-084925-1655e11` by `20261228-021800-5819c33` and `20260927-214737-546a397` by `20261228-015130-7926b7d`; `20260927-094524-b994116` is the superseded control's own 3-point subset, dispositioned in the family section below rather than dropped; **still owed:** `20260927-081930-d004d5b`, `20260927-220631-546a397` (the family section says why the fleet did not finish them in this increment) |
+| `vco-tuning-range` Monte Carlo family | `20260817-143524-0e9cfc9`, `20260923-084925-1655e11`, `20260927-081930-d004d5b`, `20260927-094524-b994116`, `20260927-214737-546a397`, `20260927-220631-546a397` | **all six re-qualified here (2026-12-28, on fleet receipts)** — `20260817-143524-0e9cfc9` by `20261228-015245-ff9e7d6`, `20260923-084925-1655e11` by `20261228-021800-5819c33`, `20260927-214737-546a397` by `20261228-015130-7926b7d` and `20260927-220631-546a397` by `20261228-052608-c2203a4`; `20260927-081930-d004d5b` is that grid's `ss_125c_3.63v_b0b1` point and `20260927-094524-b994116` the superseded control's own 3-point subset, each re-run inside the wider successor and dispositioned in the family section below rather than dropped |
 | `vco-bias-current` | `20260911-172350-da0bb1e` | **re-qualified here** (`20261117-150323-f3b3e7f`) |
 | `output-range` | `20260801-061907-67d7127`, `20260819-190341-70a4128` | **re-qualified here** (`20261117-174557-327ee00` and `20261117-174951-33cbd72`) — two single-point re-runs, one per predecessor; the 90-row grid under the re-pinned PDK is the already-landed `20261111-184929-73837b9` |
 | `cp-compliance` | `20260801-190821-734f483`, `20260802-033728-c24ee3a`, `20260802-061841-c24ee3a` | **re-qualified here** — `20261115-025500-8da7900` (DC bench) and `20261116-180719-930fb6e` (switching bench); the third id, `20260802-033728-c24ee3a`, is the near-duplicate twin of the re-run `20260802-061841-c24ee3a`, dispositioned in the cp-compliance section below rather than silently dropped |
@@ -63,20 +63,21 @@ them is re-qualified, and the seventh (2026-12-27, same branch) re-qualified
 all three `mc-cp-mismatch` records on receipts, after finding why no
 `mc-cp-mismatch` fleet job had fitted the fleet's job ceiling, and the
 eighth (2026-12-28, same branch) re-qualified three of the six
-`vco-tuning-range` Monte Carlo family records on fleet receipts. The live
-scope the issue's own derivation script returns is therefore **4 listed
-records** — three `vco-tuning-range` Monte Carlo family records and the
-one `cp-compliance` residual. The script counts supersession from
-records' own `Supersedes` fields, so its one `cp-compliance` residual,
-`20260802-033728-c24ee3a`, is dispositioned in the cp-compliance section
-below as fully superseded by the second increment's re-run of its
-near-duplicate twin — in prose, not by any record's `Supersedes` field —
-and the script will keep returning it until a record names it; the same is
-now true of the `vco-tuning-range` 3-point control `20260927-094524-b994116`,
-whose points the superseded 25-point control re-runs. Records needing a
-re-run: **2** — `20260927-081930-d004d5b` and `20260927-220631-546a397`,
-the joint two-band draw records of the `vco-tuning-range` Monte Carlo
-family, still owed under #826.
+`vco-tuning-range` Monte Carlo family records on fleet receipts, and the
+ninth (2026-12-28, same branch) re-qualified the family's 11-point joint
+two-band grid, which re-draws the sixth record's single point. The live
+scope the issue's own derivation script returns is therefore **3 listed
+records, none needing a re-run**. The script counts supersession from
+records' own `Supersedes` fields, and a `Supersedes` field names one record,
+so it keeps returning three narrow records whose every measurement a wider
+successor re-runs: the `cp-compliance` residual `20260802-033728-c24ee3a`,
+dispositioned in the cp-compliance section below as fully superseded by the
+second increment's re-run of its near-duplicate twin; the `vco-tuning-range`
+3-point control `20260927-094524-b994116`, whose points the re-qualified
+25-point control re-runs; and the `vco-tuning-range` single-point joint draw
+`20260927-081930-d004d5b`, whose point the re-qualified grid re-draws. Each
+is dispositioned in prose in its family's section, not by any record's
+`Supersedes` field, and the script will keep returning them until one does.
 
 ## What was re-run
 
@@ -1168,8 +1169,11 @@ python3 sim/lib/record_delta.py \
 
 ### Band-select mirror Monte Carlo family (2026-12-28)
 
-**Three of the six records are re-qualified here on fleet receipts**; the
-remaining three are still owed under #826 (end of this section). The family
+**Five of the six records are re-qualified here on fleet receipts** — the
+three single-band campaigns first, then the 11-point joint two-band grid,
+whose `ss_125c_3.63v_b0b1` point re-draws the single-point record inside a
+wider grid; the sixth, the 3-point control, is the superseded 25-point
+control's subset (end of this section). The family
 is the one part of this directory the corner-manifest harness cannot
 express: its three runners (`run_mismatch.sh`, `run_band0_worst_corner.sh`,
 `run_band_pair_worst_corner.sh`) each compose one deck per unit because the
@@ -1223,6 +1227,8 @@ for bin in /usr/bin/ngspice "$HOME/.local/bin/ngspice"; do
   grep -E '^(f1|i1) ' ../work-band0-worst-corner/band0_seed001/ngspice.log
   PATH=$(dirname "$bin"):$PATH ./run_band_pair_worst_corner.sh --one 8 1 /tmp/p.csv
   grep -E '^MCVCOPAIR' ../work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001/ngspice.log
+  PATH=$(dirname "$bin"):$PATH ./run_band_pair_worst_corner.sh --one 4 1 /tmp/p.csv
+  grep -E '^MCVCOPAIR' ../work-band-pair-worst-corner/pair_ss_125c_3.63v_b3b4_seed001/ngspice.log
 done
 ```
 
@@ -1232,6 +1238,7 @@ done
 | band 7, same point (Linux lineage) | `f1` 2.87837e+08, `i1` 4.385009e-04 | `f1` 2.87837e+08, `i1` 4.38501e-04 | `f1` 2.87815e+08, `i1` 4.38642e-04 |
 | band 0 at `ss`/125 °C/3.63 V, Vctrl 2.7 V (Linux lineage) | `f1` 9.75650e+06, `i1` 1.014746e-04 | `f1` 9.73040e+06, `i1` 1.00816e-04 | `f1` 9.74747e+06, `i1` 1.01315e-04 |
 | B0→B1 joint draw, same corner (Darwin lineage) | `f_A` 9.74225e+06, `f_B` 7.46223e+06 | `f_A` 9.75021e+06, `f_B` 7.45602e+06 | `f_A` 9.62827e+06, `f_B` 7.28295e+06 |
+| B3→B4 joint draw, same corner (Darwin lineage) — the grid's binding pair | `f_A` 4.39887e+07, `f_B` 3.68151e+07 | `f_A` 4.39831e+07, `f_B` 3.68395e+07 | `f_A` 4.34505e+07, `f_B` 3.48743e+07 |
 
 **PDK-only attribution is outstanding.** The paired old-PDK control #826 asks
 for, and the `mc-cp-mismatch` section runs (same binary, same host, both PDK
@@ -1338,37 +1345,152 @@ python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/cor
 
 No verdict flip; nothing to file.
 
-### The two records without their own successor
+### `20261228-052608-c2203a4` vs `20260927-220631-546a397` (11-point joint two-band grid)
+
+The record: the same 11 (bundle, temperature, supply, band pair) points,
+200 joint draws each on seeds 1..200 — the 2,200 units of the `pairgrid`
+transport grid, 5 fleet jobs of 200–500 units — replayed and minted from
+the clean tree at `c2203a4`, citing the re-qualified control
+`20261228-015130-7926b7d` as its negative control. Verdicts: **11/11 points
+PASS**, against 11/11 on the predecessor. The predecessor is the Darwin
+lineage, so every point is compared as a distribution (`sim/README.md`
+#611), each point's moments recomputed from the two records' committed
+draws. Table generated with the command below it; `% margin kept` is the
+record's own column, the tail's distance above the floor as a share of the
+systematic margin:
+
+| point | ratio mean old → new | ratio sd old → new | **mean−3σ** old → new | ρ old → new | % margin kept | verdict |
+|---|---|---|---|---|---|---|
+| `typical_125c_3.63v_b3b4` | 1.30547 → **1.30991** (+0.34 %) | 0.0448948 → 0.0437739 | 1.17078 → **1.17858** | 0.8933 → 0.9002 | 55.7 → 58.2 | PASS → PASS |
+| `ff_125c_3.63v_b3b4` | 1.3368 → **1.3416** (+0.36 %) | 0.0461845 → 0.0455669 | 1.19824 → **1.20489** | 0.8996 → 0.9020 | 58.5 → 60.5 | PASS → PASS |
+| `fs_125c_3.63v_b3b4` | 1.34261 → **1.34734** (+0.35 %) | 0.0462878 → 0.0458945 | 1.20375 → **1.20966** | 0.8981 → 0.9009 | 59.2 → 60.9 | PASS → PASS |
+| `sf_125c_3.63v_b3b4` | 1.26616 → **1.27071** (+0.36 %) | 0.0421083 → 0.041751 | 1.13984 → **1.14545** | 0.8965 → 0.8984 | 52.2 → 54.3 | PASS → PASS |
+| `ss_125c_3.63v_b3b4` | 1.2664 → **1.27126** (+0.38 %) | 0.0423483 → 0.0418035 | 1.13935 → **1.14585** | 0.8921 → 0.8959 | 52 → 54.5 | PASS → PASS |
+| `ss_-40c_2.97v_b3b4` | 1.39667 → **1.404** (+0.52 %) | 0.0727718 → 0.0720205 | 1.17836 → **1.18794** | 0.8907 → 0.8954 | 44.5 → 46.9 | PASS → PASS |
+| `ss_-40c_3.63v_b3b4` | 1.343 → **1.34978** (+0.50 %) | 0.0649931 → 0.0646272 | 1.14802 → **1.15589** | 0.8986 → 0.9007 | 42.8 → 45 | PASS → PASS |
+| `ss_125c_2.97v_b3b4` | 1.30744 → **1.3124** (+0.38 %) | 0.04644 → 0.0457785 | 1.16812 → **1.17506** | 0.8874 → 0.8937 | 54.3 → 56.5 | PASS → PASS |
+| `ss_125c_3.63v_b0b1` | 1.31991 → **1.31812** (-0.14 %) | 0.0126595 → 0.0133256 | 1.28194 → **1.27814** | 0.9958 → 0.9953 | 88.4 → 87.2 | PASS → PASS |
+| `ss_125c_3.63v_b1b2` | 1.30027 → **1.29775** (-0.19 %) | 0.0297566 → 0.0291303 | 1.21100 → **1.21036** | 0.9582 → 0.9639 | 70.6 → 70.4 | PASS → PASS |
+| `ss_125c_3.63v_b6b7` | 1.37158 → **1.36947** (-0.15 %) | 0.0151588 → 0.0159305 | 1.32610 → **1.32168** | 0.9805 → 0.9727 | 88.2 → 87 | PASS → PASS |
+| **lowest tail (the binding point)** | `ss` 1.2664 → `sf` 1.27071 | — | **1.13935 → 1.14545** | — | 52 → 54.3 | PASS → PASS |
+
+```bash
+W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-052608-c2203a4
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260927-220631-546a397 "$W"
+```
+
+**No verdict flips, and the lowest tail moved away from the floor**
+(1.13935 → 1.14545); nothing to file. The independent-draw bound would
+still have failed 10 of 11 points, and ρ still tracks the band pair rather
+than the corner (0.8874 .. 0.9958 → 0.8937 .. 0.9953). Three things the
+table shows that its headline does not:
+
+- **The binding label moved from `ss` to `sf`, and it is a tie, not a
+  finding.** At B3→B4/125 °C/3.63 V the two bundles read 1.14545 and
+  1.14585 — 0.0004 apart, 0.13 standard errors of the ratio's mean (0.0030
+  at N = 200), in a record whose predecessor had them 0.0005 apart the
+  other way round (1.13984 `sf`, 1.13935 `ss`). Neither sample separates
+  them; the record says so on its face, by a rule the runner now derives
+  (a tail within one standard error of the systematic prediction's is
+  reported as a tie, not as a move). What #622 asked — whether mismatch
+  reorders the deterministic ordering — stays answered as the predecessor
+  answered it: the B3→B4 point at 125 °C/3.63 V binds, under either bundle.
+- **The ratio means moved 0.14 % … 0.53 %, and not because the band plan
+  moved.** The eight B3→B4 points all moved up (0.34 % … 0.52 %) and the
+  three other pairs down (0.14 % … 0.19 %) — more than the standard error of
+  a ratio mean at those points (0.23 % … 0.37 %), and in one direction per
+  group. The
+  seed-independent half of the comparison says it is not systematic: the
+  systematic ratio at the same 11 points — band b's `f7` over band b+1's
+  `f1`, the re-qualified tuning grid's `raw_measures.csv` against the
+  sweep this grid's reference frequencies were transcribed from — moved
+  **≤ 0.11 % with mixed signs** (regenerate with
+  `klt artifact get "manifests/artifacts/vco-tuning-range-20261118-021803-deb4ec0.manifest.json#d3efd45ebfe50d1330b73344cd5c327fa1bcf0451b42124e24f6aa3549cfd61" -o new.csv`
+  and join on corner, temperature, supply and band against
+  `corners/20260804-164956-72883fb/raw_measures.csv`). What did change is
+  the mismatch sample's own mean, and the eight B3→B4 points are one
+  sample of it, not eight: every point draws seeds 1..200, so the per-seed
+  ratio deviations correlate at **0.99 across the B3→B4 corners** (0.15 …
+  0.33 across different pairs, in both records), and a draw set whose mean
+  sits high does so coherently at every one of them. One ≈ 1.5-standard-
+  error fluctuation, which is what a different host's draw is; the
+  dispersal itself (ratio sd) moved ≤ 5.3 %, inside its own sampling error
+  at N = 200.
+- **No sample was lost to the window.** All 2,200 draws landed inside the
+  ±45 % bracket, so the tstop sizing transcribed from the systematic sweep
+  still holds under the re-pin — the same sweep whose own re-qualification
+  moved its frequencies ≤ 0.83 % (the 2026-11-18 increment above).
+
+### `20260927-081930-d004d5b`: re-drawn at the successor's `ss_125c_3.63v_b0b1` point
+
+The single-point record's claim — 200 joint draws of B0 → B1 at
+`ss`/125 °C/3.63 V, seeds 1..200 — is one row of the grid above on the same
+seeds. Its delta against its own committed draws:
+
+| `ss_125c_3.63v_b0b1` | old (`20260927-081930-d004d5b`) | new (`20261228-052608-c2203a4`) |
+|---|---|---|
+| f_A mean (Hz) | 9.07395e+06 | **9.14323e+06** (+0.76 %) |
+| f_B mean (Hz) | 6.87832e+06 | **6.94013e+06** (+0.90 %) |
+| ratio mean | 1.31991 | **1.31812** (-0.14 %) |
+| ratio sd | 0.0126595 | **0.0133256** |
+| **mean−3σ** | 1.28194 | **1.27814** |
+| ρ | 0.9958 | 0.9953 |
+| verdict | PASS | **PASS** |
+
+```bash
+W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-052608-c2203a4
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260927-081930-d004d5b "$W" ss_125c_3.63v_b0b1
+```
+
+Per-seed |change| in f_A over the 200 common seed numbers: median 8.1 %,
+max 37 % — the two records are different hosts' draws (`sim/README.md`
+#611). The control on that reading is the grid predecessor: it re-drew
+this record's point on the same Darwin host and reproduced its 200 draws
+**exactly** (0 % per seed, both moments identical to the last digit), so
+it is the host, not the deck or the seed, that differs here. No verdict
+flip; nothing to file.
+
+### The two records without their own `Supersedes` edge
+
+Both are narrow records whose every measurement a wider successor re-runs,
+and a `Supersedes` field names one record:
 
 - **`20260927-094524-b994116`** (the 3-point control, Linux lineage) makes
   the same claim as the 25-point control it was the pre-widening form of:
   same deck, same five runs, same three legs, and its three points are the
   first three rows of `20261228-015130-7926b7d`, whose fifteen runs
   read within 0.18 % of it on `f1`. It is superseded in substance by that
-  record and gets no separate one; the derivation script will keep listing
-  it until a record's `Supersedes` names it, exactly as it keeps listing the
-  `cp-compliance` residual above.
+  record and gets no separate one.
 - **`20260927-081930-d004d5b`** (the single-point B0→B1 joint draw, Darwin
-  lineage, 200 draws) is one point of the 11-point grid
-  `20260927-220631-546a397`, which re-drew it on the same seeds and whose
-  own record says so; both are still owed a fleet re-run (next paragraph),
-  and the grid's successor is where that point's delta belongs. It is
-  **not** dispositioned here.
+  lineage) is one point of `20260927-220631-546a397`, which re-drew it
+  exactly, and that grid's successor `20261228-052608-c2203a4` re-draws the
+  point again under `f6eeac7` (the table above). The grid successor's own
+  text says its `ss_125c_3.63v_b0b1` point re-derives this record rather
+  than merely citing it; it gets no separate record either, because the
+  claim it was filed for — the joint two-band inequality at that corner —
+  is now carried by the grid's.
 
-**Still owed, and why this increment stops at three.** The joint two-band
-draw records — `20260927-081930-d004d5b` (200 units) and
-`20260927-220631-546a397` (2,200 units, the 200 included) — have the grid's
-2,200 units composed and 1,000 of them collected on receipts, but the
-fleet's shared vCPU budget was saturated for this whole session: every submit met
-`batch_no_capacity` or `batch_concurrency_cap` and waited out most of its
-600 s capacity window, two of the jobs the wait admitted were never
-launched and had to be cancelled and resubmitted, and a mid-session klt
-update (0.10.14.dev1254 → dev1524) began refusing the request form the
-earlier jobs had been accepted in (`options.threads_per_worker`, now
-dropped; the in-deck pin is what the worker honours). Per the host rules a
-refused submit is reported, never worked around with a local grid, so those
-two records are left to the next increment with their transport in place
-(`run_batch.sh compose|submit|collect pairgrid`), rather than run here.
+The derivation script #826 quotes will keep listing both until a record's
+`Supersedes` field names them, exactly as it keeps listing the
+`cp-compliance` residual above. **The family is closed under #826**: every
+live record in it is re-run under `f6eeac7` on fleet receipts, and nothing
+in the re-run moved a verdict.
+
+**Fleet notes.** The saturated fleet of the eighth increment had drained
+by this one: on 2026-12-28 the five requests (one of 200 units, four of
+500) were all admitted inside their 600 s capacity windows — the first
+after two capacity refusals, the other four without waiting — and ran
+135 s (200 units) and 134 s (500 units, an `m6i.4xlarge` Spot worker)
+against the 3,600 s job ceiling, with klt warning that the serial bound of
+`decks[].timeout_s` (500 × 1,800 s) exceeds it. A job's actual wall clock
+is set by the in-deck `set num_threads=1` pin and the worker's vCPU count,
+not by that sum, so the warning is expected for a grid this size and is
+not a reason to shrink the request. One record was minted and discarded
+before this one: the first replay read the `sf`/`ss` tie as a moved
+binding point (the runner's only two branches then), so the runner gained
+the tie branch and the record was re-minted from the clean tree that
+carries it; the discarded record was never committed and its archive is
+unreferenced.
 
 ## `mc-cp-mismatch`
 

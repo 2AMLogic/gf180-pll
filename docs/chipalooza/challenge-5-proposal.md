@@ -718,7 +718,11 @@ the campaign then commits its own reduction of those samples, one row per
 sampled point in `corners/20260927-220631-546a397/per_point.csv`, with the 3σ
 low tail, the systematic ratio at that same point, the fraction of margin kept,
 the two bands' correlation and the independent-draw reading each in their own
-column. So the nine figures §5 quotes from it are plain `min`/`max`/`count` over
+column. (That record is itself re-qualified under the open_pdks `f6eeac7`
+re-pin, on batch-fleet receipts, by
+`sim/vco-tuning-range/records/20261228-052608-c2203a4.md` (#826); the
+quoted figures remain the predecessor's.) So the nine figures §5 quotes
+from it are plain `min`/`max`/`count` over
 a committed table: `min(ratio_3s_lo)` is the binding point's tail, `min(sys_ratio)`
 is the deterministic ratio at that point (the `27 %` above, restated as the
 ratio the column holds), `min(margin_left_pct)` is the thinnest margin retention
