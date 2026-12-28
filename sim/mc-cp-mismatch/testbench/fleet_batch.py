@@ -122,8 +122,11 @@ def check_unit(tag, unit, receipt, data):
 
 
 def group_of(tag):
-    """Units that must execute on one worker: a PFD seed's three dphi decks."""
-    match = re.fullmatch(r"(pfd_.+_seed\d+)_(?:dm1n|d0|d1n)", tag)
+    """Units that must execute on one worker: a PFD seed's three dphi decks, and
+    the five negative-control runs of a stage and corner, which are compared
+    with each other (a difference between hosts would read as a seed effect)."""
+    match = (re.fullmatch(r"(pfd_.+_seed\d+)_(?:dm1n|d0|d1n)", tag)
+             or re.fullmatch(r"(ctl_.+)_(?:mc1_seedA_run[12]|mc1_seedB|mc0_seed[AB])", tag))
     return match[1] if match else tag
 
 
@@ -216,7 +219,7 @@ def compose(batch, units, jobs):
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
     # Slices keep the corner's stage order (dc, sw, pfd, dff), so a slice's
     # cost is bounded by the cap, not by where the stage boundaries fall. A
-    # group is never cut: a slice closes early rather than split a PFD seed.
+    # group (group_of) is never cut: a slice closes early instead.
     # FLEET_PACK_CORNERS=1 lets a small re-run share jobs across corners.
     if os.environ.get("FLEET_PACK_CORNERS") == "1":
         by_corner = {"": [deck for decks in by_corner.values() for deck in decks]}
@@ -367,7 +370,7 @@ def main(action, batch):
     if action == "verify":
         split = split_groups({tag: cached(batch.parent.parent, tag, unit)
                               for tag, unit in units.items()})
-        require(not split, f"PFD seeds split across jobs: {split[:5]}")
+        require(not split, f"grouped units split across jobs: {split[:5]}")
         print(f"verified all {len(units)} expected units")
     elif action == "simulator":
         tag = next(iter(units))

@@ -392,6 +392,84 @@ class Transport(unittest.TestCase):
         cache(tags[0], "b")
         fleet.main("verify", self.batch)
 
+    def test_control_comparisons_are_never_split_across_jobs(self):
+        runs = ("mc1_seedA_run1", "mc1_seedA_run2", "mc1_seedB", "mc0_seedA", "mc0_seedB")
+        tags = [f"ctl_{stage}_ff_{run}" for stage in ("dc", "sw") for run in runs]
+        (self.batch / "units.tsv").write_text("".join(
+            f"{t}\tctl_{t.split('_')[1]}\tff\t900\ttb_mc_cp_dc.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_cp_dc.sp", decks / "tb_mc_cp_dc.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        with patch.object(fleet, "UNITS_PER_JOB", 8):
+            fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags[:5], tags[5:]])
+        # Cached receipts from two jobs: the mismatch-on seed-B run alone on
+        # the second would pass the seed-sensitivity leg on a host difference.
+        receipts = {tag: {"job_id": "a"} for tag in tags}
+        receipts[tags[2]] = {"job_id": "b"}
+        self.assertEqual(fleet.split_groups(receipts), ["ctl_dc_ff"])
+        with patch.object(fleet, "cached", side_effect=lambda work, tag, unit: receipts[tag]):
+            with self.assertRaisesRegex(ValueError, "split across jobs"):
+                fleet.main("verify", self.batch)
+            fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags[:5]])
+
+    def archive_members(self, rows, errored_csv, errored_receipts=(), split=()):
+        """Run the archive builder over a small record: one switching draw and
+        one PFD draw, with `rows` naming the CSVs that list a measured draw."""
+        record = self.work / "record"
+        record.mkdir(exist_ok=True)
+        for name in (*fleet_archive.SAMPLES.values(), "negative_control.csv"):
+            (record / name).write_text("corner,seed\n" + ("ff,1\n" if name in rows else ""))
+        (record / "negative_control.csv").write_text("stage,corner,run\n")
+        (record / "mc_cp_errored.csv").write_text("stage,corner,seed\n" + errored_csv)
+        rid = "20261120-000000-abcdef0"
+        tags = ["sw_ff_seed001", "pfd_ff_seed001_dm1n", "pfd_ff_seed001_d0", "pfd_ff_seed001_d1n"]
+        snapshots = self.work / "netlist-snapshots"
+        snapshots.mkdir(exist_ok=True)
+        for suffix, name in (("cppfd", "dut.spice"), ("dff", "dut_dff.spice")):
+            (self.work / name).write_text("DUT")
+            (snapshots / f"{rid}-{suffix}.spice").write_text("DUT")
+        for tag in tags:
+            (self.work / tag).mkdir(exist_ok=True)
+            (self.work / tag / "ngspice.log").write_text(tag)
+
+        def cached(work, tag, unit):
+            receipt = {"job_id": "b" if tag in split else "a", "worker_environment": {}}
+            if tag in errored_receipts:
+                receipt["status"] = "error"
+            return receipt
+
+        units = dict.fromkeys(tags)
+        with (patch.object(fleet_archive, "WORK", self.work),
+              patch.object(fleet_archive, "EXP", self.work),
+              patch.object(fleet_archive, "cached", side_effect=cached),
+              patch.object(fleet_archive, "expected_units",
+                           side_effect=lambda batch: units if batch.name == "full" else {})):
+            return list(fleet_archive.members(record, "full", rid))
+
+    def test_archive_requires_the_errored_csv_to_match_the_error_receipts(self):
+        both = ("mc_cp_switch.csv", "mc_pfd_cp.csv")
+        self.archive_members(both, "")
+        self.archive_members(("mc_pfd_cp.csv",), "sw,ff,1\n", ["sw_ff_seed001"])
+        # One errored leg errors the whole PFD seed.
+        self.archive_members(("mc_cp_switch.csv",), "pfd,ff,1\n", ["pfd_ff_seed001_d0"])
+        for rows, listed, receipts, message in (
+                # A measured zero row beside an error receipt and an empty list.
+                (both, "", ["sw_ff_seed001"], "receipts differ"),
+                (both, "", ["pfd_ff_seed001_d1n"], "receipts differ"),
+                (("mc_pfd_cp.csv",), "sw,ff,1\n", [], "receipts differ"),
+                (both, "sw,ff,1\n", ["sw_ff_seed001"], "both measured and listed"),
+                (both, "pfd,ff,1\n", ["pfd_ff_seed001_d0"], "both measured and listed")):
+            with self.subTest(listed=listed, receipts=receipts):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.archive_members(rows, listed, receipts)
+        with self.assertRaisesRegex(ValueError, "split across jobs"):
+            self.archive_members(both, "", split=["pfd_ff_seed001_d0"])
+
     def test_collect_rejects_a_report_row_that_contradicts_the_worker_record(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -463,7 +541,8 @@ class Transport(unittest.TestCase):
         for name in fleet_archive.SAMPLES.values():
             (self.work / name).write_text("corner,seed\ntypical,1\n")
         (self.work / "pfd_ss_seed001_d0.log").touch()
-        tags, _ = fleet_archive.record_tags(self.work, samples=True)
+        tags, listed, _ = fleet_archive.record_tags(self.work, samples=True)
+        self.assertEqual(listed, set())
         self.assertEqual(tags, {"ctl_dc_typical_mc1_seedA_run1", "dc_typical_seed001",
                                 "dff_typical_seed001", "sw_typical_seed001",
                                 "pfd_typical_seed001_dm1n", "pfd_typical_seed001_d0",
