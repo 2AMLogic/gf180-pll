@@ -1,0 +1,13 @@
+# campaign: mc-cp-mismatch (errored draws)
+# record_id: 20261228-154956-c3a6435
+# generated_utc: 2026-12-28T15:49:56Z
+# pdk_variant: gf180mcuD
+# pdk_open_pdks_hash: f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7
+# pdk_root: <home>/.ciel/gf180mcuD
+# model_file: libs.tech/ngspice/sm141064.ngspice (+ sm141064_mim.ngspice via mimcap_* sections)
+# switches: design.ngspice defaults OVERRIDDEN by this campaign (sw_stat_global=0, sw_stat_mismatch=1 -> mismatch-only Monte Carlo, .option rndseed set per sample)
+# simulator: ngspice-47
+# netlist: design/pfd_cp.sch (xschem export)
+# corners: 21 corners, draws whose transient did not converge
+corner,seed,stage
+ss_125c_2.97v,138,sw

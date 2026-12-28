@@ -754,10 +754,11 @@ Notes on how to read this table:
     verdict statistic.
   - **±20 % does not pre-allocate for the bias generator** (still excluded, see
     below) or for the PVT points the campaign does not visit; that
-    is what the margin between 17.0863 % and 20 % is for — 2.9 points, or
-    7.6 standard errors of the binding corner's mean (SE 0.383503 %, n = 100)
-    at the 21-point axis, where the 3-point axis left 2.5 points and
-    5.2 standard errors (SE 0.487334 %). DR-018 wrote that sentence against the
+    is what the margin between 17.5558 % and 20 % is for — 2.4 points, or
+    7.7 standard errors of the binding corner's mean (SE 0.31757 %, n = 200)
+    at the 21-point axis at 200 draws per corner (#1092); at 100 draws it
+    was 2.9 points and 7.6 standard errors, and the 3-point axis left 2.5
+    points and 5.2 standard errors (SE 0.487334 %). DR-018 wrote that sentence against the
     folded 13.22 %; the headroom it describes is the smaller of the readings,
     and it is the one to plan against. A
     measurement above 20 % is a new decision record, not another widening.
@@ -798,6 +799,33 @@ Notes on how to read this table:
     campaign's. **No budget column and no verdict in this table moves** —
     term 3 uses 27.8 % of its ±20 fC — and what does move is `spec/pll.md`'s
     derived spur rows, in the next bullet.
+  - **The per-corner draw count rose to 200, and the figures held (#1092).**
+    `sim/mc-cp-mismatch/records/20261228-154956-c3a6435.md` re-measures the
+    campaign at the same 21 vertices with **200 attempted draws per corner** for terms 1,
+    2/2a, 3 and 4 (n = 100 and n = 16 before), which is what `klt yield`'s
+    sample-size verdict for the T1 item-6 envelopes (`signoff/yield/`) needs
+    to read `sufficient` at its default CI half-width. The record supersedes
+    `20261228-123958-9780310.md`. It reuses 21,356 measured sample units and
+    420 controls from that batch archive. A single local ngspice-47 host
+    re-executed all three PFD phases for seed 38 at every corner and repeated
+    the failed switching draw. All four terms pass at the same binding corners.
+
+    | # | n = 100 / 16 per corner (`2453bd0`) | n = 200 per corner (`c3a6435`) | Budget | Verdict |
+    |---|---|---|---|---|
+    | 1 | 17.9173 % (`sf`/−40 °C/3.63 V) | **17.5558 %** (`sf`/−40 °C/3.63 V) | ±20 % | PASS |
+    | 2/2a | 551.9 ps (`ss`/125 °C/3.63 V) | **563.6 ps** (`ss`/125 °C/3.63 V) | ±3 ns / ±2 ns | PASS |
+    | 3 | 5.30466 fC (`sf`/125 °C/3.63 V) | **5.20878 fC** (`sf`/125 °C/3.63 V) | ±20 fC | PASS |
+    | 4 | 1.01051 ns (`sf`/125 °C/3.63 V) | **961.2 ps** (`sf`/125 °C/3.63 V) | ±3 ns | PASS |
+
+    Term 1's margin to ±20 % is 2.4 points, or 7.7 standard errors of the
+    binding corner's mean (SE 0.31757 %, n = 200). One of the 4,200 switching
+    draws (seed 138 at `ss`/125 °C/2.97 V) does not converge — ngspice's
+    transient stalls on `vod#branch`, identically on two worker instance
+    types and in the local correction. The record lists this attempt in
+    `mc_cp_errored.csv`. Term 2a reports 199 usable draws and one error. The spec's derived
+    spur rows (`spec/pll.md`) still carry the 17.0863 % figure DR-034 priced
+    them at; re-pricing them at a later record's read is a decision record's
+    job, not this campaign's.
   - **The spec's derived rows carry the corrected statistic (DR-018
     Amendment A1, #490) at the widened corner axis (DR-034, #610).**
     `spec/pll.md`'s charge-accounting table carries term 1 "at its
