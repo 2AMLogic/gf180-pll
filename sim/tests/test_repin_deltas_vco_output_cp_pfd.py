@@ -528,9 +528,10 @@ class TheVcoTuningRangeIncrementRequalifiesTwoBenches(unittest.TestCase):
         self.assertIn("504 graded rows on the tuning", text)
         self.assertIn("288 on the supply bench", text)
         self.assertIn(self.FLIP_ISSUE, text)
-        self.assertIn(
-            "six band-select-mirror Monte Carlo / negative-control records",
-            text)
+        # The Monte Carlo family was this increment's stated remainder; the
+        # 2026-12-28 increment re-qualified three of its six records.
+        self.assertIn("partly re-qualified here (2026-12-28, on fleet receipts)",
+                      text)
 
 
 class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase):
@@ -548,6 +549,7 @@ class TheVcoMismatchFamilyIncrementRequalifiesOnFleetReceipts(unittest.TestCase)
     PAIRS = (
         ("20260927-214737-546a397", "20261228-015130-7926b7d", "Result -- PASS"),
         ("20260817-143524-0e9cfc9", "20261228-015245-ff9e7d6", "| **OVER** | 25 |"),
+        ("20260923-084925-1655e11", "20261228-021800-5819c33", "| **under** | 100 |"),
     )
 
     def _record_text(self, rid):
