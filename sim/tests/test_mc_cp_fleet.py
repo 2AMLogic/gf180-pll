@@ -637,6 +637,10 @@ simenv_run_deck_retried() {
                 # Supply collected units and stand in for the network publisher.
                 # The receipt-to-summary path is exercised in Transport.
                 fixture_env["SIM_FLEET_REPLAY"] = "1"
+                work = runner.parent.parent / "work"
+                work.mkdir()
+                for dut in ("dut.spice", "dut_dff.spice"):
+                    (work / dut).touch()
                 (runner.parent / "fleet_batch.py").write_text("print('ngspice-47')\n")
                 (runner.parent / "fleet_archive.py").write_text(
                     "import sys\nassert sys.argv[1] == 'publish'\n"

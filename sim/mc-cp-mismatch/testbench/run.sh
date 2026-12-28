@@ -1424,23 +1424,21 @@ if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
   mkdir -p "${WORK}/batch"
   exec 9>"${WORK}/batch/transport.lock"
   flock 9
-fi
-
-echo "mc-cp-mismatch: exporting design/ via xschem ..."
-"${REPO}/design/netlist.sh" --top pfd_cp "${WORK}" >/dev/null
-[ -f "${NETLIST}" ] || { echo "ERROR: ${NETLIST} not produced" >&2; exit 1; }
-
-[ -f "${DFF_NETLIST_SRC}" ] || {
-  echo "ERROR: ${DFF_NETLIST_SRC} missing -- run design/netlist.sh" >&2
-  exit 1
-}
-cat "${DFF_NETLIST_SRC}" "${DECK_DFF}" >"${DUT_DFF}"
-
-if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-  # Record the worker's simulator. Publication checks the same version and
-  # the executed PDK stamp on every sample and control receipt.
+  # Replay the same frozen DUTs that compose hashed into each unit key.
+  # Publishing verifies both DUTs against the measured units and snapshots.
+  for dut in "${NETLIST}" "${DUT_DFF}"; do
+    [ -f "${dut}" ] || { echo "ERROR: missing composed DUT: ${dut}" >&2; exit 1; }
+  done
   replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${WORK}/batch/control")
   simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
+else
+  echo "mc-cp-mismatch: exporting design/ via xschem ..."
+  "${REPO}/design/netlist.sh" --top pfd_cp "${WORK}" >/dev/null
+  [ -f "${NETLIST}" ] || { echo "ERROR: ${NETLIST} not produced" >&2; exit 1; }
+  [ -f "${DFF_NETLIST_SRC}" ] || {
+    echo "ERROR: ${DFF_NETLIST_SRC} missing -- run design/netlist.sh" >&2; exit 1
+  }
+  cat "${DFF_NETLIST_SRC}" "${DECK_DFF}" >"${DUT_DFF}"
 fi
 
 if [ "${1:-}" = "--check" ]; then
