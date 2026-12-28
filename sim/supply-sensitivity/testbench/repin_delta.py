@@ -429,6 +429,16 @@ def _trim_msb_node(snapshot: Path) -> str | None:
     raise ValueError(f"{snapshot}: cannot identify the trim wiring of pll_top.XLD")
 
 
+def _crossing_index(rows, source: Path) -> dict:
+    indexed = {}
+    for row in rows:
+        key = (row["bundle"], row["temp_c"], row["vdd_v"], row["window"])
+        if key in indexed:
+            raise ValueError(f"{source}: duplicate corner and window {key}")
+        indexed[key] = row
+    return indexed
+
+
 def crossing_rows(record: str, tables: dict) -> dict:
     """Attach the detector's effective trim to each measured corner and hold.
 
@@ -439,15 +449,14 @@ def crossing_rows(record: str, tables: dict) -> dict:
     folder = record_folder(record).resolve()
     snapshot = folder.parent.parent / "netlist-snapshots" / f"{folder.name}.spice"
     msb = _trim_msb_node(snapshot)
-    fields = ("bundle", "temp_c", "vdd_v", "window")
-    corners = {tuple(row[f] for f in fields): row["corner_id"]
-               for row in tables["supply_steady"] if row.get("corner_id")}
+    named_points = (row for row in tables["supply_steady"] if row.get("corner_id"))
+    steady_rows = _crossing_index(named_points, folder / "supply_steady.csv")
+    crossings = _crossing_index(tables["window_crossing"], folder / "window_crossing.csv")
     readings = _saved_crossing_levels(folder)
 
     rows = {}
-    for row in tables["window_crossing"]:
-        key = tuple(row[f] for f in fields)
-        corner = corners.get(key)
+    for key, row in crossings.items():
+        corner = steady_rows.get(key, {}).get("corner_id")
         rows[key] = dict(row, effective_trim_code=None)
         vdd = _num(row["vdd_v"])
         if msb is None or not corner or vdd is None or vdd <= 0:

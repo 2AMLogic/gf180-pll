@@ -822,8 +822,16 @@ calibration is 17 minutes on the fleet.
   0 V. DR-026 Decision 2 withdrew that observation as evidence for code 11.
   The [successor DC readings](supply-sensitivity/corners/20261221-111830-3550af2/crossing_levels.csv)
   give the measured node voltages in volts and the producing log's SHA-256
-  for each DR-013 crossing. To regenerate the table, pass the two named
-  `<corner_id>.log` files to `testbench/crossing_levels.py` with Python 3.
+  for each DR-013 crossing. From the repository root, with both phase logs
+  in the steady-state record directory, regenerate the CSV with
+
+  ```sh
+  run=sim/supply-sensitivity/corners/20261221-111830-3550af2
+  python3 sim/supply-sensitivity/testbench/crossing_levels.py \
+      "$run/ff_27c_3.63v_f100b6vc1p3964ff.log" \
+      "$run/typical_-40c_3.63v_f100b6vc1p4760typicalx368.log" > "$run/crossing_levels.csv"
+  ```
+
 - **Frozen band table and warm start.** At −40 °C both grids used band 6
   except at `ss`, which used band 5 on all three rails, including the 3.63 V
   point that crosses 1 ns. At 125 °C all cells used band 5. At 27 °C all

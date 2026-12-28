@@ -1102,6 +1102,15 @@ class SupplySensitivityRepin(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source digest mismatch"):
                 self.repin.crossing_rows(str(folder), tables)
 
+    def test_crossing_comparison_rejects_an_ambiguous_corner_and_window(self):
+        for table, conflicting_value in (("supply_steady", {"corner_id": "another_log"}),
+                                          ("window_crossing", {"verdict": "conflicting"})):
+            with self.subTest(table=table):
+                tables = self.repin.new_tables(self.STEADY)
+                tables[table].append(dict(tables[table][0], **conflicting_value))
+                with self.assertRaisesRegex(ValueError, rf"{table}\.csv.*duplicate"):
+                    self.repin.crossing_rows(self.STEADY, tables)
+
     def test_crossing_wiring_distinguishes_missing_and_unrecognized_snapshots(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp) / "record.spice"
@@ -1118,7 +1127,10 @@ class SupplySensitivityRepin(unittest.TestCase):
                 self.repin._trim_msb_node(snapshot)
 
     def test_crossing_code_requires_a_valid_supply_voltage(self):
-        tables = self.repin.new_tables(self.STEADY)
+        # Vary a single rail so the different supplies do not collapse to one key.
+        tables = {name: [r for r in rows if r["vdd_v"] == "3.63"]
+                  for name, rows in self.repin.new_tables(
+                      self.STEADY, ("supply_steady", "window_crossing")).items()}
         for voltage in ("nan", "inf", "", "0"):
             with self.subTest(voltage=voltage):
                 for table in ("supply_steady", "window_crossing"):
