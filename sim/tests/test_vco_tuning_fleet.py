@@ -51,6 +51,43 @@ def compose(grid, work, **env):
     run([str(BENCH / "run_batch.sh"), "compose", grid], env=dict(os.environ, RUN_BATCH_WORK=str(work), **env))
 
 
+def mirror(root):
+    """Copy what the runners need into `root`, so a test never writes the checkout."""
+    for name in ("sim/lib", "sim/vco-tuning-range/testbench"):
+        shutil.copytree(SIM.parent / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("sim/pdk.json", "design/netlist/vco.spice"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SIM.parent / name, root / name)
+    return root / "sim/vco-tuning-range"
+
+
+def stub_tools(root):
+    """A stub PDK, `ngspice` and `klt`; returns the environment that selects them."""
+    (root / "pdk" / "gf180mcuD" / "libs.tech" / "ngspice").mkdir(parents=True)
+    for name in ("design.ngspice", "sm141064.ngspice"):
+        (root / "pdk" / "gf180mcuD" / "libs.tech" / "ngspice" / name).write_text("")
+    (root / "pdk" / "gf180mcuD" / "SOURCES").write_text(f"open_pdks {fleet.PDK['open_pdks']}\n")
+    stub = root / "bin"
+    stub.mkdir()
+    # The stub leaves an empty log where simenv_run_deck expects one.
+    (stub / "ngspice").write_text("#!/bin/sh\n: > ngspice.log\nexit 0\n")
+    (stub / "klt").write_text("#!/bin/sh\nexit 0\n")
+    for tool in stub.iterdir():
+        tool.chmod(0o755)
+    env = dict(os.environ, GF180_PDK_ROOT=str(root / "pdk" / "gf180mcuD"), PDK_ROOT=str(root / "pdk"),
+               SIM_NGSPICE_BIN=str(stub / "ngspice"), SIM_FLEET_REPLAY="0", PATH=f"{stub}:{os.environ['PATH']}")
+    for name in ("CONTROL_SEED_A", "CONTROL_SEED_B", "N_SAMPLES", "RUN_BATCH_WORK", "SIM_RESUME"):
+        env.pop(name, None)
+    return env
+
+
+def worker_environment():
+    return {"capture": "ok",
+            "pdk": {"variant": fleet.PDK["variant"], "stamp_scope": "executed",
+                    "stamp_text": "open_pdks " + fleet.PDK["open_pdks"]},
+            "simulator": {"version_probe": "ok", "version_banner": "** ngspice-47 :"}}
+
+
 def run(cmd, env=None, check=True):
     return subprocess.run(cmd, env=env, check=check, capture_output=True, text=True)
 
@@ -106,45 +143,32 @@ class DeckBytes(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.work = Path(cls.tmp.name)
+        cls.exp = mirror(cls.work / "repo")
+        env = stub_tools(cls.work)
         cls.pdk = cls.work / "pdk"
-        (cls.pdk / "gf180mcuD" / "libs.tech" / "ngspice").mkdir(parents=True)
-        stub = cls.work / "bin"
-        stub.mkdir()
-        # The stub leaves an empty log where simenv_run_deck expects one, so a
-        # stale log from an earlier real run of the same tag cannot be read.
-        (stub / "ngspice").write_text("#!/bin/sh\n: > ngspice.log\nexit 0\n")
-        (stub / "ngspice").chmod(0o755)
-        cls.env = dict(os.environ, GF180_PDK_ROOT=str(cls.pdk / "gf180mcuD"), SIM_NGSPICE_BIN=str(stub / "ngspice"),
-                       PDK_ROOT=str(cls.pdk), SIM_FLEET_REPLAY="0", PATH=f"{stub}:{os.environ['PATH']}")
         for grid in ("nominal", "band0", "pairgrid", "control"):
             compose(grid, cls.work / grid)
         # One local unit per runner, composed by simenv_run_deck itself with a stub engine.
-        for name in ("work-mismatch/band0_seed001", "work-band0-worst-corner/band0_seed001",
-                     "work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001"):
-            shutil.rmtree(EXP / name, ignore_errors=True)
         for script, args in (("run_mismatch.sh", ["--one", "0", "0", "0", "0", "6526290", "1"]),
                              ("run_band0_worst_corner.sh", ["--one", "1"]),
                              ("run_band_pair_worst_corner.sh", ["--one", "8", "1"])):
             # The stub engine prints no measurements, so the runner's parser
             # fails afterwards; the composed deck.sp is written before that.
-            run([str(BENCH / script), *args, str(cls.work / "out.csv")], env=cls.env, check=False)
+            run([str(cls.exp / "testbench" / script), *args, str(cls.work / "out.csv")], env=env, check=False)
 
     @classmethod
     def tearDownClass(cls):
-        for name in ("work-mismatch/band0_seed001", "work-band0-worst-corner/band0_seed001",
-                     "work-band-pair-worst-corner/pair_ss_125c_3.63v_b0b1_seed001"):
-            shutil.rmtree(EXP / name, ignore_errors=True)
         cls.tmp.cleanup()
 
     def local_deck(self, tag):
-        cards = deck_cards(EXP / tag / "deck.sp")
+        cards = deck_cards(self.exp / tag / "deck.sp")
         return [line.replace(f"{self.pdk}/", "$PDK_ROOT/") for line in cards]
 
     def fleet_deck(self, grid, tag):
         return without_pin(deck_cards(self.work / grid / "batch" / "decks" / f"{tag}.spice"))
 
     def assert_same_cards(self, grid, tag, local_tag):
-        local = [line.replace(f'.include "{EXP}/testbench/', '.include "') for line in self.local_deck(local_tag)]
+        local = [line.replace(f'.include "{self.exp}/testbench/', '.include "') for line in self.local_deck(local_tag)]
         self.assertEqual(self.fleet_deck(grid, tag), local)
 
     def test_single_band_sample_deck(self):
@@ -258,6 +282,60 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stdout"):
             fleet.main("verify", self.batch)
 
+    def launch(self):
+        fleet.main("compose", self.batch)
+        name, = fleet.load(self.batch / "requests.json")["requests"]
+        (self.batch / Path(name).stem).mkdir()
+        fleet.save(self.batch / Path(name).stem / "batch-receipt.json", {"job_id": "job-1"})
+        fleet.save(self.batch / "accepted.json", {name: "job-1"})
+        return name
+
+    def fleet_says(self, state, broken=()):
+        def check_output(cmd):
+            if "--job-status" in cmd:
+                return json.dumps({"job_id": cmd[-1], "state": state, "terminal": state != "running"})
+            if state == "cancelled":
+                raise subprocess.CalledProcessError(1, cmd, output=b"")
+            report = json.loads(self.attach(cmd))
+            for row in report["units"]:
+                if row["id"] in broken:
+                    out = Path(cmd[cmd.index("-o") + 1]) / row["id"] / "unit.json"
+                    record = fleet.load(out)
+                    record["result"]["status"] = row["status"] = "error"
+                    fleet.save(out, record)
+                    report["status"] = "error"
+            if report["status"] != "pass":
+                raise subprocess.CalledProcessError(1, cmd, output=json.dumps(report))
+            return json.dumps(report)
+        return patch.object(subprocess, "check_output", side_effect=check_output)
+
+    def pending_after_retry(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            fleet.main("retry", self.batch)
+        self.assertEqual(fleet.load(self.batch / "accepted.json"), {})
+        name, = fleet.load(self.batch / "requests.json")["requests"]
+        # No launch receipt survives for the new plan, so submit launches again.
+        self.assertIsNone(fleet.accepted_job(self.batch, name, {}))
+        return [d["id"] for d in fleet.load(self.batch / name)["decks"]]
+
+    def test_retry_salvages_good_units_and_relaunches_only_the_failed_one(self):
+        self.launch()
+        with self.fleet_says("done", broken=[self.tags[1]]):
+            self.assertEqual(self.pending_after_retry(), [self.tags[1]])
+        fleet.cached(self.work, self.tags[0], self.units[self.tags[0]])
+
+    def test_retry_retires_a_cancelled_job_with_the_same_request_name(self):
+        name = self.launch()
+        with self.fleet_says("cancelled"):
+            self.assertEqual(self.pending_after_retry(), self.tags)
+        self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [name])
+
+    def test_retry_keeps_a_live_job(self):
+        name = self.launch()
+        with self.fleet_says("running"), contextlib.redirect_stdout(io.StringIO()):
+            fleet.main("retry", self.batch)
+        self.assertEqual(fleet.load(self.batch / "accepted.json"), {name: "job-1"})
+
     def test_check_log_requires_both_bands_and_refuses_an_ngspice_error(self):
         fleet.check_log(self.stdout, "pair")
         for bad in (self.stdout.splitlines(keepends=True)[0], b"Error: measure failed\n" + self.stdout,
@@ -288,12 +366,15 @@ class ArchiveMembership(unittest.TestCase):
         (self.directory / "per_point.csv").write_text("point_id\n")
         (self.directory / "mismatch.csv").write_text("point_id,seed\nss_125c_3.63v_b0b1,200\n")
         tags, csvs = fleet_archive.record_tags(self.directory, "pairgrid")
-        self.assertEqual(tags["pairgrid"], {"pair_ss_125c_3.63v_b0b1_seed200"})
-        self.assertEqual(csvs, ["negative_control.csv", "mismatch.csv", "per_point.csv"])
-        (self.directory / "negative_control.csv").unlink()
-        tags, csvs = fleet_archive.record_tags(self.directory, "control")
-        self.assertEqual(tags, {"control": set()})
-        self.assertEqual(csvs, [])
+        self.assertEqual(tags, {"pairgrid": {"pair_ss_125c_3.63v_b0b1_seed200"}})
+        self.assertEqual(csvs, ["mismatch.csv", "per_point.csv"])
+
+    def test_a_header_only_or_absent_csv_is_not_evidence(self):
+        with self.assertRaisesRegex(ValueError, "missing negative_control.csv"):
+            fleet_archive.record_tags(self.directory, "control")
+        (self.directory / "negative_control.csv").write_text("stage,corner,run\n")
+        with self.assertRaisesRegex(ValueError, "without mismatch.csv"):
+            fleet_archive.record_tags(self.directory, "nominal")
 
     def test_execution_summary_names_each_source_grid_once(self):
         evidence = {
@@ -312,6 +393,77 @@ class ArchiveMembership(unittest.TestCase):
             "  - Control units: 1 reused from the `control` grid (1 job).",
             "  - Sample units: 2 from the `nominal` grid (1 job).",
         ])
+
+
+class Replay(unittest.TestCase):
+    """run_mismatch.sh over fabricated receipts, in a copy of the tree, with no simulator."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.repo = root / "repo"
+        self.exp = mirror(self.repo)
+        self.env = dict(stub_tools(root), N_SAMPLES="1")
+        for grid in ("control", "nominal"):
+            run([str(self.exp / "testbench/run_batch.sh"), "compose", grid], env=self.env)
+            self.collect(grid)
+        self.env["SIM_FLEET_REPLAY"] = "1"
+        # Stands in for the store: writes the manifest, and records whether
+        # each grid's lock was still held while the evidence was published.
+        put = self.repo / "sim/lib/artifact-put.sh"
+        put.write_text(f'''#!/bin/sh
+for g in control nominal; do
+  flock -n "{self.exp}/work/$g/batch/transport.lock" true && echo "$g unlocked" >>"{root}/locks"
+done
+echo checked >>"{root}/locks"
+mkdir -p "{self.repo}/manifests/artifacts"
+printf '{{"entries":[{{"sha256":"%s"}}]}}' "$(sha256sum "$3" | cut -d' ' -f1)" \\
+  >"{self.repo}/manifests/artifacts/$1-$2.manifest.json"
+''')
+        self.locks = root / "locks"
+
+    def collect(self, grid):
+        batch = self.exp / "work" / grid / "batch"
+        rows = (batch / "units.tsv").read_text().splitlines()
+        for tag, stage, corner, timeout, deck in (row.split("\t") for row in rows):
+            text = (batch / "decks" / f"{tag}.spice").read_bytes()
+            key = {"deck": f"{tag}.spice", "engine": "ngspice", "deck_sha256": fleet.sha(text), "inputs": {},
+                   "includes": {n: fleet.sha((batch / "decks" / n).read_bytes()) for n in (deck, "vco.spice")},
+                   "outputs": [], "timeout_s": int(timeout), "engine_version": "47"}
+            # Differs by point and by mismatch seed; mismatch OFF ignores the seed.
+            point = tag.split("_mc")[0]
+            draw = "off" if "_mc0_" in tag else tag.rsplit("_", 1)[0] if "run" in tag else tag
+            value = 1 + int(fleet.sha(f"{point} {draw}".encode())[:6], 16)
+            data = f"f1 = {value}\ni1 = {value}\n".encode()
+            directory = batch.parent / tag
+            directory.mkdir()
+            (directory / "ngspice.log").write_bytes(data)
+            fleet.save(directory / "fleet.json", {
+                "id": tag, "job_id": f"job-{grid}", "source_grid": grid, "key": key,
+                "worker_environment": worker_environment(), "stdout_sha256": fleet.sha(data)})
+
+    def replay(self, **env):
+        return run([str(self.exp / "testbench/run_mismatch.sh")], env=dict(self.env, **env), check=False)
+
+    def test_replay_holds_both_locks_and_records_the_workers_simulator(self):
+        proc = self.replay()
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        self.assertEqual(self.locks.read_text().split(), ["checked"])
+        evidence, = (self.exp / "work/evidence").iterdir()
+        for name in ("mismatch.csv", "negative_control.csv"):
+            self.assertIn("# simulator: ngspice-47", (evidence / name).read_text())
+
+    def test_replay_refuses_seeds_the_executed_decks_do_not_carry(self):
+        proc = self.replay(CONTROL_SEED_A="5", CONTROL_SEED_B="11")
+        self.assertEqual(proc.returncode, 3, proc.stderr[-3000:])
+        self.assertIn("differ from the deck that executed", proc.stderr)
+        self.assertEqual(list((self.exp / "records").glob("*.md")), [])
+
+    def test_replay_refuses_a_bad_receipt_before_writing_evidence(self):
+        (self.exp / "work/nominal/band7_seed001/fleet.json").unlink()
+        self.assertNotEqual(self.replay().returncode, 0)
+        self.assertFalse((self.exp / "work/evidence").exists())
 
 
 if __name__ == "__main__":

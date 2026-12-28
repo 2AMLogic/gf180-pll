@@ -526,6 +526,8 @@ class ReplayGuard(unittest.TestCase):
             runner = repo / "sim/vco-tuning-range/testbench/run_mismatch.sh"
             runner.parent.mkdir(parents=True)
             shutil.copyfile(SIM / runner.relative_to(repo / "sim"), runner)
+            replay = runner.with_name("fleet_replay.sh")
+            shutil.copyfile(SIM / replay.relative_to(repo / "sim"), replay)
             lib = repo / "sim/lib/simenv.sh"
             lib.parent.mkdir()
             # Only stub the tools and the engine. Run the production entry

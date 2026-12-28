@@ -59,6 +59,7 @@
 #   ./run_batch.sh submit <grid>             # --submit-only each request (persist each accepted job)
 #   ./run_batch.sh status <grid>             # one klt sim --job-status line per job
 #   ./run_batch.sh collect <grid>            # --attach every job, copy stdout -> WORK/<tag>/ngspice.log
+#   ./run_batch.sh retry <grid>              # retire confirmed failed jobs, salvaging good units; then submit
 #   ./run_batch.sh recover <grid>            # re-attach jobs from the original two-column jobs.tsv
 #   ./run_batch.sh publish <grid> <record-id> # store verified evidence from an existing record
 #   ./run_batch.sh verify <grid>             # every expected tag present + parseable (no klt)
@@ -314,7 +315,7 @@ do_compose() {
 
 case "${GRID}" in
   control|nominal|band0|pairgrid) ;;
-  *) echo 'usage: run_batch.sh {compose|submit|status|collect|recover|publish|verify} {control|nominal|band0|pairgrid}' >&2; exit 2 ;;
+  *) echo 'usage: run_batch.sh {compose|submit|status|collect|retry|recover|publish|verify} {control|nominal|band0|pairgrid}' >&2; exit 2 ;;
 esac
 mkdir -p "${BATCH_DIR}"
 # The grids share nothing at the tag level but each grid's ledger is

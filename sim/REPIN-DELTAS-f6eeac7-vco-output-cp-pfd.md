@@ -1233,22 +1233,18 @@ done
 | band 0 at `ss`/125 °C/3.63 V, Vctrl 2.7 V (Linux lineage) | `f1` 9.75650e+06, `i1` 1.014746e-04 | `f1` 9.73040e+06, `i1` 1.00816e-04 | `f1` 9.74747e+06, `i1` 1.01315e-04 |
 | B0→B1 joint draw, same corner (Darwin lineage) | `f_A` 9.74225e+06, `f_B` 7.46223e+06 | `f_A` 9.75021e+06, `f_B` 7.45602e+06 | `f_A` 9.62827e+06, `f_B` 7.28295e+06 |
 
-Every unit is a mismatch-ON draw, so the comparable fact is the *draw*: the
-Linux-lineage seeds read within 0.27 % of the predecessor on `f1` on both
-simulators (the seed-to-seed spread of these samples is 13 % of the mean),
-i.e. the same draw survives the PDK change and the 46→42/47 simulator
-change, with a sub-0.3 % residue on the frequency integral and up to 2 %
-on the average-current integral. The two simulators bracket the
-predecessor's reading, so the residue follows the simulator build, not the
-PDK. The paired old-PDK control the `mc-cp-mismatch` section runs (same
-binary, both PDK trees) was **not** run here: no `c6d73a3` tree is
-installed on this worker and the retired tag's release asset was not
-retrievable, so the PDK-alone half is established by the mismatch-OFF
-readouts below, which are seed-independent and agree to 0.12 %. The
-Darwin-lineage joint draw differs by 1.2–2.4 %: a different host draws a
-different sample (`sim/README.md` "Statistical convention", #611), so
-per-seed comparison is meaningless there and the distribution-level tables
-below are the comparable quantity.
+**PDK-only attribution is outstanding.** The paired old-PDK control #826 asks
+for, and the `mc-cp-mismatch` section runs (same binary, same host, both PDK
+trees), was **not** run here: no `c6d73a3` tree is installed on this worker
+and the retired tag's release asset was not retrievable. The probes above
+both use the new PDK, so they do not isolate it: at band 7 both builds read
+`f1` 2.87837e+08 against the predecessor's 2.87815e+08, which they do not
+bracket. Every other comparison in this section changes the PDK together with
+the simulator and the host, so no difference reported here is attributed to
+any one of them. The seed convention is host-scoped (`sim/README.md`
+"Statistical convention", #611), so a seed that reads close across hosts is
+not evidence of the same draw; the sample records are compared as
+distributions.
 
 **Fleet, attested.** Each record's archive holds one receipt per unit —
 fleet job id, worker environment stamp, stdout sha256 — and one worker stamp
@@ -1277,24 +1273,27 @@ re-pin:
 
 | leg readout, 25 points | old (ngspice-46 Darwin + `c6d73a3`) → new (ngspice-47 fleet + `f6eeac7`) |
 |---|---|
-| `f1`, mismatch OFF (`mc0_seedA`), per point | max abs rel change **0.115 %** (23 of 25 points within 0.07 %) |
-| mismatch ON, seed 1, per point | 0.7 % … 8.1 % — a different host's draw, not a PDK effect |
+| `f1`, mismatch OFF (`mc0_seedA`), per point | max abs rel change **0.115 %** (21 of 25 points within 0.07 %) |
+| `i1`, mismatch OFF (`mc0_seedA`), per point | max abs rel change **1.5 %** |
+| mismatch ON, seed 1, per point | `f1` 0.7 % … 8.1 % — different hosts, so different samples |
 | legs | 75/75 PASS → 75/75 PASS |
 
 ```bash
 W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-015130-7926b7d
 sim/vco-tuning-range/testbench/run_mismatch.sh --recheck-control 20261228-015130-7926b7d   # all legs PASS, no simulator
-# Per-point old/new comparison of both legs: join the two negative_control.csv files on
-# (stage, corner, run, metric) -- corners/20260927-214737-546a397/ and "$W"/.
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260927-214737-546a397 "$W"
 ```
 
-The 3-point control `20260927-094524-b994116` (Linux lineage) is the
-predecessor's own pre-widening subset: its three points are this record's
-first three rows, and their fifteen runs reproduce it to **0.18 % on `f1`
-and 1.2 % on `i1`, mismatch ON and OFF alike** — the same-draw residue the
-local probes above measured, across the PDK change, the simulator bump and
-the local→fleet move at once. It gets no separate successor (see the end of
-this section).
+The 3-point control `20260927-094524-b994116` is the predecessor's own
+pre-widening subset: its three points are this record's first three rows, and
+their fifteen runs read within **0.18 % on `f1` and 1.2 % on `i1`**, mismatch
+ON and OFF alike. It gets no separate successor (see the end of this
+section).
+
+```bash
+W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-015130-7926b7d
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260927-094524-b994116 "$W"
+```
 
 ### `20261228-015245-ff9e7d6` vs `20260817-143524-0e9cfc9` (nominal two-band sample)
 
@@ -1302,11 +1301,9 @@ The record: N = 25 mismatch samples per band, bands 0 and 7 at
 `typical`/27 °C/3.30 V, Vctrl = 1.8 V, 50 sample units from 1 job plus the
 125 control units reused from the control grid (the current runner embeds
 the control; the predecessor predated it). Minted from the clean tree at
-`ff9e7d6`; control 75/75 legs PASS. The predecessor is the Linux lineage,
-so the same seeds are the same draws: **all 50 samples reproduce it to
-within 0.26 % on `f_hz`** (median 0.06 %; band 7 within 0.21 %, median
-0.008 %), against a seed-to-seed sd of 13 % (band 0) and 5 % (band 7) of
-the mean. Figures from each record's committed CSV:
+`ff9e7d6`; control 75/75 legs PASS. The two samples are compared as
+distributions (`sim/README.md` #611). Figures from each record's committed
+CSV:
 
 | band | f mean (Hz) old → new | f sd (Hz) old → new | 3σ as % of mean old → new | vs 26.8 % proxy headroom |
 |---|---|---|---|---|
@@ -1315,8 +1312,7 @@ the mean. Figures from each record's committed CSV:
 
 ```bash
 W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-015245-ff9e7d6
-# Per-seed comparison: join corners/20260817-143524-0e9cfc9/mismatch.csv and "$W"/mismatch.csv
-# on (band, seed); the record's own table is stats over the new file's f_hz column.
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260817-143524-0e9cfc9 "$W"
 ```
 
 No verdict flips (the band-0 OVER / band-7 under reading is unchanged and
@@ -1327,9 +1323,8 @@ file.
 
 The record: N = 100 mismatch samples of band 0 at `ss`/125 °C/3.63 V,
 Vctrl = 2.7 V — the point the B0→B1 overlap ratio is thinnest — 100 units
-from 1 job, minted from the clean tree at `5819c33`. Linux lineage, same
-draws: **all 100 samples reproduce the predecessor to within 0.20 % on
-`f_hz`** (median 0.07 %) against a seed-to-seed sd of 8 % of the mean.
+from 1 job, minted from the clean tree at `5819c33`. The two samples are
+compared as distributions (`sim/README.md` #611):
 
 | band 0 at its own worst corner | f mean (Hz) | f sd (Hz) | 3σ as % of mean | vs 31.88 % (B0→B1 pair) |
 |---|---|---|---|---|
@@ -1338,7 +1333,7 @@ draws: **all 100 samples reproduce the predecessor to within 0.20 % on
 
 ```bash
 W=$(mktemp -d); python3 sim/vco-tuning-range/testbench/fleet_archive.py restore "$W" 20261228-021800-5819c33
-# Per-seed comparison: join corners/20260923-084925-1655e11/mismatch.csv and "$W"/mismatch.csv on seed.
+python3 sim/vco-tuning-range/testbench/compare_repin.py sim/vco-tuning-range/corners/20260923-084925-1655e11 "$W"
 ```
 
 No verdict flip; nothing to file.
@@ -1349,7 +1344,7 @@ No verdict flip; nothing to file.
   the same claim as the 25-point control it was the pre-widening form of:
   same deck, same five runs, same three legs, and its three points are the
   first three rows of `20261228-015130-7926b7d`, whose fifteen runs
-  reproduce it to 0.18 % on `f1`. It is superseded in substance by that
+  read within 0.18 % of it on `f1`. It is superseded in substance by that
   record and gets no separate one; the derivation script will keep listing
   it until a record's `Supersedes` names it, exactly as it keeps listing the
   `cp-compliance` residual above.

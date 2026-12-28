@@ -228,19 +228,10 @@ fi
 # With SIM_FLEET_REPLAY=1 this file then runs its ENTIRE reduction, control,
 # statistics and record-minting path unchanged, minus the local ngspice.
 #
-# Call as:  if ! fleet_replay_skip "${tag}" [cache-root]; then simenv_run_deck_retried ...; fi
-# Returns 0 (skip the engine) when replaying and the log is present; 1 when
-# not replaying (the caller runs ngspice as before); exits 3 when replaying
-# and the log is missing.
-fleet_replay_skip() {
-  if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then return 1; fi
-  local tag="$1" root="${2:-${WORK}}"
-  if [ -s "${root}/${tag}/ngspice.log" ]; then return 0; fi
-  echo "ERROR: SIM_FLEET_REPLAY=1 but ${root}/${tag}/ngspice.log is missing." >&2
-  echo "       Refusing to fall back to a local ngspice run; collect the unit" >&2
-  echo "       first (testbench/run_batch.sh collect ${FLEET_GRID:-<grid>})." >&2
-  exit 3
-}
+# fleet_replay.sh defines fleet_replay_open (grid locks and receipt checks) and
+# fleet_replay_skip (per-unit log presence and settings check).
+# shellcheck source=fleet_replay.sh
+. "${HERE}/fleet_replay.sh"
 
 # Tree state as the campaign STARTED, not as the record renders (#826). The
 # minting heredocs below call simenv_env_block after this run has already
@@ -321,11 +312,11 @@ run_one() {
   tsettle=$(awk -v f="${flo}" 'BEGIN{printf "%.6g", 1.2*4/f}')
   tstop=$(awk -v ts="${tsettle}" -v f="${flo}" 'BEGIN{printf "%.6g", ts + 1.2*7/f}')
   tmax=$(awk -v f="${fhi}" 'BEGIN{printf "%.6g", 1/(80*f)}')
-  if ! fleet_replay_skip "${tag}"; then
-    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${CORNER}" "${TEMP}" \
-      "vsup=${VDD}" "vctrl=${VCTRL}" "b0v=$((b0))*${VDD}" "b1v=$((b1))*${VDD}" "b2v=$((b2))*${VDD}" \
-      "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
-      "mc_mismatch=1" "rndseed=${seed}" >/dev/null
+  local kvs=("vsup=${VDD}" "vctrl=${VCTRL}" "b0v=$((b0))*${VDD}" "b1v=$((b1))*${VDD}" "b2v=$((b2))*${VDD}"
+    "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}"
+    "mc_mismatch=1" "rndseed=${seed}")
+  if ! fleet_replay_skip "${tag}" "${WORK}" "${CORNER}" "${TEMP}" "${kvs[@]}"; then
+    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${CORNER}" "${TEMP}" "${kvs[@]}" >/dev/null
   fi
   local log="${WORK}/${tag}/ngspice.log" f i
   f=$(simenv_meas "${log}" f1)
@@ -435,11 +426,11 @@ control_run_one() {
   tsettle=$(awk -v f="${flo}" 'BEGIN{printf "%.6g", 1.2*4/f}')
   tstop=$(awk -v ts="${tsettle}" -v f="${flo}" 'BEGIN{printf "%.6g", ts + 1.2*7/f}')
   tmax=$(awk -v f="${fhi}" 'BEGIN{printf "%.6g", 1/(80*f)}')
-  if ! fleet_replay_skip "${tag}" "${CONTROL_WORK}"; then
-    simenv_run_deck_retried "${DECK}" "${CONTROL_WORK}" "${tag}" "${libs}" "${temp}" \
-      "vsup=${vdd}" "vctrl=${vctrl}" "b0v=$((b0))*${vdd}" "b1v=$((b1))*${vdd}" "b2v=$((b2))*${vdd}" \
-      "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}" \
-      "mc_mismatch=${mism}" "rndseed=${seed}" >/dev/null
+  local kvs=("vsup=${vdd}" "vctrl=${vctrl}" "b0v=$((b0))*${vdd}" "b1v=$((b1))*${vdd}" "b2v=$((b2))*${vdd}"
+    "tsettle=${tsettle}" "tstop=${tstop}" "tstep=${tmax}" "tmax=${tmax}"
+    "mc_mismatch=${mism}" "rndseed=${seed}")
+  if ! fleet_replay_skip "${tag}" "${CONTROL_WORK}" "${libs}" "${temp}" "${kvs[@]}"; then
+    simenv_run_deck_retried "${DECK}" "${CONTROL_WORK}" "${tag}" "${libs}" "${temp}" "${kvs[@]}" >/dev/null
   fi
   local log="${CONTROL_WORK}/${tag}/ngspice.log" f i
   f=$(simenv_meas "${log}" f1)
@@ -518,9 +509,11 @@ mkdir -p "${WORK}"
 # record text keeps naming `corners/<id>/…` either way; under replay those
 # paths name members of the archive.
 if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-  mkdir -p "${WORK}/batch" "${CONTROL_WORK}"
-  exec 9>"${WORK}/batch/transport.lock"
-  flock 9
+  if [ "${1:-}" = "--control" ]; then
+    fleet_replay_open control
+  else
+    fleet_replay_open control "${FLEET_GRID}"
+  fi
 fi
 record_evidence_dir() {
   if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then echo "${EXP}/work/evidence/$1"; else echo "${EXP}/corners/$1"; fi
@@ -537,12 +530,6 @@ finalize_evidence() {
   local grid="$1"
   FLEET_PROVENANCE=""
   if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-    # The record's simulator line is the worker's, read from the first
-    # verified receipt of this grid. Publication checks that same version and
-    # the executed PDK stamp on every sample and control receipt, so it is
-    # read here, at publication, after every unit has been consumed.
-    replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${EXP}/work/${grid}/batch")
-    simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
     FLEET_PROVENANCE=$(python3 "${HERE}/fleet_archive.py" publish "${CORNERSDIR}" "${grid}" "${RID}")
   fi
 }

@@ -243,15 +243,8 @@ if [ "${SIM_FLEET_REPLAY:-0}" = "1" ]; then WORK="${EXP}/work/${FLEET_GRID}"; fi
 # fleet, and collects each unit's stdout to <cache root>/<tag>/ngspice.log;
 # with SIM_FLEET_REPLAY=1 this file then runs its reduction and record
 # minting unchanged, minus the local ngspice. A missing log is a hard error.
-fleet_replay_skip() {
-  if [ "${SIM_FLEET_REPLAY:-0}" != "1" ]; then return 1; fi
-  local tag="$1"
-  if [ -s "${WORK}/${tag}/ngspice.log" ]; then return 0; fi
-  echo "ERROR: SIM_FLEET_REPLAY=1 but ${WORK}/${tag}/ngspice.log is missing." >&2
-  echo "       Refusing to fall back to a local ngspice run; collect the unit" >&2
-  echo "       first (testbench/run_batch.sh collect ${FLEET_GRID})." >&2
-  exit 3
-}
+# shellcheck source=fleet_replay.sh
+. "${HERE}/fleet_replay.sh"
 
 # Tree state as the campaign STARTED, not as the record renders (#826); see
 # run_mismatch.sh.
@@ -416,14 +409,14 @@ run_one() {
   local a0 a1 a2 b0 b1 b2
   a0=$(( band_a & 1 )); a1=$(( (band_a >> 1) & 1 )); a2=$(( (band_a >> 2) & 1 ))
   b0=$(( band_b & 1 )); b1=$(( (band_b >> 1) & 1 )); b2=$(( (band_b >> 2) & 1 ))
-  if ! fleet_replay_skip "${tag}"; then
-    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${libs}" "${temp}" \
-      "vsup=${vdd}" "vctrl0=${VCTRL_A}" "vctrl1=${VCTRL_B}" \
-      "b0c0=${a0}" "b1c0=${a1}" "b2c0=${a2}" \
-      "b0c1=${b0}" "b1c1=${b1}" "b2c1=${b2}" \
-      "ts0=${ts0}" "tstop0=${tstop0}" "tmax0=${tmax0}" \
-      "ts1=${ts1}" "tstop1=${tstop1}" "tmax1=${tmax1}" \
-      "rndseed=${seed}" >/dev/null
+  local kvs=("vsup=${vdd}" "vctrl0=${VCTRL_A}" "vctrl1=${VCTRL_B}"
+    "b0c0=${a0}" "b1c0=${a1}" "b2c0=${a2}"
+    "b0c1=${b0}" "b1c1=${b1}" "b2c1=${b2}"
+    "ts0=${ts0}" "tstop0=${tstop0}" "tmax0=${tmax0}"
+    "ts1=${ts1}" "tstop1=${tstop1}" "tmax1=${tmax1}"
+    "rndseed=${seed}")
+  if ! fleet_replay_skip "${tag}" "${WORK}" "${libs}" "${temp}" "${kvs[@]}"; then
+    simenv_run_deck_retried "${DECK}" "${WORK}" "${tag}" "${libs}" "${temp}" "${kvs[@]}" >/dev/null
   fi
   local log="${WORK}/${tag}/ngspice.log" la lb fa ia fb ib
   la=$(grep "^MCVCOPAIR_A " "${log}" | tail -1)
@@ -537,13 +530,6 @@ case "${1:-}" in
     ;;
 esac
 
-if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-  # Record the worker's simulator. Publication checks the same version and
-  # the executed PDK stamp on every receipt.
-  replay_simulator=$(python3 "${HERE}/fleet_batch.py" simulator "${WORK}/batch")
-  simenv_ngspice_version() { printf '%s\n' "${replay_simulator}"; }
-fi
-
 simenv_require_tools
 mkdir -p "${WORK}"
 
@@ -583,15 +569,15 @@ fi
 # Evidence location. A local run commits corners/<id>/; a fleet run (#826)
 # publishes one archive to the artifact store and commits its manifest.
 if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
-  mkdir -p "${WORK}/batch"
-  exec 9>"${WORK}/batch/transport.lock"
-  flock 9
+  fleet_replay_open "${FLEET_GRID}"
 fi
 record_evidence_dir() {
   if [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then echo "${EXP}/work/evidence/$1"; else echo "${EXP}/corners/$1"; fi
 }
 
-if [ "${SIM_RESUME:-0}" != "1" ]; then
+# Replay costs no simulator time, so it always regenerates the per-draw rows:
+# run_one appends, and a kept CSV would gain a second copy of its row.
+if [ "${SIM_RESUME:-0}" != "1" ] || [ "${SIM_FLEET_REPLAY:-0}" = 1 ]; then
   rm -f "${WORK}"/mc_*.csv
 else
   echo "vco-tuning-range band-pair: SIM_RESUME=1 -- keeping any already-completed per-draw CSVs from a prior run"

@@ -34,17 +34,22 @@ def seed_tag(prefix, seed):
     return f"{prefix}_seed{int(seed):03}"
 
 
+def sources(grid):
+    """The grids a record reduces: the single-band campaigns embed the control."""
+    return ("control", grid) if grid == "nominal" else (grid,)
+
+
 def record_tags(directory, grid):
     """Return (tags by source grid, CSV names) for the rows this record reduced.
 
     `grid` is the sample grid the record minted from, or `control` for the
-    standalone control record. Every record that carries the control table
-    names the control grid, since its rows were reduced from those units.
+    standalone control record.
     """
-    tags = {"control": set(), grid: set()}
+    tags = {source: set() for source in sources(grid)}
     csvs = []
     control = directory / "negative_control.csv"
-    if control.exists():
+    if "control" in tags:
+        require(control.exists(), f"{directory}: missing negative_control.csv")
         csvs.append(control.name)
         with control.open() as stream:
             for row in csv.DictReader(line for line in stream if not line.startswith("#")):
@@ -53,6 +58,7 @@ def record_tags(directory, grid):
     if grid != "control":
         require(samples.exists(), f"{directory}: sample record without mismatch.csv")
         csvs.append(samples.name)
+        rows = 0
         with samples.open() as stream:
             for row in csv.DictReader(line for line in stream if not line.startswith("#")):
                 if grid == "pairgrid":
@@ -60,9 +66,11 @@ def record_tags(directory, grid):
                 else:
                     tag = seed_tag(f"band{int(row['band'])}", row["seed"])
                 tags[grid].add(tag)
-        per_point = directory / "per_point.csv"
-        if per_point.exists():
-            csvs.append(per_point.name)
+                rows += 1
+        require(rows == len(tags[grid]), f"{directory}: mismatch.csv repeats a unit")
+        if grid == "pairgrid":
+            require((directory / "per_point.csv").exists(), f"{directory}: missing per_point.csv")
+            csvs.append("per_point.csv")
     for name in csvs:
         require(re.fullmatch(r"[\w.-]+\.csv", name), f"invalid CSV name {name}")
     for tag in set().union(*tags.values()):
@@ -83,8 +91,14 @@ def members(directory, grid, rid):
     workers = {}
     receipts = {}
     for source in GRIDS:
-        for tag in sorted(tags.get(source, ())):
-            receipt = cached(work_root(source), tag, expected_units(work_root(source) / "batch")[tag])
+        if source not in tags:
+            continue
+        expected = expected_units(work_root(source) / "batch")
+        require(tags[source] == set(expected),
+                f"{rid}: CSV rows are not the {source} grid "
+                f"({len(set(expected) - tags[source])} units missing, {len(tags[source] - set(expected))} unexpected)")
+        for tag in sorted(expected):
+            receipt = cached(work_root(source), tag, expected[tag])
             worker = receipt.pop("worker_environment")
             job = receipt["job_id"]
             require(workers.setdefault(job, worker) == worker, f"{job}: inconsistent worker stamps")

@@ -20,6 +20,8 @@ EXP = HERE.parent
 REPO = EXP.parents[1]
 PDK = json.loads((EXP.parent / "pdk.json").read_text())
 ENGINE = "47"
+# Terminal job states that did not complete (klt's "done" is the other one).
+FAILED_STATES = ("failed", "timeout", "cancelled")
 # Upper bound on units per fleet job (see compose).
 REQUEST_UNITS = 500
 # Measurement lines each deck kind must print (simenv_meas reads f1/i1 off the
@@ -47,6 +49,10 @@ def save(path, value):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(value, sort_keys=True, indent=1) + "\n")
     tmp.replace(path)
+
+
+class UnitsFailed(ValueError):
+    """A terminal job's own report shows units that did not complete."""
 
 
 def require(condition, message):
@@ -218,12 +224,11 @@ def submit(batch, name, jobs):
     checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
-def job_done(batch, name, job_id):
-    """Whether the fleet reports the job terminal, asked before an attach that
-    would otherwise block on a job still queued for capacity."""
-    report = json.loads(subprocess.check_output(
+def job_state(batch, name, job_id):
+    """The fleet's status document, asked before an attach that would
+    otherwise block on a job still queued for capacity."""
+    return json.loads(subprocess.check_output(
         ["klt", "sim", str(batch / name), "--job-status", job_id, "--format", "json"]))
-    return bool(report.get("terminal"))
 
 
 def collect(batch, name, job_id, units):
@@ -231,9 +236,16 @@ def collect(batch, name, job_id, units):
     out = batch / f"attached-{job_id}"
     cmd = ["klt", "sim", str(batch / name), "--attach", job_id, "-o", str(out),
            "--format", "json"]
-    report = json.loads(subprocess.check_output(cmd))
+    try:
+        output = subprocess.check_output(cmd)
+    except subprocess.CalledProcessError as exc:
+        # A job with failed units exits non-zero but still reports every unit.
+        if not exc.output:
+            raise
+        output = exc.output
+    report = json.loads(output)
     remote = report["environment"]["remote"]
-    require(report["status"] == "pass" and report["backend"] == "batch"
+    require(report["backend"] == "batch"
             and remote["job_id"] == job_id, f"{job_id}: unexpected fleet report")
     worker = remote["worker_environment"]
     check_worker(worker)
@@ -241,39 +253,90 @@ def collect(batch, name, job_id, units):
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
+    # Keep every successful unit: one failed unit must not discard the rest.
+    failed = []
     for tag in tags:
-        record = load(out / tag / "unit.json")
-        result, row = record["result"], returned[tag]
-        # The attached report's row can carry fields the worker's own
-        # unit.json predates (the client adds them). The reverse is not
-        # allowed: the worker must have recorded a completion, and every
-        # field it recorded must be present in the row and agree.
-        require({"id", "status", "exit_code", "deck_sha256"} <= result.keys()
-                and all(field in row and row[field] == value for field, value in result.items())
-                and result["id"] == tag and result["status"] == "pass"
-                and result["exit_code"] == 0
-                and result["deck_sha256"] == units[tag]["key"]["deck_sha256"],
-                f"{tag}: unsuccessful or mismatched completion record")
-        data = (out / tag / "stdout.bin").read_bytes()
-        # The receipt digests the bytes received here, so compare them with
-        # the worker's (or report's) own digest before that one is replaced.
-        digest = result.get("stdout_sha256", row.get("stdout_sha256"))
-        require(digest is None or digest == sha(data),
-                f"{tag}: stdout differs from the worker's digest")
-        receipt = {"id": tag, "job_id": job_id, "source_grid": batch.parent.name, "key": record["key"],
-                   "worker_environment": worker, "stdout_sha256": sha(data)}
-        # A job ID identifies a launch. Only an identity reported for the
-        # executing worker can attribute that launch to a machine.
-        host = execution_host(worker.get("hostname"), remote.get("hostname"), remote.get("instance_id"))
-        if host:
-            receipt["execution_host"] = host
-        check_unit(tag, units[tag], receipt, data)
-        directory = batch.parent / tag
-        directory.mkdir(exist_ok=True)
-        tmp = directory / "ngspice.log.tmp"
-        tmp.write_bytes(data)
-        tmp.replace(directory / "ngspice.log")
-        save(directory / "fleet.json", receipt)
+        try:
+            collect_unit(batch, out, tag, units[tag], returned[tag], job_id, worker, remote)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            failed.append(f"{tag}: {exc}")
+    if failed:
+        raise UnitsFailed(f"{job_id}: {len(failed)} of {len(tags)} units failed; first: {failed[0]}")
+    require(report["status"] == "pass", f"{job_id}: fleet report status {report['status']}")
+
+
+def collect_unit(batch, out, tag, unit, row, job_id, worker, remote):
+    record = load(out / tag / "unit.json")
+    result = record["result"]
+    # The attached report's row can carry fields the worker's own
+    # unit.json predates (the client adds them). The reverse is not
+    # allowed: the worker must have recorded a completion, and every
+    # field it recorded must be present in the row and agree.
+    require({"id", "status", "exit_code", "deck_sha256"} <= result.keys()
+            and all(field in row and row[field] == value for field, value in result.items())
+            and result["id"] == tag and result["status"] == "pass"
+            and result["exit_code"] == 0
+            and result["deck_sha256"] == unit["key"]["deck_sha256"],
+            f"{tag}: unsuccessful or mismatched completion record")
+    data = (out / tag / "stdout.bin").read_bytes()
+    # The receipt digests the bytes received here, so compare them with
+    # the worker's (or report's) own digest before that one is replaced.
+    digest = result.get("stdout_sha256", row.get("stdout_sha256"))
+    require(digest is None or digest == sha(data),
+            f"{tag}: stdout differs from the worker's digest")
+    receipt = {"id": tag, "job_id": job_id, "source_grid": batch.parent.name, "key": record["key"],
+               "worker_environment": worker, "stdout_sha256": sha(data)}
+    # A job ID identifies a launch. Only an identity reported for the
+    # executing worker can attribute that launch to a machine.
+    host = execution_host(worker.get("hostname"), remote.get("hostname"), remote.get("instance_id"))
+    if host:
+        receipt["execution_host"] = host
+    check_unit(tag, unit, receipt, data)
+    directory = batch.parent / tag
+    directory.mkdir(exist_ok=True)
+    tmp = directory / "ngspice.log.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(directory / "ngspice.log")
+    save(directory / "fleet.json", receipt)
+
+
+def retry(batch, plan, jobs, units):
+    """Retire confirmed failed launches so their uncollected units are pending again.
+
+    A job that is not terminal stays. A failed, timed-out or cancelled job is
+    retired after salvaging whatever it completed. A `done` job is retired
+    only when its own report shows failed units; any other attach error
+    propagates and the launch stays on the ledger.
+    """
+    work = batch.parent
+    for name in plan["requests"]:
+        job_id = accepted_job(batch, name, jobs)
+        if job_id is None:
+            continue
+        state = job_state(batch, name, job_id)
+        if not state.get("terminal"):
+            print(f"kept live: {name} ({job_id})")
+            continue
+        try:
+            collect(batch, name, job_id, units)
+        except UnitsFailed as exc:
+            print(exc)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+            if state.get("state") not in FAILED_STATES:
+                raise
+            print(f"{job_id}: nothing to salvage ({exc})")
+        else:
+            continue
+        # Move the launch receipt and request aside, or compose would adopt
+        # the same job again (an identical request has an identical name).
+        launch = batch / Path(name).stem
+        if launch.exists():
+            launch.rename(batch / f"retired-{job_id}")
+        (batch / name).rename(batch / f"retired-{job_id}.request.json")
+        del jobs[name]
+        save(batch / "accepted.json", jobs)
+        print(f"retired: {name} ({job_id})")
+    compose(batch, units, jobs)
 
 
 def main(action, batch):
@@ -309,13 +372,17 @@ def main(action, batch):
                 job_id = accepted_job(batch, name, jobs)
                 if job_id is None:
                     print(f"not submitted: {name}")
-                elif not job_done(batch, name, job_id):
+                elif not job_state(batch, name, job_id).get("terminal"):
                     print(f"pending: {name} ({job_id})")
                 else:
                     collect(batch, name, job_id, units)
             else:
                 subprocess.run(["klt", "sim", str(batch / name), "--job-status", jobs[name],
                                 "--format", "json"], check=True)
+    elif action == "retry":
+        for name in plan["requests"]:
+            require(request_name(load(batch / name), units) == name, f"{name}: recompose inputs")
+        retry(batch, plan, jobs, units)
     else:
         raise ValueError(f"unknown operation {action}")
 
