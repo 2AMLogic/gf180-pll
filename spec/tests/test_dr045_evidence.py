@@ -1,6 +1,7 @@
 """Re-derive DR-045's evidence claims from the committed tables and logs."""
 
 import csv
+import hashlib
 import json
 import re
 import sys
@@ -14,7 +15,7 @@ from checklib.markdown import plain, tables
 
 SIM = ROOT / "sim"
 sys.path.insert(0, str(SIM))
-from harness.derived import RunView, load_module
+from harness.derived import PointView, RunView, load_module
 
 CAMPAIGN = SIM / "reference-input-contract"
 GRID = CAMPAIGN / "corners/20261221-053627-de47ed5"
@@ -135,6 +136,7 @@ class ReferenceInputEvidence(unittest.TestCase):
 
     def test_duty_shifts_against_unfloored_limits(self):
         limits_ps = []
+        comparisons = 0
         rows = verdict_rows()
         self.assertEqual(len(rows), 45)
         for corner, row in rows.items():
@@ -148,6 +150,7 @@ class ReferenceInputEvidence(unittest.TestCase):
                     shift = Decimal(row[f"shift_duty{duty}_s"]) * PS_PER_SECOND
                     self.assertEqual(delay - ideal, shift)
                     self.assertEqual(shift, 0)
+                    comparisons += 1
 
         self.assertLess(max(limits_ps), 5)
         limits = f"{min(limits_ps):.3f}-{max(limits_ps):.3f} ps"
@@ -160,6 +163,76 @@ class ReferenceInputEvidence(unittest.TestCase):
             self.assertIn("printed", statement.lower())
             self.assertIn("differential timing", statement.lower())
             self.assertIn("unfloored duty criterion remains open", statement.lower())
+
+        characterization = (SIM / "CHARACTERIZATION.md").read_text()
+        pending, = (line for line in characterization.splitlines()
+                    if line.startswith("| Reference input — thresholds/edge-rate sweep"))
+        self.assertIn(f"All {comparisons} duty comparisons have equal printed delays", pending)
+        self.assertIn("Differential timing accuracy is unestablished", pending)
+        self.assertIn("5 ps grading floor", pending)
+        self.assertIn("unfloored criterion remains open", pending)
+
+    def test_combined_limits_are_one_variant_within_the_measured_extrema(self):
+        rows = verdict_rows()
+        shifts = [
+            Decimal(value) for row in rows.values()
+            for name, value in row.items() if name.startswith("shift_") and value
+        ]
+        self.assertEqual(len(shifts), 45 * 5 - 2)
+        extrema = f"{min(shifts) * Decimal('1e9'):.4f} to {max(shifts) * Decimal('1e9'):+.4f} ns"
+        corner = rows["ff/125C/2.97V"]
+        edge = Decimal(corner["shift_edge5ns_s"]) * PS_PER_SECOND
+        combined = Decimal(corner["shift_worst_s"]) * PS_PER_SECOND
+        self.assertGreater(abs(edge), abs(combined))
+        anchor = logged_delays_ps(GRID / "ff_125c_2.97v_wideal_p0.log")["d_ref"]
+        self.assertEqual(logged_delays_ps(GRID / "ff_125c_2.97v_wedge_p0.log")["d_ref"] - anchor, edge)
+        self.assertEqual(logged_delays_ps(GRID / "ff_125c_2.97v_wworst_p0.log")["d_ref"] - anchor, combined)
+
+        manifest = json.loads((CAMPAIGN / "testbench/tb.json").read_text())
+        erratum = manifest["methodology"][0]
+        self.assertIn(extrema, erratum)
+        self.assertIn(f"{edge:+.3f} ps", erratum)
+        self.assertIn(f"{combined:+.3f} ps", erratum)
+        self.assertIn("tested combination of limits",
+                      manifest["sweeps"]["w"]["points"]["wworst"]["description"])
+        decision = plain(decision_text(1), minus_is_dash=True)
+        self.assertIn(extrema, decision)
+        self.assertIn(f"{edge:+.3f} ps", decision)
+        self.assertIn(f"{combined:+.3f} ps", decision)
+        self.assertIn("across all measured zero-offset waveform variants", decision)
+
+        # Exercise the live reduction at a corner where the edge-only shift
+        # exceeds the combined-limit shift, using the recorded delays.
+        points = []
+        for log in GRID.glob("ff_125c_2.97v_*_p0.log"):
+            wave = log.stem.split("_")[-2]
+            measures = {name: float(delay / PS_PER_SECOND)
+                        for name, delay in logged_delays_ps(log).items()}
+            points.append(PointView("ff", log.stem, 125, 2.97,
+                                    axes={"w": wave, "p": "p0"}, measurements=measures))
+        reduction = load_module(CAMPAIGN / "testbench/derive.py")
+        verdict, = [table for table in reduction.derive_tables(RunView(CAMPAIGN.name, (), tuple(points)))
+                    if table.name == "reference_input_verdict"]
+        largest = float(edge / PS_PER_SECOND)
+        self.assertIn(f"largest measured absolute shift {largest:.4g} s across the waveform variants",
+                      verdict.description)
+
+    def test_live_frequency_scope_matches_the_manifest_period(self):
+        manifest = json.loads((CAMPAIGN / "testbench/tb.json").read_text())
+        period_ns = Decimal(manifest["params"]["period"].removesuffix("n"))
+        ramp_ns = Decimal(manifest["sweeps"]["w"]["points"]["wedge"]["params"]["trf"].removesuffix("n"))
+        edge_ns = ramp_ns * Decimal("0.8")
+        self.assertEqual(period_ns, 40)
+        self.assertEqual(edge_ns, 5)
+        self.assertEqual(100 * edge_ns / period_ns, Decimal("12.5"))
+        self.assertEqual(100 * edge_ns / 1000, Decimal("0.5"))
+        deck = (CAMPAIGN / "testbench/tb_reference_input_contract.spice").read_text()
+        frequency = manifest["methodology"][-1]
+        for statement in (frequency, deck):
+            self.assertIn("12.5 %", statement)
+            self.assertIn("0.5 %", statement)
+            self.assertIn("25 MHz only", statement)
+        self.assertIn("Duty is a fraction of the period and the level limits are voltages", frequency)
 
     def test_ramp_crossing_estimate_uses_only_the_applied_waveform(self):
         rows = verdict_rows()
@@ -189,6 +262,17 @@ class ReferenceInputEvidence(unittest.TestCase):
         deck = snapshot.read_text()
         self.assertRegex(deck, r"(?m)^vfb\s+fb\s+0\s+pulse\(")
         self.assertRegex(deck, r"(?m)^vctrl\s+vctrl_src\s+0\s+dc\s+'vctrl'$")
+        record = (CAMPAIGN / "records" / f"{GRID.name}.md").read_text()
+        digest, = re.findall(r"composed SHA-256 `([0-9a-f]{64})`", record)
+        # The harness prepends an informational header outside the digest.
+        _, composed = snapshot.read_bytes().split(b"\n\n", 1)
+        self.assertEqual(hashlib.sha256(composed).hexdigest(), digest)
+
+        live = (CAMPAIGN / "testbench/tb_reference_input_contract.spice").read_text()
+        self.assertIn("This measures open-loop UP timing", live)
+        self.assertIn("where net charge per cycle balances", live)
+        self.assertIn("locked-phase displacement under", live)
+        self.assertIn("remains open under #499", live)
 
         spec = (ROOT / "spec/pll.md").read_text()
         row, = (line for line in spec.splitlines() if line.startswith("| Source quality |"))
@@ -236,6 +320,22 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertEqual(actual, expected)
         max_difference = max(values[0] for values in expected.values())
         self.assertIn(f"{max_difference:f} fC", decision)
+        _, probe_average, grid_charge, _ = expected["wideal"]
+        self.assertLess(probe_average * grid_charge, 0)
+
+        manifest = json.loads((CAMPAIGN / "testbench/tb.json").read_text())
+        methodology = " ".join(manifest["methodology"])
+        self.assertIn("integration convention", methodology)
+        self.assertIn("Charge comparability requires a charge convergence study", methodology)
+        self.assertIn("cross-version quarantine applies to both `qnet` and `qnet2`", methodology)
+        self.assertIn("qualifies only the six pilot `d_ref` measurements", methodology)
+        reduction = load_module(CAMPAIGN / "testbench/derive.py")
+        points, = [table for table in reduction.derive_tables(RunView(CAMPAIGN.name, (), ()))
+                   if table.name == "reference_input_points"]
+        notes = " ".join(points.notes)
+        self.assertIn("Charge comparability requires convergence", notes)
+        self.assertIn("DR-028's quarantine covers qnet, qnet2", notes)
+        self.assertIn("six pilot d_ref measurements only", notes)
 
     def test_threshold_model_signs_at_combined_limits(self):
         rows = verdict_rows()

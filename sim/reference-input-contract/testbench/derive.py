@@ -192,17 +192,21 @@ def derive_tables(run):
                 "the phase detector did with it"
             ),
             notes=(
-                "ref period 40 ns (25 MHz, the top of DR-002's ratified 1-25 MHz v1 range)",
+                "ref period 40 ns (25 MHz). Delay-shift coverage applies at this frequency.",
                 "vctrl held at 1.65 V; Icp trim code b1b0=10 (3 unit legs) -- the "
-                "sim/pfd-deadzone operating point, so the charge numbers compare",
+                "sim/pfd-deadzone operating point. The charge integration convention is shared. "
+                "Charge comparability requires convergence (DR-045 Decision 2). "
+                "DR-028's quarantine covers qnet, qnet2 and the other campaigns "
+                "(DR-045 Decision 3, six pilot d_ref measurements only).",
                 "waveform: ideal = full-rail 200 ps edges 50 % duty; levels = 0.2*VDD - 0.8*VDD; "
                 "edge5ns = 5.00 ns 10-90 %; duty30/duty70 = the ends of the ratified "
-                "30-70 % range; worst = all three at once",
+                "30-70 % range; worst = the tested combination of all three limits",
                 "phase: p0 = zero applied phase offset; pm200/pp200 = "
                 "the +/-200 ps near pair, run only on the detector-gain sub-grid",
                 "d_ref_s: open-loop delay from REF mid-rail crossing to UP assertion (s).",
-                "d_fb_s: the same set delay down the feedback path (s).  FB is driven "
-                "identically at every point, so this is the experiment's control.",
+                "d_fb_s: the same set delay down the feedback path (s). FB uses the "
+                "ideal waveform at the declared phase offset. Across p0 waveform "
+                "variants this is the experiment's control.",
                 "slew_ref_s: measured 10-90 % edge time of the applied waveform (s)",
                 "duty_pct: the applied mid-rail high span as a percentage of the period",
                 "slope_ref_v_per_s: the applied mid-rail slew rate (V/s)",
@@ -235,8 +239,8 @@ def derive_tables(run):
                 "per-corner shift of the open-loop REF-to-UP delay against the ideal pulse -- "
                 f"{len(verdict_rows)} corner(s) checked, {nfail} FAILED"
                 + (
-                    f"; largest shift {worst_shift:.4g} s against the 1 ns "
-                    "static-phase bound"
+                    f"; largest measured absolute shift {worst_shift:.4g} s "
+                    "across the waveform variants against the 1 ns static-phase bound"
                     if worst_shift is not None
                     else ""
                 )
@@ -248,15 +252,15 @@ def derive_tables(run):
                 "positive shift means the detector acted later than with the ideal pulse. "
                 "Locked phase depends on net charge balance per cycle.",
                 "dfb_dev_max_s: the largest |d_fb(variant) - d_fb(ideal)| at this "
-                "corner (s).  FB is driven identically at every point, so this is the "
-                "experiment's own control and is graded on the same bound the duty "
+                "corner (s). FB drive is identical across the zero-offset waveform "
+                "variants. This control is graded on the same bound the duty "
                 "claim is.",
                 "vth_off_v: the effective switching threshold of the REF input path, "
                 "measured from mid-rail (V), extracted from the ideal / 5 ns-edge "
                 "slope pair.  Positive = trips above VDD/2, so a slower edge arrives "
                 "later.",
                 "vth_model_resid_s: measured d_ref(worst) minus the value that "
-                "two-parameter model predicts at the worst point's own slope (s).  "
+                "two-parameter model predicts at the combined-limit point's own slope (s).  "
                 "This is a CHECK of the extraction against a third, independent "
                 "slope at reduced levels -- not a fit residual.",
                 "dtdv_worst_s_per_v: reciprocal slope of the combined-limit ramp (s/V). "

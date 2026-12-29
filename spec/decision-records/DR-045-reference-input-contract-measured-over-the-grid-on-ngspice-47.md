@@ -111,8 +111,12 @@ python3 sim/run_corners.py reference-input-contract --backend batch \
 gives the full linear ramp’s percentages for the 10–90 % edge. The 5 ns
 edge occupies 12.5 % of the 40 ns period at 25 MHz and 0.5 % of the
 1,000 ns period at 1 MHz. The full ramp takes 6.25 ns (5 ns / 0.8),
-or 15.625 % and 0.625 % of those periods, respectively. The grid ran
-at 25 MHz only.
+or 15.625 % and 0.625 % of those periods, respectively. A fixed edge duration
+occupies a larger fraction of the period at higher reference frequencies.
+The duty limits are already fractions of the period and the level limits
+are voltages. The grid ran at 25 MHz only. Delay shifts under the
+same drive limits at other frequencies in the 1–25 MHz range remain
+unmeasured.
 
 **Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured absolute shift is 0.5198 ns. The duty shifts print as 0.0000 ns at both 30 % and 70 % across all 45 corners. The 44 passes use the deck’s 5 ps floor for duty and feedback control (Decision 1). The `d_fb` control moved by at most 0.77 ps. Decision 2 interprets the reciprocal ramp slope `dtdv_worst`. The threshold model's check residual (measured minus predicted `d_ref` at `wworst`) is negative at all 44 measured corners, from -120.73 to -73.73 ps — the model over-predicts the delay at every one of them, a systematic offset this record does not explain; `vth_off` spans -0.1399 … +0.1880 V.
 
@@ -192,8 +196,10 @@ measurement: select the `UP` edge relative to the `REF` edge being timed
 before the measured cycles, so that the result does not depend on which state
 the DC solution picks.
 
-The committed deck, manifest and record are unchanged, and the record's counts
-and `Overall: ERROR` stand. Turning these two points into record evidence means
+The circuit, measurement statements, manifest settings and guards are
+unchanged. The live deck and manifest wording now reflect the evidence limits.
+The frozen snapshot retains the original stimulus and its recorded digest.
+The record's counts and `Overall: ERROR` stand. Turning these two points into record evidence means
 changing the deck that way and re-running all 288 points, since a two-point run
 is not a record of this campaign; #680 holds that.
 
@@ -219,7 +225,12 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
   in a local diagnostic gives a +0.0062 ns shift there.
 
 **All three limits at once.** The measured shift from ideal ranges from
-−0.5198 to +0.4569 ns, within the 1 ns bound. The threshold model fits the
+−0.5198 to +0.4569 ns, within the 1 ns bound. These also are the signed
+extrema across all measured zero-offset waveform variants on the grid.
+The `wworst` identifier denotes the tested combination of limits. At
+`ff`/125 °C/2.97 V the single-limit edge shift is +60.623 ps and the
+combined-limit shift is +8.868 ps. The measured extrema apply to the sampled
+variants. The threshold model fits the
 ideal and 5 ns full-swing edges. At the reduced swing of `wworst`, its
 predicted shift is `shift_worst_s - vth_model_resid_s`, since the CSV
 defines the residual as measured delay minus predicted delay. Prediction and
@@ -323,7 +334,10 @@ qualification, as do the loop-bandwidth, phase-margin and lock-time rows
 ngspice-46 `d_ref` at its own coordinate (`typical` or `ff`, −40 °C,
 three supplies, `wedge/p0`). DR-028’s quarantine applies to all grid
 executions, including the six at the pilot coordinates, to both charge
-quantities (`qnet`, `qnet2`) and to the other campaigns. At the anchor
+quantities (`qnet`, `qnet2`) and to the other campaigns. The integration
+convention is shared with `sim/pfd-deadzone`. Cross-campaign charge
+comparability needs separate evidence under DR-028, with charge convergence
+as described in Decision 2. At the anchor
 point `typical_-40c_3.30v_wideal_p0` the grid log reports `d_ref` 2.77907e-10 s, `d_fb` 2.55367e-10 s, `width_up`
 1.40627e-09 s, `width_dn` 1.42716e-09 s, `qnet2` −3.13061e-15 C, `qnet`
 −1.56530e-15 C against the six values DR-035 recorded on the pin, agreeing to
