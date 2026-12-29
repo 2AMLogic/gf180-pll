@@ -26,6 +26,12 @@ def verdict_rows():
         }
 
 
+def decision_text(number):
+    start = f"\n**{number}. "
+    end = f"\n**{number + 1}. "
+    return DECISION.read_text().split(start, 1)[1].split(end, 1)[0]
+
+
 def logged_delays_ps(log):
     return {
         name: Decimal(value) * PS_PER_SECOND
@@ -53,6 +59,68 @@ class ReferenceInputEvidence(unittest.TestCase):
             with self.subTest(row=row):
                 cell, = [line for line in spec if line.startswith(row)]
                 self.assertRegex(cell, rf"\b{retained} of {len(grid_ids)} grid jobs\b")
+
+    def test_duty_shifts_against_unfloored_limits(self):
+        limits_ps = []
+        rows = verdict_rows()
+        self.assertEqual(len(rows), 45)
+        for corner, row in rows.items():
+            process, temp, supply = corner.lower().split("/")
+            prefix = f"{process}_{temp}_{supply}"
+            ideal = logged_delays_ps(GRID / f"{prefix}_wideal_p0.log")["d_ref"]
+            limits_ps.append(abs(ideal) / 100)
+            for duty in (30, 70):
+                with self.subTest(corner=corner, duty=duty):
+                    delay = logged_delays_ps(GRID / f"{prefix}_wd{duty}_p0.log")["d_ref"]
+                    shift = Decimal(row[f"shift_duty{duty}_s"]) * PS_PER_SECOND
+                    self.assertEqual(delay - ideal, shift)
+                    self.assertEqual(shift, 0)
+
+        self.assertLess(max(limits_ps), 5)
+        limits = f"{min(limits_ps):.3f}-{max(limits_ps):.3f} ps"
+        spec = (ROOT / "spec/pll.md").read_text()
+        duty_row, = (line for line in spec.splitlines() if line.startswith("| Duty cycle |"))
+        decision = decision_text(1)
+        for statement in (plain(duty_row), plain(decision)):
+            self.assertIn(limits, statement)
+            self.assertIn("no shift resolved at 5 ps", statement.lower())
+            self.assertIn("unfloored duty criterion remains open", statement.lower())
+
+    def test_ramp_crossing_estimate_uses_only_the_applied_waveform(self):
+        rows = verdict_rows()
+        estimates = {}
+        with (GRID / "reference_input_points.csv").open() as stream:
+            points = csv.DictReader(line for line in stream if not line.startswith("#"))
+            for point in points:
+                if (point["waveform"], point["phase"]) != ("worst", "p0"):
+                    continue
+                corner = f"{point['process']}/{point['temp_c']}C/{point['vdd_v']}V"
+                # A linear 10-90 % edge traverses 80 % of the 0.6 VDD swing.
+                swing = Decimal("0.6") * Decimal(point["vdd_v"])
+                inverse_slope = Decimal(point["slew_ref_s"]) / (Decimal("0.8") * swing)
+                reported = Decimal(rows[corner]["dtdv_worst_s_per_v"])
+                self.assertEqual(reported, Decimal(f"{inverse_slope:.6g}"), corner)
+                estimates[corner] = reported
+
+        self.assertEqual(rows.keys() - estimates.keys(), {"fs/125C/3.30V"})
+        self.assertEqual(rows["fs/125C/3.30V"]["dtdv_worst_s_per_v"], "")
+        ns_per_v = [value * Decimal("1e9") for value in estimates.values()]
+        span = f"{min(ns_per_v):.3f}-{max(ns_per_v):.3f} ns/V"
+        decision = decision_text(2)
+        self.assertIn(span, plain(decision))
+
+    def test_source_quality_claim_is_limited_to_the_open_loop_bench(self):
+        snapshot = CAMPAIGN / "netlist-snapshots" / f"{GRID.name}.spice"
+        deck = snapshot.read_text()
+        self.assertRegex(deck, r"(?m)^vfb\s+fb\s+0\s+pulse\(")
+        self.assertRegex(deck, r"(?m)^vctrl\s+vctrl_src\s+0\s+dc\s+'vctrl'$")
+
+        spec = (ROOT / "spec/pll.md").read_text()
+        row, = (line for line in spec.splitlines() if line.startswith("| Source quality |"))
+        self.assertIn("open-loop", row)
+        self.assertIn("unmeasured", row)
+        self.assertIn("#499", row)
+        self.assertIn("net charge per cycle balances", plain(decision_text(2)))
 
     def test_charge_comparison_uses_every_waveform_and_its_own_grid_log(self):
         probe = CAMPAIGN / "diagnostics/20261225-qnet-per-cycle-probe.csv"
@@ -97,7 +165,7 @@ class ReferenceInputEvidence(unittest.TestCase):
                 shifts[corner] = (measured, predicted)
 
         reversals = sum(measured * predicted < 0 for measured, predicted in shifts.values())
-        decision_one = DECISION.read_text().split("## Decision", 1)[1].split("**2.", 1)[0]
+        decision_one = decision_text(1)
         text = plain(decision_one, minus_is_dash=True)
         self.assertIn(f"opposite signs at {reversals} of {len(shifts)} measured corners", text)
         measured, predicted = shifts["typical/27C/3.30V"]

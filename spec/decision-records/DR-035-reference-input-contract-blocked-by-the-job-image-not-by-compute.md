@@ -9,8 +9,8 @@
 - **Revised in part by**: DR-045 (2026-12-21) — all 288 points of the grid
   Decisions 2, 4 and 6 leave owed were executed on ngspice-47. Record
   `20261221-053627-de47ed5` reports 286 completed points and `Overall: ERROR`. #680
-  remains open for the unmet 288-point measurement criterion. The text below
-  is unchanged.
+  remains open for the unmet 288-point measurement criterion. DR-045 Decision 2
+  limits `dtdv_worst` to the reciprocal REF ramp slope.
 
 ## Context
 

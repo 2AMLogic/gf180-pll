@@ -10,8 +10,9 @@
   left **budget** have a waveform-sweep record (`20261221-053627-de47ed5`,
   288 executed points, 286 completed), and the
   ideal-reference premise Amendment A2 narrowed is re-argued, for
-  sampling-instant displacement only, for `sim/reference-input-contract`, which now holds that record. The text below
-  is unchanged.
+  sampling-instant displacement only, for `sim/reference-input-contract`, which now holds that record. DR-045 Decision 2 qualifies the input-side
+  coefficient described below as a fixed-voltage ramp-crossing estimate.
+  Detector noise sensitivity and locked-phase displacement remain open.
 
 ## Context
 

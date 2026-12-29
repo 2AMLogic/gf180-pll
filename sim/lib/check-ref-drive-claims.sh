@@ -342,10 +342,9 @@ REARGUED = {
     # input contract on purpose -- it exists to measure the three electrical
     # lines every other deck holds at their ideal values. It reports no
     # jitter number and no spur number: set delays, pulse widths, per-cycle
-    # charge at an open loop's detector, a detector gain and an input-side
-    # AM-to-PM coefficient, graded against a phase bound. DR-045 re-argues
-    # the ideal-reference premise for it on those grounds and records the
-    # measured contract.
+    # charge in open loop, gain estimates and the reciprocal REF ramp slope.
+    # DR-045 qualifies the delay shifts by their resolution and leaves
+    # detector noise sensitivity and locked-phase displacement open.
     "reference-input-contract": (
         "spec/decision-records/"
         "DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md"
