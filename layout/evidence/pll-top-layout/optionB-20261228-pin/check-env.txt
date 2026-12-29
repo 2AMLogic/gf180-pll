@@ -1,0 +1,6 @@
+PDK        : OK   <PDK> (variant D, open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7)
+KLayout    : OK   <REPO>/layout/evidence/work/doctor-1235/bin/klayout (KLayout 0.28.16)
+PV python  : OK   <REPO>/layout/evidence/work/doctor-1235/venv/bin/python
+DRC entry  : <PDK>/libs.tech/klayout/tech/drc/gf180mcu.drc
+LVS runner : <PDK>/libs.tech/klayout/tech/lvs/run_lvs.py
+stdcell gds: <PDK>/libs.ref/gf180mcu_fd_sc_mcu9t5v0/gds/gf180mcu_fd_sc_mcu9t5v0.gds

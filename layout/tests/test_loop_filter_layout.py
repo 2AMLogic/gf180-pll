@@ -551,7 +551,7 @@ class GdsFaultInjectorsTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel (klayout.db)")
 class HistoricalOptionATests(unittest.TestCase):
-    """The option-A drawing the committed #748 / pll_top evidence was made from still works."""
+    """The option-A drawing the committed #748 evidence was made from (and ``pll_top``'s until 2026-12-27) still works."""
 
     @classmethod
     def setUpClass(cls):

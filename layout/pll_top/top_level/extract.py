@@ -20,9 +20,12 @@ established for the loop filter, generalised to transistor blocks:
 * **Only n+ diffusion inside an n-well joins that n-well** (the n-tap). A p+
   source/drain inside the same well does not -- otherwise every PMOS drain
   would read as shorted to its supply.
-* **The MIM plates are kept apart.** Via2 inside ``FuseTop`` lands on the top
-  plate and not on the Metal2 bottom plate under it, as the foundry LVS deck's
-  ``via2_cap``/``via2_n_cap`` split does. A naive flood would report the loop
+* **The MIM plates are kept apart.** The MIM's top via inside ``FuseTop``
+  lands on the top plate and not on the bottom-plate metal under it, as the
+  foundry LVS deck's ``top_via_cap``/``top_via_n_cap`` split does. Which via
+  that is follows from the plate ``FuseTop`` sits under: ``FuseTop`` under
+  Metal3 is option A (DR-006's C2; top via Via2), ``FuseTop`` under Metal5 is
+  option B (DR-042's C2; top via Via4). A naive flood would report the loop
   filter's ``VCTRL`` shorted to ``VSS`` on a correct layout.
 * **The substrate is not a conductor.** Two substrate taps are joined only if
   they are wired together. That is deliberate (see ``netcheck``): ``GND_VCO``
@@ -170,9 +173,18 @@ def extract_layout(ly, top) -> Extraction:
     diff = R["comp"] - R["poly2"]
     ntap = diff & R["nplus"] & R["nwell"]
     pdiff = diff - ntap
-    v2_ncap = R["via2"] - R["fusetop"]
-    v2_cap = R["via2"] & R["fusetop"]
-    for name, reg in (("poly", poly), ("ntap", ntap), ("pdiff", pdiff), ("via2_ncap", v2_ncap), ("via2_cap", v2_cap)):
+    # Metal5 overlap selects option B for an entire connected FuseTop plate.
+    # Separate Metal5 contacts on that plate are wired together through FuseTop.
+    ft_b, ft_a = R["fusetop"].split_overlapping(R["metal5"])
+    v2_ncap = R["via2"] - ft_a
+    v2_cap = R["via2"] & ft_a
+    v4_ncap = R["via4"] - ft_b
+    v4_cap = R["via4"] & ft_b
+    for name, reg in (
+        ("poly", poly), ("ntap", ntap), ("pdiff", pdiff),
+        ("fusetop_a", ft_a), ("fusetop_b", ft_b),
+        ("via2_ncap", v2_ncap), ("via2_cap", v2_cap), ("via4_ncap", v4_ncap), ("via4_cap", v4_cap),
+    ):
         l2n.register(reg, name)
 
     layers = {
@@ -183,9 +195,12 @@ def extract_layout(ly, top) -> Extraction:
         "contact": R["contact"],
         "via2_ncap": v2_ncap,
         "via2_cap": v2_cap,
-        "fusetop": R["fusetop"],
+        "via4_ncap": v4_ncap,
+        "via4_cap": v4_cap,
+        "fusetop_a": ft_a,
+        "fusetop_b": ft_b,
     }
-    for name in METALS + ("via1", "via3", "via4"):
+    for name in METALS + ("via1", "via3"):
         layers[name] = R[name]
     for reg in layers.values():
         l2n.connect(reg)
@@ -199,12 +214,14 @@ def extract_layout(ly, top) -> Extraction:
     l2n.connect(R["via1"], R["metal2"])
     l2n.connect(R["metal2"], v2_ncap)
     l2n.connect(v2_ncap, R["metal3"])
-    l2n.connect(R["fusetop"], v2_cap)
+    l2n.connect(ft_a, v2_cap)
     l2n.connect(v2_cap, R["metal3"])
     l2n.connect(R["metal3"], R["via3"])
     l2n.connect(R["via3"], R["metal4"])
-    l2n.connect(R["metal4"], R["via4"])
-    l2n.connect(R["via4"], R["metal5"])
+    l2n.connect(R["metal4"], v4_ncap)
+    l2n.connect(v4_ncap, R["metal5"])
+    l2n.connect(ft_b, v4_cap)
+    l2n.connect(v4_cap, R["metal5"])
     l2n.extract_netlist()
     return Extraction(l2n=l2n, layers=layers, dbu=ly.dbu, labels=labels_of(ly, top))
 

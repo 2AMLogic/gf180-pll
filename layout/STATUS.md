@@ -22,11 +22,14 @@ by `layout/lib/check-layout-status-claims.sh`); the campaign-side narrative is i
   GDS** is committed too: the four blocks plus the physical loop filter
   (#748), placed and wired against `design/netlist/pll_top.spice`, with the
   wiring checked from the exported file
-  (`layout/evidence/pll-top-layout/PROOF.md`). It is **not signoff**: the
-  foundry DRC deck reports one violation, the `MIMTM.3` the loop filter's C2
-  already carried (#753); top-level LVS is still to run (#149);
-  extracted-netlist re-verification is still to run (#18); and the measured
-  0.4078 mm² is over the ratified 0.30 mm² area row.
+  (`layout/evidence/pll-top-layout/PROOF.md`). Since the 2026-12-27
+  re-assembly with DR-042's option-B filter (#753,
+  `layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`), top-level LVS
+  against the composed flat reference **matches** on the pinned KLayout
+  0.28.16 (2026-12-28). The stock variant-D DRC deck **aborts** in deep and
+  flat mode on the same engine, so DRC closure remains unmet. Top-level
+  signoff is still pending: extracted-netlist re-verification is owed (#18);
+  and the measured 0.4078 mm² is over the ratified 0.30 mm² area row.
 
 The table below is regenerated from the evidence tree by
 `layout/lib/gen_layout_status_table.py`, and CI fails if the committed copy

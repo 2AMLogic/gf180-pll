@@ -1230,6 +1230,47 @@ class CheckLayoutStatusClaimsTests(unittest.TestCase):
                 if version is None:
                     self.assertIn(f"no usable KLayout version stamp: {rel}", result.stdout)
 
+    def test_option_b_top_level_verdicts_must_use_the_pin(self):
+        self._all_four()
+        self.tree.write_docs(_doc_text(4, 2))
+        record = "pll-top-layout/optionB-20261227"
+        drc_rel = f"{record}/drc-variant-D/drc.stdout.log"
+        lvs_rel = f"{record}/lvs-variant-D/lvs.stdout.log"
+        engine = "KLayout 0.30.12"
+        self.tree.add_direct_drc(drc_rel, "pll_top", DIRECT_CLEAN, engine)
+        self.tree.add_deck_log(
+            lvs_rel, klayout=engine, top="pll_top", verdict=LVS_MATCH_LINE
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for rel in (drc_rel, lvs_rel):
+            self.assertIn(f"{rel} was produced on {engine}", result.stderr)
+
+        # An on-pin abort is evidence of a tool failure, not a clean DRC
+        # verdict. A successful on-pin LVS can still satisfy its own rule.
+        self.tree.add_direct_drc(
+            drc_rel, "pll_top", "ERROR: Heap lost in Region::edges\n", PINNED_KLAYOUT
+        )
+        self.tree.add_deck_log(
+            lvs_rel, klayout=PINNED_KLAYOUT, top="pll_top", verdict=LVS_MATCH_LINE
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # A new, unstamped clean log must fail even beside the pinned abort.
+        self.tree.add_direct_drc(
+            "pll-top-layout/later-run/drc.stdout.log", "pll_top", DIRECT_CLEAN
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("top cell `pll_top` carries a DRC-clean verdict", result.stderr)
+
+        self.tree.add_direct_drc(
+            "pll-top-layout/later-run/drc.stdout.log", "pll_top", DIRECT_CLEAN, PINNED_KLAYOUT
+        )
+        result = self.tree.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_an_undisclosed_off_pin_direct_fault_is_caught(self):
         self._all_four()
         self.tree.write_docs(_doc_text(4, 2))
@@ -1456,9 +1497,7 @@ class OffPinDisclosureListTests(unittest.TestCase):
 
     def setUp(self):
         text = SCRIPT.read_text()
-        block = re.search(
-            r"OFF_PIN_DISCLOSED = \{(.*?)^\}", text, re.S | re.M
-        )
+        block = re.search(r"OFF_PIN_DISCLOSED = \{(.*?)^\}", text, re.S | re.M)
         self.assertIsNotNone(block, "OFF_PIN_DISCLOSED not found in the script")
         self.entries = re.findall(r'^\s*"([^"]+)":', block.group(1), re.M)
 
