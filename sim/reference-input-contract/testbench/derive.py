@@ -9,8 +9,9 @@ verdict quantity here is a per-corner delta against the ideal pulse:
 
     dphi_shift(X) = d_ref(X) - d_ref(wideal)     the shift of the sampled phase
     dfb_dev(X)    = d_fb(X)  - d_fb(wideal)      the experiment's own control
-    kd(X)         = [q(+200ps) - q(-200ps)] / 400ps   detector gain at the
-                                                       reference variant X
+    kd(X)         = [q(+200ps) - q(-200ps)] / 400ps   zero-offset charge secant
+                                                       at reference variant X
+                                                       (not a locked-loop gain)
 
 `d_ref` and `d_fb` are ordinary per-point `.measure` results, so the manifest
 gates them directly.  Everything above differences two or more points of the
@@ -289,17 +290,18 @@ def derive_tables(run):
         DerivedTable(
             name="reference_input_gain",
             description=(
-                "detector gain at a legal reference, against the same corner's ideal "
+                "zero-offset charge secant at a legal reference, against the same corner's ideal "
                 f"reference -- {len(gain_rows)} (corner, waveform) pair(s), "
                 f"{gain_fail} FAILED.  A declared 3-corner slice of the grid; see the "
                 "record's Corner matrix run field for why."
             ),
             notes=(
-                "kd_a: [q(+200ps) - q(-200ps)] / 400ps at this waveform (A) -- the "
-                "phase-detector gain the loop's bandwidth and stability depend on, "
-                "measured over the same near pair sim/pfd-deadzone uses",
+                "kd_a: [q(+200ps) - q(-200ps)] / 400ps at this waveform (A) -- a "
+                "secant about zero applied offset, over the same near pair "
+                "sim/pfd-deadzone uses. It is not shown to be the locked loop's "
+                "gain: the charge-balance phase is not located (DR-045 Decision 2)",
                 "kd_ratio: kd(this waveform) / kd(ideal) at the same corner.  1.0 is "
-                "'a legal reference does not change the gain'.",
+                "'a legal reference does not change this secant'.",
                 "verdict: pass if kd_ratio is within +/-20 % of unity. Interpreting "
                 "the ratio requires a charge convergence study (DR-045 Decision 2).",
             ),

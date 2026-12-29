@@ -341,11 +341,11 @@
       "experiment": "reference-input-contract",
       "testbenches": [
         {
-          "content_hash": "sha256:f6a28f27ac5910f6a6ea8db1f494c82cbd7aa010813f788c80ba030571f7e99c",
+          "content_hash": "sha256:15b378280eab3786fcbf44a3270619fc85bd8f228e9700f1aa5fc20ac1ca7263",
           "path": "sim/reference-input-contract/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:d0c080159267f8b3d74b99044a0693a91d068e754891bf49be7e341f39e72df1",
+          "content_hash": "sha256:3b150a4092d6148d15170f52161db8479454d4174bc6b2f5c8e83c44fb1becf7",
           "path": "sim/reference-input-contract/testbench/tb.json"
         },
         {

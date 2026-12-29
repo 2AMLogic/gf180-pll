@@ -1,4 +1,4 @@
-# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass the deck checks, 1 is incomplete, and the unfloored duty criterion remains open; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the gain slice records 3 of 6 misses at an unestablished charge resolution; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established for the six pilot delay measurements only
+# DR-045: The Reference input contract is run over all 288 points on the deployed ngspice-47 batch executor — 44 of 45 corners pass the shift reduction (seven of those fail the signed-delay guard), 1 is incomplete, and the unfloored duty criterion remains open; the manifest's `d_ref ≥ 0` guard is missed at 7 points and the zero-offset charge-secant slice records 3 of 6 misses at an unestablished charge resolution; the ideal-reference premise is re-argued for a campaign that now holds a record, and DR-039's one-quantity relaxation is re-established for the six pilot delay measurements only
 
 - **Status**: proposed, drafting for operator ratification via PR review — the
   same route DR-007, DR-009 … DR-044 record (a builder drafts the record on the
@@ -118,7 +118,7 @@ are voltages. The grid ran at 25 MHz only. Delay shifts under the
 same drive limits at other frequencies in the 1–25 MHz range remain
 unmeasured.
 
-**Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured absolute shift is 0.5198 ns. The duty shifts print as 0.0000 ns at both 30 % and 70 % across all 45 corners. The 44 passes use the deck’s 5 ps floor for duty and feedback control (Decision 1). The `d_fb` control moved by at most 0.77 ps. Decision 2 interprets the reciprocal ramp slope `dtdv_worst`. The threshold model's check residual (measured minus predicted `d_ref` at `wworst`) is negative at all 44 measured corners, from -120.73 to -73.73 ps — the model over-predicts the delay at every one of them, a systematic offset this record does not explain; `vth_off` spans -0.1399 … +0.1880 V.
+**Result.** **Per-corner verdict** (`reference_input_verdict`, 45 rows): **44 pass, 1 FAIL**. Seven of the 44 passing corners (all `fs`) fail the `d_ref ≥ 0` guard on `wworst/p0`, so 37 corners both pass this reduction and clear the guard on all six zero-offset waveforms. The failing row has blank levels and combined-limit shifts. Levels (`wlevel`): `d_ref` shifts by 0.0035 to 0.0185 ns over the 44 corners where it is measured. Edge rate (`wedge`, 5.00 ns between 10 % and 90 % of the swing at 25 MHz): -0.2538 to 0.3315 ns over all 45. All three limits at once (`wworst`): -0.5198 to 0.4569 ns. The largest measured absolute shift is 0.5198 ns. The duty shifts print as 0.0000 ns at both 30 % and 70 % across all 45 corners. The 44 passes use the deck’s 5 ps floor for duty and feedback control (Decision 1). The `d_fb` control moved by at most 0.77 ps. Decision 2 interprets the reciprocal ramp slope `dtdv_worst`. The threshold model's check residual (measured minus predicted `d_ref` at `wworst`) is negative at all 44 measured corners, from -120.73 to -73.73 ps — the model over-predicts the delay at every one of them, a systematic offset this record does not explain; `vth_off` spans -0.1399 … +0.1880 V.
 
 **Measured miss 1 — negative delay under the combined limits.** Seven of
 the nine `fs` corners have a negative `wworst/p0` delay, from -218.7 to
@@ -127,7 +127,7 @@ mid-rail, violating the manifest’s `d_ref ≥ 0` guard. The other two corners
 are both at 125 °C. At 2.97 V, `d_ref` is +26.5 ps. At 3.30 V it is
 unmeasured. Every measured shift relative to the ideal drive is within 1 ns.
 
-**Recorded miss 2 — the detector-gain check, at an unestablished charge resolution (Decision 2).** `reference_input_gain` (6 graded pairs): `kd` is 0.5724 … 1.1650× its value at the ideal reference; 3 of 6 fall outside ±20 %, at ff/-40C/3.63V `edge5ns`, ff/-40C/3.63V `worst`, typical/27C/3.30V `worst`. The campaign's own question — does a legal reference degrade the gain the loop's bandwidth depends on — is not answered by these verdicts.
+**Recorded miss 2 — the zero-offset charge-secant check, at an unestablished charge resolution (Decision 2).** `reference_input_gain` (6 graded pairs): `kd`, the zero-offset secant ΔQ/400 ps, is 0.5724 … 1.1650× its value at the ideal reference; 3 of 6 fall outside ±20 %, at ff/-40C/3.63V `edge5ns`, ff/-40C/3.63V `worst`, typical/27C/3.30V `worst`. The campaign's own question — does a legal reference degrade the gain the loop's bandwidth depends on — is not answered by these verdicts.
 
 **The unmeasured corner.** The batch logs for `fs_125c_3.30v` report
 `d_ref` target and `width_up` trigger out of interval for both `wlevel`
@@ -252,8 +252,8 @@ contract. The [manifest](../../sim/reference-input-contract/testbench/tb.json)
 allows up to **5.1 ns** and **29.5–70.5 %** duty. A guard pass alone can
 therefore admit an out-of-contract waveform.
 
-**Detector gain at a legal reference remains unresolved.** Three of six gain
-checks fall outside ±20 % and three pass. Both groups need charge convergence
+**Detector gain at a legal reference remains unresolved.** Three of six
+zero-offset charge-secant checks fall outside ±20 % and three pass. Both groups need charge convergence
 (Decision 2). The Levels line in `spec/pll.md` is **measured at 44 of 45
 corners, unmeasured at 1**. #499 retains the closed-loop question.
 The 1 ns figure compares the open-loop delay shifts to the scale of the Lock criterion. The loop's own settled error already reaches 1.049 ns at `typical`/−40 °C/3.63 V (DR-012). At 15 further corners the error still exceeds 1 ns while decaying, so those measurements are upper bounds. The spec allocates no share of the 1 ns figure to the reference waveform.
@@ -296,7 +296,13 @@ threshold offsets (`vth_off` −0.140 … +0.188 V) come from a sweep with
 covers the charge pump, not the `REF` input path, so wherever this file or
 another document cites the bound, it says nothing about a mismatched part.
 **The bound does not cover detector gain, and no gain result in this record
-is established, failing or passing.** Each `kd` is the difference of two
+is established, failing or passing.** `kd` is a secant of charge against
+applied offset, taken about zero offset. It is not shown to be the gain at
+the locked loop’s operating point: at `typical`/27 °C/3.30 V with ideal drive
+the endpoints are −2.69833 fC (−200 ps) and −0.0805619 fC (+200 ps), so they
+do not bracket charge balance. A locked-loop gain claim needs resolved charge,
+the charge-balance phase located at the relevant `Vctrl`, and the local slope
+verified there. Each `kd` is the difference of two
 `qnet` values over 400 ps (2.6 fC for the `typical`/27 °C/3.30 V ideal
 drive), and each ratio uses four. The 90 duty-versus-ideal zero-offset pairs
 have the same printed `d_ref`, `d_fb`, `width_up` and `width_dn`, yet their
@@ -346,7 +352,7 @@ on open_pdks `f6eeac7`. [Executor note](../../sim/BATCH-EXECUTOR-IDENTITY-2026-1
 
 **6. What this record does not decide.** #499 owns the `REF` contract's
 disposition, including whether the closed loop meets its lock and phase
-limits with the legal drives that missed the detector-gain check; #549's cross-version overlap
+limits with the legal drives that missed the zero-offset charge-secant check; #549's cross-version overlap
 bound is a separate question for which the anchor-point observation above is
 one data point, not an answer; the numeric reference-jitter limit stays
 unowned (DR-019, DR-027); and no requirement, threshold or ratified number in
@@ -395,7 +401,7 @@ disposition with #499 and the operator. [Market review and datasheet references]
 - #680 retains its 288-point measurement acceptance criterion (286 completed,
   six coverage checks failed) pending operator disposition. #499 owns the
   closed-loop contract decision, and #549 owns the separate overlap question.
-- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (measured only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six gain checks are recorded as failing at an unestablished charge resolution. The contract remains open. The minting host reported the 2026-12-07 ngspice-47 build for all grid jobs (Decision 4). Of 31 replayed points, 15 were collected before the pilot passed. The campaign bounds the *shift of the sampling instant* in open loop at 25 MHz.
+- Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (measured only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six zero-offset charge-secant checks are recorded as failing at an unestablished charge resolution. The contract remains open. The minting host reported the 2026-12-07 ngspice-47 build for all grid jobs (Decision 4). Of 31 replayed points, 15 were collected before the pilot passed. The campaign bounds the *shift of the sampling instant* in open loop at 25 MHz.
 - The campaign adds a new [run record](../../sim/reference-input-contract/records/20261221-053627-de47ed5.md)
   and its [frozen netlist snapshot](../../sim/reference-input-contract/netlist-snapshots/20261221-053627-de47ed5.spice).
   The snapshot contains the exported DUT and the stimulus used for that run.

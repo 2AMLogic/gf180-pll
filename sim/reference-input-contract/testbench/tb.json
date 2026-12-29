@@ -119,7 +119,7 @@
       }
     },
     "p": {
-      "description": "applied phase offset -- FB's mid-rail crossing relative to REF's. p0 has zero applied offset and covers the whole waveform axis. The +/-200 ps pair estimates detector gain from the change in charge. DR-045 Decision 2 explains the need for charge convergence",
+      "description": "applied phase offset -- FB's mid-rail crossing relative to REF's. p0 has zero applied offset and covers the whole waveform axis. The +/-200 ps pair gives a zero-offset charge secant, not a locked-loop detector gain. DR-045 Decision 2 explains the need for charge convergence",
       "points": {
         "pm200": {
           "description": "FB 200 ps early -- the near pair's negative end",

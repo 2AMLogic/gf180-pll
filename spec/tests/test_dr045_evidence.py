@@ -134,6 +134,37 @@ class ReferenceInputEvidence(unittest.TestCase):
                 cell, = [line for line in spec if line.startswith(row)]
                 self.assertRegex(cell, rf"\b{retained} of {len(grid_ids)} grid jobs\b")
 
+    def test_pass_aggregate_discloses_signed_delay_misses(self):
+        with (GRID / "reference_input_points.csv").open() as stream:
+            points = list(csv.DictReader(line for line in stream if not line.startswith("#")))
+        negative = {
+            f"{p['process']}/{p['temp_c']}C/{p['vdd_v']}V"
+            for p in points
+            if p["phase"] == "p0" and float(p["d_ref_s"]) < 0
+        }
+        passing = {c for c, row in verdict_rows().items() if row["verdict"] == "pass"}
+        self.assertEqual((len(passing), len(negative & passing)), (44, 7))
+        self.assertEqual(len(passing - negative), 37)
+        self.assertIn("37 corners both pass", plain(DECISION.read_text()))
+        for name in ("sim/README.md", "sim/CHARACTERIZATION.md",
+                     "docs/chipalooza/challenge-5-proposal.md"):
+            with self.subTest(name=name):
+                text = (ROOT / name).read_text()
+                self.assertNotRegex(text, r"44 of 45 corners pass the deck")
+
+    def test_zero_offset_secant_does_not_bracket_charge_balance(self):
+        with (GRID / "reference_input_points.csv").open() as stream:
+            charge = {
+                p["phase"]: Decimal(p["qnet_c"])
+                for p in csv.DictReader(line for line in stream if not line.startswith("#"))
+                if (p["process"], p["temp_c"], p["vdd_v"], p["waveform"])
+                == ("typical", "27", "3.30", "ideal")
+            }
+        self.assertLess(charge["pm200"], 0)
+        self.assertLess(charge["pp200"], 0)
+        derive = (CAMPAIGN / "testbench/derive.py").read_text()
+        self.assertNotIn("bandwidth and stability depend on", derive)
+
     def test_duty_shifts_against_unfloored_limits(self):
         limits_ps = []
         comparisons = 0
