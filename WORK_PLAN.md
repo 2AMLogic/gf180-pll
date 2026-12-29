@@ -8,19 +8,18 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-28T10:53:44Z (snapshot; compare against live labels)_
+_Generated: 2026-12-29T06:36:42Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
 - **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
-- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Very Important
 
 `loom:very-important` (one counts per workspace); every stage takes these first.
 
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
+- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(held: operator)*
 
 ## Important
 
@@ -29,7 +28,6 @@ Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human 
 - **#149**: Layout: commit formal DRC-clean and LVS-clean reports for the PLL-block GDS *(held)*
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(held)*
-- **#1092**: sim(mc-cp-mismatch): raise the per-corner draw count to klt yield's sample-size bar (n>=183) for budget terms 1-4
 
 ## Ready
 
@@ -48,7 +46,6 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B)
 
 ## PRs Awaiting Review
 
@@ -61,7 +58,6 @@ _None._
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
 - **#1205**: sim: record the full reference-input-contract batch grid and DR-045 *(held: champion ratification hold)*
-- **#1235**: layout: re-assemble pll_top with the option-B loop filter; stock variant-D DRC clean, LVS match *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -88,14 +84,14 @@ Issues carrying `loom:curated`.
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 2 |
+| Operator merge-risk holds | 1 |
 | Very important | 1 |
-| Important | 4 |
+| Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 10 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 2 |
+| Approved PRs awaiting merge | 1 |
 | Curated | 8 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |

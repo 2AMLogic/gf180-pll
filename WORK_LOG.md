@@ -9,8 +9,16 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #1235**: layout: re-assemble pll_top with option-B loop filter; pinned LVS match, DRC tool error
+
 ### 2026-12-28
 
+- **PR #1246**: refactor(layout): read the pll_top netlist through harness.spice_flatten.parse_subckts
+- **PR #1244**: sim(mc-cp-mismatch): raise the per-corner draw count to 200 and re-derive the item-6 yield evidence (#1092)
+- **Issue #1245** (closed): Remove the duplicate SPICE subcircuit parser from pll_top layout assembly
+- **Issue #1092** (closed): sim(mc-cp-mismatch): raise the per-corner draw count to klt yield's sample-size bar (n>=183) for budget terms 1-4
 - **PR #1242**: docs(sim): paired PDK-only control for the vco mismatch family closes the attribution #826 left open
 - **PR #1241**: refactor(sim): share the fleet worker and completion checks between the VCO and charge-pump collectors
 - **PR #1239**: sim(vco-tuning-range): re-qualify the 11-point joint two-band mismatch grid under f6eeac7 on fleet receipts
