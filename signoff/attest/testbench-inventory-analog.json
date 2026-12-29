@@ -349,7 +349,7 @@
           "path": "sim/reference-input-contract/testbench/tb.json"
         },
         {
-          "content_hash": "sha256:41b0432a718ad983dc51e41a0ef7603f08b6054211eb471af38bc25d6ae74e67",
+          "content_hash": "sha256:02c4bca48f6aeb6ddefdaa4993339986145d8ea2efbf6075faa5acf9bc69d96d",
           "path": "sim/reference-input-contract/testbench/tb_reference_input_contract.spice"
         }
       ]

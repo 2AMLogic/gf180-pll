@@ -12,9 +12,10 @@
 * states three electrical limits on the driving system -- levels
 * (V_IL <= 0.2*VDD, V_IH >= 0.8*VDD), edge rate (<= 5 ns, 10-90 %) and duty
 * cycle (30-70 %) -- and until this campaign every one of them was *budget*:
-* every testbench in this repository that drives REF drives it identically, as
-* an ideal full-rail pulse with 200 ps edges and exactly 50 % duty.  So the DUT
-* is held fixed at what four other campaigns already characterize, and the REF
+* no record had measured them.  The ideal-reference premise behind the other
+* records, with its scope and exceptions, is stated in
+* sim/lib/check-ref-drive-claims.sh.  Here the DUT is held fixed at what four
+* other campaigns already characterize, and the REF
 * *waveform* is the swept axis: six variants including the ideal comparison
 * anchor, four single-limit variants, and one combination of limits. The
 * wworst identifier denotes that combination. The extrema are determined

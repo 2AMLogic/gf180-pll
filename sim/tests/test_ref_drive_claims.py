@@ -21,6 +21,7 @@ each and only their ``vref`` line is ever read.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import unittest
@@ -402,6 +403,33 @@ class TestReargument(_TreeTest):
         self.assertFails(
             "REARGUED table", "do not make this check pass any other way"
         )
+
+
+class TestRealTreePremiseScope(unittest.TestCase):
+    """PR #1205: the ideal-reference premise must not be restated unscoped."""
+
+    def test_no_unscoped_restatement_in_decks_or_live_documents(self):
+        paths = [
+            path
+            for pattern in ("sim/*/testbench*/*.sp", "sim/*/testbench*/*.spice")
+            for path in REPO_ROOT.glob(pattern)
+        ]
+        paths += [REPO_ROOT / rel for rel in (PROPOSAL, CHARACTERIZATION, "spec/pll.md")]
+        claim = re.compile(
+            r"every\s+(?:other\s+)?testbench(?=[^.]{0,160}?\bdrives\b)[^.]*"
+            r"|every\s+jitter\s+and\s+spur\s+number",
+            re.IGNORECASE,
+        )
+        unscoped = []
+        for path in paths:
+            # Join SPICE comment continuation lines before matching sentences.
+            text = re.sub(r"\n\*[ \t]*", " ", path.read_text(encoding="utf-8"))
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in claim.finditer(text)
+                if not re.search(r"\brecords?\b", match.group(0), re.IGNORECASE)
+            ]
+        self.assertEqual(unscoped, [])
 
 
 class TestRealTree(unittest.TestCase):

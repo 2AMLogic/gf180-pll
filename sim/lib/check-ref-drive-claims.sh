@@ -36,6 +36,15 @@
 # a reproduction command offered as proof has to be able to return the thing
 # that would disprove it.
 #
+# THE IDEAL-REFERENCE PREMISE (canonical wording)
+#
+# No committed record that reports a jitter, spur or phase-noise number drives
+# `REF` with anything but the construction-ideal full-rail pulse (200 ps edges,
+# nominal 50 % duty). Some decks do drive `REF` differently; each of those that
+# holds a record is named in `REARGUED` below. The premise is therefore about
+# those records, not about every testbench. Other files should point here
+# rather than restate it.
+#
 # THE RULES
 #
 # 1. DECK ENUMERATION. Scan every committed SPICE deck under `sim/*/testbench*/`
