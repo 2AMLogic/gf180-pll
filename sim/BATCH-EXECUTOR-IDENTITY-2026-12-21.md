@@ -83,7 +83,7 @@ the comparison DR-045 Decision 3 allows for these six pilot delays only.
   - `reference-input-contract-perpoint-20261221-053627-de47ed5.manifest.json` (per point)
 
   Without the end-of-run manifest the 288 committed log copies cannot be verified against the stored run, and `raw_measures.csv` cannot be located in the artifact store.
-- The record's provenance line reads `DIRTY tree`: at minting the worktree held the earlier attempts' untracked corner logs. `git diff origin/main -- sim/reference-input-contract/testbench/` was and is empty.
+- The record's provenance line reads `DIRTY tree`: at minting the worktree held the earlier attempts' untracked corner logs. `git diff origin/main -- sim/reference-input-contract/testbench/` was empty at minting (2026-12-21). It is no longer empty: later commits on the branch that carries this note changed the deck, manifest and reduction.
 
 ## Disclosure: the grid's first submission was not deliberate
 

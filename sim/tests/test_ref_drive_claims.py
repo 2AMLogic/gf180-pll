@@ -401,7 +401,9 @@ class TestReargument(_TreeTest):
         self.tree.deck("sim/other-campaign/testbench/tb_dev.spice", VARYING)
         self.tree.record("other-campaign")
         self.assertFails(
-            "REARGUED table", "do not make this check pass any other way"
+            "REARGUED table",
+            "do not make this check pass any other way",
+            "closed-loop jitter and spur numbers",
         )
 
 
@@ -423,6 +425,11 @@ class TestRealTreePremiseScope(unittest.TestCase):
         # A phase-transfer figure is measured by displacing REF, so the
         # ideal-reference premise may cover jitter and spur figures only.
         overbroad = re.compile(r"jitter,\s+spur\s+and\s+phase\s+(?:figures|numbers?)")
+        # Other decks do move REF (a phase step, a supply step against a
+        # fixed-amplitude REF), so no file may say all the others hold it ideal.
+        universal = re.compile(
+            r"every\s+other\s+(?:record|deck|testbench)\s+(?:drives|holds)[^.]*"
+        )
         unscoped = []
         for path in paths + [CHECK]:
             # Join SPICE comment continuation lines before matching sentences.
@@ -430,6 +437,12 @@ class TestRealTreePremiseScope(unittest.TestCase):
             unscoped += [
                 "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
                 for match in overbroad.finditer(text)
+            ]
+            # Comment markers of the checker's indented table comments.
+            joined = re.sub(r"\n\s*#[ \t]*", " ", text)
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in universal.finditer(joined)
             ]
             if path == CHECK:  # quotes the old claims as its own history
                 continue

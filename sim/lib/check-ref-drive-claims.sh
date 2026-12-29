@@ -95,7 +95,7 @@
 #    deviation must belong to a campaign with no committed record. This is the
 #    substance the wording is about: `spec/pll.md`'s Reference input row
 #    excludes reference-source quality from the jitter and spur budgets, and
-#    every number in those rows is the block's own contribution *against an
+#    every closed-loop number in those rows is the block's own contribution *against an
 #    ideal reference*. The day a deck that varies the reference waveform
 #    produces a record, that premise stops being true by construction and has
 #    to be re-argued -- so it must not pass quietly, whatever any document
@@ -343,15 +343,17 @@ REARGUED = {
     # deassert transition and reads the trim-code window it selects. DR-029
     # is a negative-result method characterization -- it reports deassert
     # latency and trim-code viability, no jitter or spur number, so the
-    # ideal-reference premise the rest of this tree's jitter/spur/phase-
-    # transfer figures rest on is untouched.
+    # ideal-reference premise the closed-loop jitter and spur figures rest
+    # on is untouched.
     "lock-window-bisection": (
         "spec/decision-records/"
         "DR-029-ref-phase-step-bisection-measures-the-wrong-quantity.md"
     ),
     # #680: this campaign drives REF to each stated boundary of the Reference
-    # input contract on purpose -- it exists to measure the three electrical
-    # lines every other deck holds at their ideal values. It reports no
+    # input contract on purpose -- it is the dedicated boundary sweep of the
+    # three electrical lines, graded against its own `wideal` control. Other
+    # decks can move one incidentally (supply-sensitivity's supply step holds
+    # REF at 3.30 V while the rail moves). It reports no
     # jitter number and no spur number: set delays, pulse widths, per-cycle
     # charge in open loop, gain estimates and the reciprocal REF ramp slope.
     # DR-045 qualifies the delay shifts by their resolution and leaves
@@ -380,8 +382,8 @@ for path, (_line, _src, _shape, why) in sorted(deviations.items()):
         sys.stderr.write(
             "FAIL: `%s` varies the reference waveform (%s) and its campaign "
             "sim/%s/ has %d committed record(s), the first being %s. The "
-            "jitter and spur numbers this repository reports are stated "
-            "against an ideal reference; a record measured "
+            "closed-loop jitter and spur numbers this repository reports "
+            "are stated against an ideal reference; a record measured "
             "with a varied reference means that premise now has to be argued "
             "rather than assumed. Re-state the Reference input row and the "
             "exclusion it carries in a decision record, then name that record "
