@@ -40,8 +40,10 @@
 #
 # No committed record that reports a jitter, spur or phase-noise number drives
 # `REF` with anything but the construction-ideal full-rail pulse (200 ps edges,
-# nominal 50 % duty). Some decks do drive `REF` differently; each of those that
-# holds a record is named in `REARGUED` below. The premise is therefore about
+# nominal 50 % duty). Some decks do drive `REF` differently; each one the source
+# classifier reports as an exception, and that holds a record, is named in
+# `REARGUED` below. The classifier skips the high-voltage argument, so it does
+# not verify that a REF high level tracks the rail. The premise is therefore about
 # those records, not about every testbench. Other files should point here
 # rather than restate it.
 #
@@ -377,9 +379,9 @@ for path, (_line, _src, _shape, why) in sorted(deviations.items()):
         failed = True
         sys.stderr.write(
             "FAIL: `%s` varies the reference waveform (%s) and its campaign "
-            "sim/%s/ has %d committed record(s), the first being %s. Every "
-            "jitter, spur and phase number this repository reports is stated "
-            "against an ideal reference *by construction*; a record measured "
+            "sim/%s/ has %d committed record(s), the first being %s. The "
+            "jitter and spur numbers this repository reports are stated "
+            "against an ideal reference; a record measured "
             "with a varied reference means that premise now has to be argued "
             "rather than assumed. Re-state the Reference input row and the "
             "exclusion it carries in a decision record, then name that record "

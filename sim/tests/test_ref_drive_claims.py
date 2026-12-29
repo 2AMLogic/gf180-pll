@@ -420,10 +420,19 @@ class TestRealTreePremiseScope(unittest.TestCase):
             r"|every\s+jitter\s+and\s+spur\s+number",
             re.IGNORECASE,
         )
+        # A phase-transfer figure is measured by displacing REF, so the
+        # ideal-reference premise may cover jitter and spur figures only.
+        overbroad = re.compile(r"jitter,\s+spur\s+and\s+phase\s+(?:figures|numbers?)")
         unscoped = []
-        for path in paths:
+        for path in paths + [CHECK]:
             # Join SPICE comment continuation lines before matching sentences.
             text = re.sub(r"\n\*[ \t]*", " ", path.read_text(encoding="utf-8"))
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in overbroad.finditer(text)
+            ]
+            if path == CHECK:  # quotes the old claims as its own history
+                continue
             unscoped += [
                 "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
                 for match in claim.finditer(text)
