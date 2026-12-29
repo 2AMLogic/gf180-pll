@@ -237,7 +237,10 @@ class BothCollectors(unittest.TestCase):
                     return json.dumps({"backend": "batch", "status": "pass", "units": rows,
                                        "environment": {"remote": {"job_id": "job-1", "worker_environment": worker}}})
 
+                # The two collectors launch `klt sim --attach` differently.
+                run = lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, attach(cmd).encode(), b"")
                 with (patch.object(subprocess, "check_output", side_effect=attach),
+                      patch.object(subprocess, "run", side_effect=run),
                       patch.object(fleet_receipt, "check_completion", wraps=fleet_receipt.check_completion) as done,
                       patch.object(fleet_receipt, "check_worker", wraps=fleet_receipt.check_worker) as vetted,
                       self.assertRaises(ValueError) as refused):

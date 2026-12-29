@@ -19,6 +19,17 @@ import fleet_archive
 import fleet_batch as fleet
 
 
+def attach_run(attach):
+    """Adapt a check_output-style `klt sim --attach` stub to the
+    subprocess.run call fleet_batch.collect() makes (a completed job whose
+    report is on stdout, exit 0 for a passing one)."""
+    def run(cmd, **kwargs):
+        report = attach(cmd)
+        code = {"pass": 0, "fail": 3, "error": 4}[json.loads(report)["status"]]
+        return subprocess.CompletedProcess(cmd, code, report.encode(), b"")
+    return run
+
+
 class Transport(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -78,6 +89,32 @@ class Transport(unittest.TestCase):
             fleet.main("submit", self.batch)
         self.assertEqual(set(fleet.load(self.batch / "accepted.json")), set(names))
 
+    def test_compose_slices_a_corner_to_the_per_job_deck_cap_in_table_order(self):
+        # Five units at one corner under a cap of two: three jobs holding
+        # 2, 2 and 1 decks in units.tsv order, so a raised sample count
+        # (#1092) cannot make one corner's job outrun the fleet's whole-job
+        # ceiling. A corner that fits the cap stays one job.
+        tags = [f"dc_ff_seed{i:03d}" for i in range(1, 6)]
+        (self.batch / "units.tsv").write_text(
+            "".join(f"{t}\tdc\tff\t900\ttb_mc_cp_dc.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_cp_dc.sp", decks / "tb_mc_cp_dc.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        with patch.object(fleet, "UNITS_PER_JOB", 2):
+            fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        self.assertEqual(len(set(names)), 3)
+        self.assertEqual([[d["id"] for d in fleet.load(self.batch / n)["decks"]] for n in names],
+                         [tags[0:2], tags[2:4], tags[4:5]])
+        with patch.object(fleet, "UNITS_PER_JOB", 5):
+            fleet.main("compose", self.batch)
+        names = fleet.load(self.batch / "requests.json")["requests"]
+        self.assertEqual([[d["id"] for d in fleet.load(self.batch / n)["decks"]] for n in names],
+                         [tags])
+
     def test_collect_takes_what_was_accepted_and_names_the_rest(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -92,7 +129,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": row})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach), contextlib.redirect_stdout(io.StringIO()) as out:
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)), contextlib.redirect_stdout(io.StringIO()) as out:
             fleet.main("collect", self.batch)
         self.assertTrue((self.work / self.tags[0] / "fleet.json").exists())
         self.assertFalse((self.work / self.tags[1]).exists())
@@ -157,7 +194,7 @@ class Transport(unittest.TestCase):
             # klt's attached report carries a field the worker's unit.json lacks.
             return json.dumps({"backend": "batch", "status": "pass", "units": [dict(row, output_sha256={})],
                                "environment": {"remote": remote}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             fleet.main("collect", self.batch)
         fleet.main("compose", self.batch)
         self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [])
@@ -191,6 +228,248 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deck/DUT"):
             fleet.cached(self.work, self.tags[1], fleet.expected_units(self.batch)[self.tags[1]])
 
+    def one_job(self, statuses, job_status, log=b"", *, worker_error=None, reported_error=None):
+        """Collect one two-unit request whose units end in `statuses`."""
+        table = self.batch / "units.tsv"
+        table.write_text(table.read_text().replace("\tss\t", "\tff\t"))
+        self.units = fleet.expected_units(self.batch)
+        fleet.main("compose", self.batch)
+        name, = fleet.load(self.batch / "requests.json")["requests"]
+
+        def attach(cmd):
+            out = Path(cmd[cmd.index("-o") + 1])
+            rows = []
+            for tag, status in zip(self.tags, statuses):
+                key = self.units[tag]["key"]
+                row = {"id": tag, "deck_sha256": key["deck_sha256"], "status": status,
+                       "exit_code": 0 if status == "pass" else 1}
+                (out / tag).mkdir(parents=True, exist_ok=True)
+                (out / tag / "stdout.bin").write_bytes(
+                    b"tcq_r = 1.2e-9\ntcq_f = 2.4e-9\n" if status == "pass" else b"")
+                (out / tag / "stderr.bin").write_bytes(b"" if status == "pass" else log)
+                worker_result = dict(row)
+                if status == "error":
+                    worker_result.update(worker_error or {})
+                    row.update(reported_error or {})
+                fleet.save(out / tag / "unit.json", {"key": key, "result": worker_result})
+                rows.append(row)
+            return json.dumps({"backend": "batch", "status": job_status, "units": rows,
+                               "environment": {"remote": {
+                                   "job_id": "job-1", "worker_environment": self.worker}}})
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
+            fleet.collect(self.batch, name, "job-1", self.units)
+
+    def test_collect_records_a_listed_draw_as_an_errored_attempt(self):
+        bad, good = self.tags
+        stall = b"Timestep too small; time = 1e-09: trouble with node vod#branch\n"
+        with patch.object(fleet, "NONCONVERGED", frozenset({bad})):
+            self.one_job(["error", "pass"], "error", stall,
+                         worker_error={"stdout_sha256": fleet.sha(b"")},
+                         reported_error={"stdout_sha256": fleet.sha(b""), "stderr_sha256": fleet.sha(stall)})
+            self.assertFalse((self.work / bad / "fleet.json").exists())
+            receipt = fleet.load(self.work / bad / "errored.json")
+            self.assertEqual((receipt["job_id"], receipt["status"]), ("job-1", "error"))
+            self.assertEqual(receipt["worker_result"]["exit_code"], 1)
+            self.assertEqual(receipt["reported_result"]["stderr_sha256"], fleet.sha(stall))
+            self.assertIn("vod#branch", receipt["reason"])
+            self.assertEqual((self.work / bad / "stderr.log").read_bytes(), stall)
+            # The attempt counts as made; a changed deck tries the draw again.
+            fleet.main("compose", self.batch)
+            self.assertEqual(fleet.load(self.batch / "requests.json")["requests"], [])
+            (self.batch / "decks" / f"{bad}.spice").write_text("* changed deck")
+            fleet.main("compose", self.batch)
+            name, = fleet.load(self.batch / "requests.json")["requests"]
+            self.assertEqual([d["id"] for d in fleet.load(self.batch / name)["decks"]], [bad])
+
+    def test_collect_checks_the_worker_completion_before_excluding_a_draw(self):
+        bad, _ = self.tags
+        stall = b"Timestep too small; trouble with node vod#branch\n"
+        cases = [
+            ({"status": "pass", "exit_code": 0}, {}, "completion record"),
+            ({"exit_code": 2}, {}, "completion record"),
+            ({"exit_code": 0}, {"exit_code": 0}, "completion record"),
+            ({"deck_sha256": "other deck"}, {"deck_sha256": "other deck"}, "completion record"),
+            ({"stdout_sha256": fleet.sha(b"wrong")}, {"stdout_sha256": fleet.sha(b"wrong")}, "stdout"),
+            ({}, {"stderr_sha256": fleet.sha(b"wrong")}, "stderr"),
+            ({}, {"output_sha256": {"unexpected.raw": fleet.sha(b"")}}, "undeclared output"),
+        ]
+        for worker, report, message in cases:
+            with self.subTest(worker=worker, report=report), patch.object(fleet, "NONCONVERGED", {bad}):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.one_job(["error", "pass"], "error", stall,
+                                 worker_error=worker, reported_error=report)
+                self.assertFalse((self.work / bad / "errored.json").exists())
+
+    def test_legacy_error_receipt_requires_a_new_attach(self):
+        bad, _ = self.tags
+        with patch.object(fleet, "NONCONVERGED", {bad}):
+            self.one_job(["error", "pass"], "error", b"Timestep too small\n")
+            path = self.work / bad / "errored.json"
+            receipt = fleet.load(path)
+            receipt.pop("worker_result", None)
+            receipt.pop("reported_result", None)
+            fleet.save(path, receipt)
+            fleet.main("compose", self.batch)
+            self.assertEqual(self.requested(), [[bad]])
+
+    def test_cache_rechecks_solver_error_against_the_saved_logs(self):
+        bad, _ = self.tags
+        with patch.object(fleet, "NONCONVERGED", frozenset({bad})):
+            self.one_job(["error", "pass"], "error", b"Timestep too small\n")
+            directory = self.work / bad
+            receipt = fleet.load(directory / "errored.json")
+            stderr = b"worker interrupted\n"
+            (directory / "stderr.log").write_bytes(stderr)
+            receipt["stderr_sha256"] = fleet.sha(stderr)
+            fleet.save(directory / "errored.json", receipt)
+            with self.assertRaisesRegex(ValueError, "not a solver non-convergence"):
+                fleet.main("verify", self.batch)
+            fleet.main("compose", self.batch)
+            self.assertEqual(self.requested(), [[bad]])
+
+    def test_compose_runs_a_listed_draw_that_has_no_attempt(self):
+        with patch.object(fleet, "NONCONVERGED", frozenset(self.tags)):
+            fleet.main("compose", self.batch)
+        self.assertEqual(len(fleet.load(self.batch / "requests.json")["requests"]), 2)
+
+    def test_collect_refuses_every_unexplained_job_error(self):
+        stall = b"Timestep too small\n"
+        cases = [("aggregate error, all units pass", ["pass", "pass"], "error", b"", "not explained"),
+                 ("unlisted unit errored", ["pass", "error"], "error", stall, "unexpected fleet report"),
+                 ("listed unit, no solver evidence", ["error", "pass"], "error", b"killed",
+                  "not a solver non-convergence")]
+        for label, statuses, job_status, log, message in cases:
+            with self.subTest(label), patch.object(fleet, "NONCONVERGED", frozenset(self.tags[:1])):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.one_job(statuses, job_status, log)
+                self.assertFalse((self.work / self.tags[0] / "errored.json").exists())
+
+    def pfd_grid(self, seeds):
+        tags = [f"pfd_ff_seed{s:03d}_{d}" for s in seeds for d in ("dm1n", "d0", "d1n")]
+        (self.batch / "units.tsv").write_text(
+            "".join(f"{t}\tpfd\tff\t1800\ttb_mc_pfd_cp.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_pfd_cp.sp", decks / "tb_mc_pfd_cp.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        return tags, fleet.expected_units(self.batch)
+
+    def requested(self):
+        return [[d["id"] for d in fleet.load(self.batch / n)["decks"]]
+                for n in fleet.load(self.batch / "requests.json")["requests"]]
+
+    def test_a_pfd_seed_is_never_split_across_jobs(self):
+        tags, units = self.pfd_grid((1, 2))
+        for cap in (1, 2):
+            with self.subTest(cap=cap), patch.object(fleet, "UNITS_PER_JOB", cap):
+                with self.assertRaisesRegex(ValueError, "FLEET_UNITS_PER_JOB"):
+                    fleet.main("compose", self.batch)
+        for cap in (3, 4, 5):
+            with self.subTest(cap=cap), patch.object(fleet, "UNITS_PER_JOB", cap):
+                fleet.main("compose", self.batch)
+                self.assertEqual(self.requested(), [tags[:3], tags[3:]])
+
+        def cache(tag, job):
+            data = b"MCPFD qnet = 1e-15\n"
+            (self.work / tag).mkdir(exist_ok=True)
+            (self.work / tag / "ngspice.log").write_bytes(data)
+            fleet.save(self.work / tag / "fleet.json", {
+                "id": tag, "job_id": job, "key": units[tag]["key"],
+                "worker_environment": self.worker, "stdout_sha256": fleet.sha(data)})
+        # Seed 1 straddles two jobs; seed 2 lost one leg. Both rerun whole,
+        # and the ledgered request that split seed 1 is not re-attached.
+        for tag, job in zip(tags, ["a", "b", "b", "b", "b"]):
+            cache(tag, job)
+        fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags])
+        with self.assertRaises((ValueError, OSError)):
+            fleet.main("verify", self.batch)
+        cache(tags[5], "b")
+        with self.assertRaisesRegex(ValueError, "split across jobs"):
+            fleet.main("verify", self.batch)
+        cache(tags[0], "b")
+        fleet.main("verify", self.batch)
+
+    def test_control_comparisons_are_never_split_across_jobs(self):
+        runs = ("mc1_seedA_run1", "mc1_seedA_run2", "mc1_seedB", "mc0_seedA", "mc0_seedB")
+        tags = [f"ctl_{stage}_ff_{run}" for stage in ("dc", "sw") for run in runs]
+        (self.batch / "units.tsv").write_text("".join(
+            f"{t}\tctl_{t.split('_')[1]}\tff\t900\ttb_mc_cp_dc.sp\n" for t in tags))
+        decks = self.batch / "decks"
+        for tag in tags:
+            (decks / f"{tag}.spice").write_text(f"* {tag}\n")
+        shutil.copyfile(BENCH / "tb_mc_cp_dc.sp", decks / "tb_mc_cp_dc.sp")
+        for root in (decks, self.work):
+            (root / "dut.spice").write_text("DUT")
+        with patch.object(fleet, "UNITS_PER_JOB", 8):
+            fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags[:5], tags[5:]])
+        # Cached receipts from two jobs: the mismatch-on seed-B run alone on
+        # the second would pass the seed-sensitivity leg on a host difference.
+        receipts = {tag: {"job_id": "a"} for tag in tags}
+        receipts[tags[2]] = {"job_id": "b"}
+        self.assertEqual(fleet.split_groups(receipts), ["ctl_dc_ff"])
+        with patch.object(fleet, "cached", side_effect=lambda work, tag, unit: receipts[tag]):
+            with self.assertRaisesRegex(ValueError, "split across jobs"):
+                fleet.main("verify", self.batch)
+            fleet.main("compose", self.batch)
+        self.assertEqual(self.requested(), [tags[:5]])
+
+    def archive_members(self, rows, errored_csv, errored_receipts=(), split=()):
+        """Run the archive builder over a small record: one switching draw and
+        one PFD draw, with `rows` naming the CSVs that list a measured draw."""
+        record = self.work / "record"
+        record.mkdir(exist_ok=True)
+        for name in (*fleet_archive.SAMPLES.values(), "negative_control.csv"):
+            (record / name).write_text("corner,seed\n" + ("ff,1\n" if name in rows else ""))
+        (record / "negative_control.csv").write_text("stage,corner,run\n")
+        (record / "mc_cp_errored.csv").write_text("stage,corner,seed\n" + errored_csv)
+        rid = "20261120-000000-abcdef0"
+        tags = ["sw_ff_seed001", "pfd_ff_seed001_dm1n", "pfd_ff_seed001_d0", "pfd_ff_seed001_d1n"]
+        snapshots = self.work / "netlist-snapshots"
+        snapshots.mkdir(exist_ok=True)
+        for suffix, name in (("cppfd", "dut.spice"), ("dff", "dut_dff.spice")):
+            (self.work / name).write_text("DUT")
+            (snapshots / f"{rid}-{suffix}.spice").write_text("DUT")
+        for tag in tags:
+            (self.work / tag).mkdir(exist_ok=True)
+            (self.work / tag / "ngspice.log").write_text(tag)
+
+        def cached(work, tag, unit):
+            receipt = {"job_id": "b" if tag in split else "a", "worker_environment": {}}
+            if tag in errored_receipts:
+                receipt["status"] = "error"
+            return receipt
+
+        units = dict.fromkeys(tags)
+        with (patch.object(fleet_archive, "WORK", self.work),
+              patch.object(fleet_archive, "EXP", self.work),
+              patch.object(fleet_archive, "cached", side_effect=cached),
+              patch.object(fleet_archive, "expected_units",
+                           side_effect=lambda batch: units if batch.name == "full" else {})):
+            return list(fleet_archive.members(record, "full", rid))
+
+    def test_archive_requires_the_errored_csv_to_match_the_error_receipts(self):
+        both = ("mc_cp_switch.csv", "mc_pfd_cp.csv")
+        self.archive_members(both, "")
+        self.archive_members(("mc_pfd_cp.csv",), "sw,ff,1\n", ["sw_ff_seed001"])
+        # One errored leg errors the whole PFD seed.
+        self.archive_members(("mc_cp_switch.csv",), "pfd,ff,1\n", ["pfd_ff_seed001_d0"])
+        for rows, listed, receipts, message in (
+                # A measured zero row beside an error receipt and an empty list.
+                (both, "", ["sw_ff_seed001"], "receipts differ"),
+                (both, "", ["pfd_ff_seed001_d1n"], "receipts differ"),
+                (("mc_pfd_cp.csv",), "sw,ff,1\n", [], "receipts differ"),
+                (both, "sw,ff,1\n", ["sw_ff_seed001"], "both measured and listed"),
+                (both, "pfd,ff,1\n", ["pfd_ff_seed001_d0"], "both measured and listed")):
+            with self.subTest(listed=listed, receipts=receipts):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.archive_members(rows, listed, receipts)
+        with self.assertRaisesRegex(ValueError, "split across jobs"):
+            self.archive_members(both, "", split=["pfd_ff_seed001_d0"])
+
     def test_collect_rejects_a_report_row_that_contradicts_the_worker_record(self):
         fleet.main("compose", self.batch)
         names = fleet.load(self.batch / "requests.json")["requests"]
@@ -206,7 +485,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": dict(row, duration_s=99.0)})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             with self.assertRaisesRegex(ValueError, "mismatched completion record"):
                 fleet.main("collect", self.batch)
         self.assertFalse((self.work / self.tags[0] / "fleet.json").exists())
@@ -231,7 +510,7 @@ class Transport(unittest.TestCase):
             fleet.save(out / tag / "unit.json", {"key": key, "result": result})
             return json.dumps({"backend": "batch", "status": "pass", "units": [row],
                                "environment": {"remote": {"job_id": "job-1", "worker_environment": self.worker}}})
-        with patch.object(subprocess, "check_output", side_effect=attach):
+        with patch.object(subprocess, "run", side_effect=attach_run(attach)):
             fleet.collect(self.batch, names[0], "job-1", self.units)
 
     def assert_no_receipt(self):
@@ -262,7 +541,8 @@ class Transport(unittest.TestCase):
         for name in fleet_archive.SAMPLES.values():
             (self.work / name).write_text("corner,seed\ntypical,1\n")
         (self.work / "pfd_ss_seed001_d0.log").touch()
-        tags, _ = fleet_archive.record_tags(self.work, samples=True)
+        tags, listed, _ = fleet_archive.record_tags(self.work, samples=True)
+        self.assertEqual(listed, set())
         self.assertEqual(tags, {"ctl_dc_typical_mc1_seedA_run1", "dc_typical_seed001",
                                 "dff_typical_seed001", "sw_typical_seed001",
                                 "pfd_typical_seed001_dm1n", "pfd_typical_seed001_d0",
@@ -296,6 +576,13 @@ class Transport(unittest.TestCase):
             "  - Sample units: 2 reused from the `full` grid (1 job).",
             "  - Sample units: 1 from the `nominal` grid (1 job).",
         ])
+
+    def test_correction_provenance_reports_both_backends(self):
+        evidence = {"jobs": {"batch-a": {}, "local-b": {"execution_backend": "local-parallel"}},
+                    "units": {"dc_a": {"job_id": "batch-a", "source_grid": "full"},
+                              "pfd_b": {"job_id": "local-b", "source_grid": "local-correction"}}}
+        summary = fleet_archive.execution_summary(evidence, "full")
+        self.assertIn("Execution backend: `batch` (1 unit), `local-parallel` (1 unit)", summary)
 
     def test_published_archive_round_trips_and_rejects_changed_bytes(self):
         rid = "20261120-000000-abcdef0"
@@ -391,7 +678,7 @@ class DeckComposition(unittest.TestCase):
 class RecordGrid(unittest.TestCase):
     """Render the production reports on a small grid without a simulator."""
 
-    def render(self, points, predecessor=None, replay=False):
+    def render(self, points, predecessor=None, replay=False, errored_tags=()):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             runner = repo / "sim/mc-cp-mismatch/testbench/run.sh"
@@ -422,7 +709,7 @@ simenv_run_deck_retried() {
                 # Use two archived draws per stage to exercise the sample report,
                 # including the original nominal CSV schema on the older side.
                 args = []
-                for name in ("fleet_batch.py", "fleet_archive.py"):
+                for name in ("fleet_batch.py", "fleet_archive.py", "nonconverged-units.txt"):
                     shutil.copyfile(BENCH / name, runner.parent / name)
                 shutil.copyfile(SIM / "lib/fleet_receipt.py", lib.parent / "fleet_receipt.py")
                 shutil.copyfile(SIM / "pdk.json", repo / "sim/pdk.json")
@@ -443,6 +730,10 @@ simenv_run_deck_retried() {
                 # Supply collected units and stand in for the network publisher.
                 # The receipt-to-summary path is exercised in Transport.
                 fixture_env["SIM_FLEET_REPLAY"] = "1"
+                work = runner.parent.parent / "work"
+                work.mkdir()
+                for dut in ("dut.spice", "dut_dff.spice"):
+                    (work / dut).touch()
                 (runner.parent / "fleet_batch.py").write_text("print('ngspice-47')\n")
                 (runner.parent / "fleet_archive.py").write_text(
                     "import sys\nassert sys.argv[1] == 'publish'\n"
@@ -453,6 +744,12 @@ simenv_run_deck_retried() {
                         unit = runner.parent.parent / "work" / log.stem
                         unit.mkdir(parents=True)
                         (unit / "ngspice.log").symlink_to(log)
+            if errored_tags:
+                (runner.parent / "nonconverged-units.txt").write_text("\n".join(errored_tags) + "\n")
+                for tag in errored_tags:
+                    unit = runner.parent.parent / "work" / tag
+                    unit.mkdir(parents=True, exist_ok=True)
+                    (unit / "errored.json").write_text("{}")
             netlist = repo / "design/netlist.sh"
             netlist.parent.mkdir()
             netlist.write_text('#!/bin/sh\ntouch "$3/dut.spice"\n')
@@ -490,6 +787,14 @@ simenv_run_deck_retried() {
                 self.assertIn("  - Recording host: test recorder OS / arch\n"
                               f"  - Execution hosts (unit counts): unattributed ({count})", record)
                 self.assertNotIn("  - Host:", record)
+
+    def test_record_counts_only_errored_draws_inside_the_replayed_grid(self):
+        corner = "typical_27c_3.30v"
+        record = self.render("typical 27 3.30", "20260731-212614-640560e",
+                             replay=True, errored_tags=[f"sw_{corner}_seed002",
+                                                        f"sw_{corner}_seed003"])
+        self.assertIn(f"`sw` at `{corner}` seed 2 (n=1)", record)
+        self.assertNotIn("seed 3 (n=", record)
 
     def test_ff_sample_uses_the_declared_predecessor_and_requires_overlap(self):
         prior = "20260927-102154-d004d5b"

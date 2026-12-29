@@ -13,7 +13,8 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from fleet_batch import EXP, cached, execution_host, expected_units, load, require, sha
+from fleet_batch import (EXP, cached, execution_host, expected_units, group_of, load, require,
+                         sha, split_groups)
 
 WORK = EXP / "work"
 REPO = EXP.parents[1]
@@ -23,26 +24,32 @@ SAMPLES = {"dc": "mc_cp_dc.csv", "sw": "mc_cp_switch.csv",
 
 
 def record_tags(directory, samples):
-    """Return log basenames for the rows actually reduced into this record."""
-    tags = set()
+    """Return the log basenames behind this record's measured rows and behind
+    the draws it lists as errored, plus the CSV names."""
+    measured, errored = set(), set()
     files = dict(SAMPLES) if samples else {}
     files["control"] = "negative_control.csv"
+    if samples and (directory / "mc_cp_errored.csv").exists():
+        files["errored"] = "mc_cp_errored.csv"
     for stage, name in files.items():
+        tags = errored if stage == "errored" else measured
         with (directory / name).open() as stream:
             for row in csv.DictReader(line for line in stream if not line.startswith("#")):
                 corner = row["corner"]
                 if stage == "control":
                     tags.add(f"ctl_{row['stage']}_{corner}_{row['run']}")
                 else:
-                    base = f"{stage}_{corner}_seed{int(row['seed']):03}"
-                    suffixes = ("_dm1n", "_d0", "_d1n") if stage == "pfd" else ("",)
+                    kind = row["stage"] if stage == "errored" else stage
+                    base = f"{kind}_{corner}_seed{int(row['seed']):03}"
+                    suffixes = ("_dm1n", "_d0", "_d1n") if kind == "pfd" else ("",)
                     tags.update(base + suffix for suffix in suffixes)
-    require(all(re.fullmatch(r"[\w.\-]+", tag) for tag in tags), "invalid unit ID")
-    return tags, files.values()
+    require(all(re.fullmatch(r"[\w.\-]+", tag) for tag in measured | errored), "invalid unit ID")
+    return measured, errored, files.values()
 
 
 def members(directory, grid, rid):
-    tags, csvs = record_tags(directory, grid != "control")
+    measured, listed, csvs = record_tags(directory, grid != "control")
+    tags = measured | listed
     expected = expected_units(WORK / "batch" / "control")
     if grid == "nominal":
         expected = {t: u for t, u in expected.items() if u["corner"] == "typical_27c_3.30v"}
@@ -66,6 +73,20 @@ def members(directory, grid, rid):
         if archived.exists():
             require(archived.read_bytes() == log, f"{rid}: {tag} differs from recorded output")
         yield f"{tag}.log", log
+        if "stderr_sha256" in receipt:
+            stderr = (WORK / tag / "stderr.log").read_bytes()
+            require(sha(stderr) == receipt["stderr_sha256"], f"{tag}: changed stderr")
+            yield f"{tag}.stderr.log", stderr
+    split = split_groups(receipts)
+    require(not split, f"{rid}: grouped units split across jobs: {split[:5]}")
+    # A draw is one unit, or a PFD seed's three legs: any errored leg errors it.
+    listed_draws = {group_of(tag) for tag in listed}
+    errored_draws = {group_of(tag) for tag, receipt in receipts.items()
+                     if receipt.get("status") == "error"}
+    both = sorted(listed_draws & {group_of(tag) for tag in measured})
+    require(not both, f"{rid}: draws both measured and listed as errored: {both[:5]}")
+    differ = sorted(listed_draws ^ errored_draws)
+    require(not differ, f"{rid}: errored CSV and error receipts differ: {differ[:5]}")
     for name in sorted(csvs):
         yield name, (directory / name).read_bytes()
     yield "fleet.json", json.dumps({"jobs": workers, "units": receipts}, sort_keys=True).encode()
@@ -98,12 +119,14 @@ def execution_summary(evidence, grid):
     """Count only the units in this record, by executing host and launch grid."""
     origins = legacy_job_grids(evidence["units"].values())
     hosts = Counter()
+    backends = Counter()
     sources = defaultdict(Counter)
     jobs = set()
     for tag, unit in evidence["units"].items():
         job = unit["job_id"]
         jobs.add(job)
         worker = evidence["jobs"][job]
+        backends[worker.get("execution_backend", "batch")] += 1
         hosts[execution_host(unit.get("execution_host"), worker.get("hostname"))] += 1
         source = unit.get("source_grid") or origins.get(job, "")
         kind = "control" if tag.startswith("ctl_") else "sample"
@@ -112,8 +135,12 @@ def execution_summary(evidence, grid):
     labels = [f"`{name}` ({hosts[name]:,})" for name in sorted(hosts) if name]
     if hosts[""]:
         labels.append(f"unattributed ({hosts['']:,})")
+    backend = ", ".join(f"`{name}` ({count:,} {'unit' if count == 1 else 'units'})"
+                        for name, count in sorted(backends.items()))
+    if len(backends) == 1:
+        backend = f"`{next(iter(backends))}`"
     lines = [
-        ("  - Execution backend: `batch` (klt deck list). The receipts cover "
+        (f"  - Execution backend: {backend} (klt deck list). The receipts cover "
          f"{len(evidence['units']):,} units from {len(jobs)} jobs."),
         "  - Execution hosts (unit counts): " + ", ".join(labels),
     ]
@@ -175,8 +202,8 @@ def main(args):
     directory = Path(directory)
     if action == "local-logs":
         # Called after the CSVs and the shared control writer have completed.
-        tags, _ = record_tags(directory, True)
-        for tag in tags:
+        measured, errored, _ = record_tags(directory, True)
+        for tag in measured | errored:
             if not tag.startswith("ctl_"):
                 shutil.copyfile(WORK / tag / "ngspice.log", directory / f"{tag}.log")
         return

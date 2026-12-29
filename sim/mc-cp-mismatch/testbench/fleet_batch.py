@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -14,11 +15,28 @@ HERE = Path(__file__).resolve().parent
 EXP = HERE.parent
 PDK = json.loads((EXP.parent / "pdk.json").read_text())
 ENGINE = "47"
+# Upper bound on the decks of one batch job. A job's units run concurrently on
+# its instance's worker pool, so a job's wall clock is its serial engine time
+# divided by that pool width -- and the fleet kills a job at its whole-job
+# ceiling (3600 s) regardless. At this campaign's pinned per-unit costs
+# (dc 1.2 s, sw 17 s, pfd 14 s, dff 2.3 s) a slice of at most this many decks
+# is at most ~6,900 s of serial engine time, about 15 min at the 8 workers of
+# a 16-vCPU `sim` instance, so it stays under the ceiling even on a pool half
+# as wide. The 184-unit default grid (100/16/16/20) still fits one job per
+# corner; the 1,020-unit grid of 200/200/200/20 (#1092) becomes two.
+UNITS_PER_JOB = int(os.environ.get("FLEET_UNITS_PER_JOB", "512"))
 # The worker and completion rules are shared with sim/vco-tuning-range.
 LIB = EXP.parent / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 import fleet_receipt  # noqa: E402
+# Units allowed to END in a solver error (testbench/nonconverged-units.txt).
+# They are composed and run like any other; only these may be collected as
+# errored attempts. Anything else not passing fails the collection.
+NONCONVERGED = frozenset(
+    line.split("#", 1)[0].strip()
+    for line in (HERE / "nonconverged-units.txt").read_text().splitlines()
+    if line.split("#", 1)[0].strip())
 METRICS = {
     "dc": {f"MCDC_{v}": ["iup", "idn"] for v in ("LO", "MID", "HI")},
     "sw": {"MCSW": ["iup_ss", "idn_ss", "qup", "qdn", "wup", "wdn", "wskew"]},
@@ -44,6 +62,9 @@ def save(path, value):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+require(UNITS_PER_JOB >= 1, "FLEET_UNITS_PER_JOB must be a positive integer")
 
 
 def check_log(data, stage):
@@ -100,8 +121,58 @@ def check_unit(tag, unit, receipt, data):
     check_log(data, unit["stage"])
 
 
+def group_of(tag):
+    """Units that must execute on one worker: a PFD seed's three dphi decks, and
+    the five negative-control runs of a stage and corner, which are compared
+    with each other (a difference between hosts would read as a seed effect)."""
+    match = (re.fullmatch(r"(pfd_.+_seed\d+)_(?:dm1n|d0|d1n)", tag)
+             or re.fullmatch(r"(ctl_.+)_(?:mc1_seedA_run[12]|mc1_seedB|mc0_seed[AB])", tag))
+    return match[1] if match else tag
+
+
+def grouped(tags):
+    groups = {}
+    for tag in tags:
+        groups.setdefault(group_of(tag), []).append(tag)
+    return groups
+
+
+def split_groups(receipts):
+    """Groups whose receipts name more than one fleet job. One job is one
+    worker, the only common execution host the receipts establish."""
+    return [name for name, tags in grouped(receipts).items()
+            if len({receipts[tag]["job_id"] for tag in tags}) > 1]
+
+
+def solver_error_reason(tag, receipt, stdout, stderr):
+    """Require the worker and attach evidence before excluding this draw, even on replay."""
+    result = receipt.get("worker_result", {})
+    row = receipt.get("reported_result", {})
+    fleet_receipt.check_result(tag, result, row, receipt["key"]["deck_sha256"], expected_status="error")
+    # This grid declares no output files. Its only outputs are the two streams.
+    require(row.get("output_sha256", {}) == {}, f"{tag}: undeclared output digest")
+    fleet_receipt.check_stream(tag, row, "stdout", stdout)
+    fleet_receipt.check_stream(tag, row, "stderr", stderr)
+    evidence = b"\n".join((stdout, stderr)).decode(errors="replace")
+    match = re.search(r"Timestep too small[^\r\n]*", evidence)
+    require(match, f"{tag}: error is not a solver non-convergence")
+    return match[0]
+
+
 def cached(work, tag, unit):
     directory = work / tag
+    if tag in NONCONVERGED and (directory / "errored.json").exists():
+        receipt = load(directory / "errored.json")
+        data = (directory / "ngspice.log").read_bytes()
+        stderr = (directory / "stderr.log").read_bytes()
+        require(receipt["id"] == tag and receipt["key"] == unit["key"]
+                and receipt["status"] == "error" and bool(receipt["job_id"])
+                and receipt["stdout_sha256"] == sha(data)
+                and receipt["stderr_sha256"] == sha(stderr)
+                and receipt["reason"] == solver_error_reason(tag, receipt, data, stderr),
+                f"{tag}: errored attempt differs from the grid")
+        fleet_receipt.check_worker(receipt["worker_environment"], PDK, ENGINE)
+        return receipt
     receipt = load(directory / "fleet.json")
     check_unit(tag, unit, receipt, (directory / "ngspice.log").read_bytes())
     return receipt
@@ -119,12 +190,17 @@ def compose(batch, units, jobs):
     # launch changes the request names, and an unledgered receipt is then lost.
     for path in sorted(batch.glob("request-*.json")):
         accepted_job(batch, path.name, jobs)
-    pending = {}
+    receipts = {}
     for tag, unit in units.items():
         try:
-            cached(work, tag, unit)
+            receipts[tag] = cached(work, tag, unit)
         except (OSError, ValueError, KeyError, TypeError):
-            pending[tag] = unit
+            pass
+    groups = grouped(units)
+    split = set(split_groups(receipts))
+    pending = {tag: units[tag] for name, tags in groups.items()
+               if name in split or any(tag not in receipts for tag in tags)
+               for tag in tags}
     count = len(pending)
     active = []
     # Re-attach an accepted, partially collected request after interruption.
@@ -132,6 +208,7 @@ def compose(batch, units, jobs):
         request = load(batch / name)
         tags = [d["id"] for d in request["decks"]]
         if (all(tag in units for tag in tags) and any(tag in pending for tag in tags)
+                and all(set(groups[group_of(tag)]) <= set(tags) for tag in tags)
                 and request_name(request, units) == name):
             active.append(name)
             for tag in tags:
@@ -140,12 +217,34 @@ def compose(batch, units, jobs):
     for tag, unit in pending.items():
         by_corner[unit["corner"]].append({"id": tag, "deck": f"decks/{tag}.spice",
                                           "outputs": [], "timeout_s": unit["key"]["timeout_s"]})
+    # Slices keep the corner's stage order (dc, sw, pfd, dff), so a slice's
+    # cost is bounded by the cap, not by where the stage boundaries fall. A
+    # group (group_of) is never cut: a slice closes early instead.
+    # FLEET_PACK_CORNERS=1 lets a small re-run share jobs across corners.
+    if os.environ.get("FLEET_PACK_CORNERS") == "1":
+        by_corner = {"": [deck for decks in by_corner.values() for deck in decks]}
+    slices = []
     for decks in by_corner.values():
+        by_id = {deck["id"]: deck for deck in decks}
+        current = []
+        for name, tags in grouped(by_id).items():
+            require(len(tags) <= UNITS_PER_JOB,
+                    f"{name} needs {len(tags)} decks in one job; FLEET_UNITS_PER_JOB={UNITS_PER_JOB}")
+            if current and len(current) + len(tags) > UNITS_PER_JOB:
+                slices.append(current)
+                current = []
+            current.extend(by_id[tag] for tag in tags)
+        if current:
+            slices.append(current)
+    for decks in slices:
         # One thread per unit, as the predecessor records ran under run.sh's
-        # OMP pin. Without a pin, oversubscription is the suspected cause of
-        # fleet units running far slower than pinned local ones.
+        # OMP pin. The pin is the in-deck `num_threads` write_unit_deck emits:
+        # the batch worker does not apply `options.threads_per_worker`
+        # (klayout-tools#11552; the fleet image's runner predates the option,
+        # and a client that knows that refuses the request), so the request
+        # states only what the worker honours.
         request = {"backend": "batch", "models": {"pdk": PDK["variant"]}, "decks": decks,
-                   "options": {"timeout_s": 1800, "threads_per_worker": 1},
+                   "options": {"timeout_s": 1800},
                    "batch": {"capacity_wait_s": 600, "poll_timeout_s": 86400}}
         name = request_name(request, units)
         save(batch / name, request)
@@ -192,18 +291,51 @@ def collect(batch, name, job_id, units):
     out = batch / f"attached-{job_id}"
     cmd = ["klt", "sim", str(batch / name), "--attach", job_id, "-o", str(out),
            "--format", "json"]
-    report = json.loads(subprocess.check_output(cmd))
+    # klt exits 0 / 3 / 4 for a completed job whose aggregate status is
+    # pass / fail / error and still prints the report; only a tool or
+    # transport failure leaves nothing to read. The verdict on the units the
+    # grid expects is taken below, unit by unit.
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(proc.returncode in (0, 3, 4) and proc.stdout,
+            f"{job_id}: attach failed (exit {proc.returncode}): "
+            f"{proc.stderr.decode(errors='replace')[-400:]}")
+    report = json.loads(proc.stdout)
     remote = report["environment"]["remote"]
-    require(report["status"] == "pass" and report["backend"] == "batch"
-            and remote["job_id"] == job_id, f"{job_id}: unexpected fleet report")
-    worker = remote["worker_environment"]
-    fleet_receipt.check_worker(worker, PDK, ENGINE)
     returned = {row["id"]: row for row in report["units"]}
     tags = [d["id"] for d in request["decks"]]
     require(set(tags) == returned.keys() and len(tags) == len(report["units"]),
             f"{job_id}: returned unit IDs differ from request")
+    require(all(tag in units for tag in tags),
+            f"{job_id}: units outside the expected grid")
+    failed = [tag for tag in tags if returned[tag]["status"] != "pass"]
+    unexplained = [tag for tag in failed
+                   if tag not in NONCONVERGED or returned[tag]["status"] != "error"]
+    require(report["backend"] == "batch" and remote["job_id"] == job_id and not unexplained,
+            f"{job_id}: unexpected fleet report: {unexplained[:5]}")
+    require(report["status"] == ("error" if failed else "pass"),
+            f"{job_id}: job status {report['status']!r} is not explained by its units")
+    worker = remote["worker_environment"]
+    fleet_receipt.check_worker(worker, PDK, ENGINE)
     for tag in tags:
         record = load(out / tag / "unit.json")
+        directory = batch.parent.parent / tag
+        if tag in failed:
+            data = (out / tag / "stdout.bin").read_bytes()
+            # ngspice reports the stall on stderr; keep it with the attempt.
+            stderr = (out / tag / "stderr.bin").read_bytes()
+            require(record["key"] == units[tag]["key"], f"{tag}: deck/DUT or simulator differs")
+            require(record.get("output_sha256", {}) == {}, f"{tag}: undeclared output digest")
+            receipt = {"id": tag, "job_id": job_id, "source_grid": batch.name, "key": record["key"],
+                       "worker_environment": worker, "worker_result": record["result"],
+                       "reported_result": returned[tag], "status": "error",
+                       "stdout_sha256": sha(data), "stderr_sha256": sha(stderr)}
+            receipt["reason"] = solver_error_reason(tag, receipt, data, stderr)
+            directory.mkdir(exist_ok=True)
+            (directory / "fleet.json").unlink(missing_ok=True)
+            (directory / "ngspice.log").write_bytes(data)
+            (directory / "stderr.log").write_bytes(stderr)
+            save(directory / "errored.json", receipt)
+            continue
         # The receipt digests the bytes received here, so the shared check
         # compares them with the worker's (or report's) own digest first.
         data = fleet_receipt.check_completion(tag, record["result"], returned[tag],
@@ -217,8 +349,8 @@ def collect(batch, name, job_id, units):
         if host:
             receipt["execution_host"] = host
         check_unit(tag, units[tag], receipt, data)
-        directory = batch.parent.parent / tag
         directory.mkdir(exist_ok=True)
+        (directory / "errored.json").unlink(missing_ok=True)
         tmp = directory / "ngspice.log.tmp"
         tmp.write_bytes(data)
         tmp.replace(directory / "ngspice.log")
@@ -236,8 +368,9 @@ def main(action, batch):
     require(plan["expected_sha256"] == sha((batch / "units.tsv").read_bytes()),
             "expected grid changed; compose first")
     if action == "verify":
-        for tag, unit in units.items():
-            cached(batch.parent.parent, tag, unit)
+        split = split_groups({tag: cached(batch.parent.parent, tag, unit)
+                              for tag, unit in units.items()})
+        require(not split, f"grouped units split across jobs: {split[:5]}")
         print(f"verified all {len(units)} expected units")
     elif action == "simulator":
         tag = next(iter(units))

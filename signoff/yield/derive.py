@@ -22,11 +22,13 @@ The derived CSVs under `signoff/yield/csv/` and the limits under
 from the records below, so the record -> CSV -> sample-set -> envelope chain
 is checkable without a simulator.
 
-Sources are the records current when #1081 was implemented: PR #1074
-(re-qualification under open_pdks f6eeac7) was still open, so the
-`c6d73a35`-era records are used. Records are append-only; when a successor
-record supersedes one of these, re-point the constants and re-run
-`signoff/yield/run.sh`.
+Sources are the records current when #1092 raised the charge-pump
+campaign's per-corner draw count to `klt yield`'s sample-size bar.
+The raw logs, worker receipts and local correction report for `MC_RECORD`
+live in the artifact store (`manifests/artifacts/mc-cp-mismatch-<id>.manifest.json`).
+The six CSVs under `corners/<id>/` let CI re-derive the same evidence offline. Records are
+append-only; when a successor record supersedes one of these, re-point the
+constants and re-run `signoff/yield/run.sh`.
 
 Usage (from the repo root, or anywhere -- paths resolve from the script):
 
@@ -46,7 +48,7 @@ from pathlib import Path
 YIELD_DIR = Path(__file__).resolve().parent
 REPO_ROOT = YIELD_DIR.parents[1]
 
-MC_RECORD = "sim/mc-cp-mismatch/corners/20260927-102154-d004d5b"
+MC_RECORD = "sim/mc-cp-mismatch/corners/20261228-154956-c3a6435"
 VCO_RECORD = "sim/vco-tuning-range/corners/20260927-220631-546a397"
 
 TERM1_SPEC_ROW = "cp-budget/1"
@@ -104,6 +106,17 @@ def write_limits(path: Path, groups: list[str], spec_row: str,
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
 
+def errored_draws(stage: str) -> list[tuple[str, str]]:
+    """(corner, seed) of the record's draws that ended in a solver error. They
+    are written with an empty value, which `klt yield-csv` counts as errored.
+    A record minted before the errored list existed has no such file."""
+    rel = Path(MC_RECORD) / "mc_cp_errored.csv"
+    if not (REPO_ROOT / rel).exists():
+        return []
+    _, rows = read_record_rows(rel)
+    return [(r["corner"], r["seed"]) for r in rows if r["stage"] == stage]
+
+
 def derive_mc_term1(out: Path) -> list[str]:
     """Term 1: per (corner, seed), the signed worst-magnitude `mism_pct`
     across the draw's three Vctrl points -- the verdict statistic run.sh
@@ -125,6 +138,7 @@ def derive_mc_term1(out: Path) -> list[str]:
                 f"term 1 draw {key}: expected 3 Vctrl points, found {len(vals)}")
         worst = max(vals, key=lambda v: abs(float(v)))
         out_rows.append([key[0], key[1], worst])
+    out_rows += [[corner, seed, ""] for corner, seed in errored_draws("dc")]
     write_csv(out / "csv" / "mc-cp-term1-worst-window.csv",
               ["corner", "seed", "mism_worst_pct"], out_rows)
     groups = list(dict.fromkeys(k[0] for k in order))
@@ -133,10 +147,13 @@ def derive_mc_term1(out: Path) -> list[str]:
 
 
 def _derive_passthrough(out: Path, source: str, out_csv: str,
-                        columns: list[str], group_col: str) -> list[str]:
+                        columns: list[str], group_col: str,
+                        stage: str) -> list[str]:
     """Strip the `#` preamble and project `columns`, verbatim."""
     _, rows = read_record_rows(Path(MC_RECORD) / source)
     out_rows = [[r[c] for c in columns] for r in rows]
+    out_rows += [[corner, seed] + [""] * (len(columns) - 2)
+                 for corner, seed in errored_draws(stage)]
     write_csv(out / "csv" / out_csv, columns, out_rows)
     return list(dict.fromkeys(r[group_col] for r in rows))
 
@@ -214,10 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     term1 = derive_mc_term1(out)
     term2a = _derive_passthrough(
         out, "mc_cp_switch.csv", "mc-cp-term2a-wskew.csv",
-        ["corner", "seed", "wskew_s"], "corner")
+        ["corner", "seed", "wskew_s"], "corner", "sw")
     terms34 = _derive_passthrough(
         out, "mc_pfd_cp.csv", "mc-cp-terms3-4.csv",
-        ["corner", "seed", "qnet0_c", "t_offset_s"], "corner")
+        ["corner", "seed", "qnet0_c", "t_offset_s"], "corner", "pfd")
     vco = derive_vco(out)
 
     write_limits(out / "limits" / "term2a.json", term2a, TERM2A_SPEC_ROW,
