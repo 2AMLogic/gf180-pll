@@ -96,7 +96,7 @@ python3 sim/run_corners.py reference-input-contract --backend batch \
   2 do not**, because the `UP` latch starts high and the deck's fixed
   `rise=3` measure finds no third rise (see Result) — not a simulator, fleet or transport failure. The harness assigns `Overall: ERROR` because these two measurements
   are missing. Six minimum-coverage checks fail at 286 of 288 points.
-- Composition: the 45-point mandated PVT grid (5 MOS bundles × 3 temperatures × 3 supplies) at the lock point for all six `REF` waveform variants (270 points), plus the 18-point detector-gain near pair (±200 ps at `wideal`, `wedge`, `wworst`; `ss`/125 °C/2.97 V, `typical`/27 °C/3.30 V, `ff`/−40 °C/3.63 V). 31 points were replayed from earlier attempts on this host and executor (15 from before the pilot, 16 from after it), and 257 were simulated by the minting attempt; the record discloses the split. The two unmeasured points are `fs_125c_3.30v_wlevel_p0` and `fs_125c_3.30v_wworst_p0`.
+- Composition: the 45-point mandated PVT grid (5 MOS bundles × 3 temperatures × 3 supplies) at zero applied phase offset for all six `REF` waveform variants (270 points), plus the 18-point detector-gain near pair (±200 ps at `wideal`, `wedge`, `wworst`; `ss`/125 °C/2.97 V, `typical`/27 °C/3.30 V, `ff`/−40 °C/3.63 V). 31 points were replayed from earlier attempts on this host and executor (15 from before the pilot, 16 from after it), and 257 were simulated by the minting attempt; the record discloses the split. The two unmeasured points are `fs_125c_3.30v_wlevel_p0` and `fs_125c_3.30v_wworst_p0`.
 - **Executor identity, as observed at minting and not verifiable from this tree** (the per-job `ngspice.env` files are not committed): the 288 jobs represented in the record (31 replayed and 257 freshly simulated) supplied collected `ngspice.env` files naming `Mon Dec  7 11:16:27 UTC 2026`, image `2026-12-15T03:25:41Z`, PDK `open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`, init `d6efd5b2…`; every one exited 0 with no timestep diagnostic. The executor note lists each grid job’s ID, host, banner and solver. Its retained build details identify the six separate pilot jobs.
 - The 288 log copies and three derived tables are under
   `sim/reference-input-contract/corners/20261221-053627-de47ed5/`.
@@ -281,7 +281,10 @@ reported entries. This is the magnitude of the change in the time at
 which the applied ramp crosses a fixed voltage, per volt of small additive
 input perturbation. The calculation uses the REF swing and 10–90 % rise
 time alone. Measuring the detector’s own timing sensitivity would require
-perturbing REF voltage and observing the change in `UP` timing. The
+perturbing REF voltage and observing the change in `UP` timing. That
+measurement is owed on the combined-limit linear ramp. The edge-time limit
+bounds average 10–90 % slew, so it defines no worst local slew over all
+legal edges. The
 record’s description of this column as a detector AM-to-PM coefficient
 overstates the evidence. The reference-source exclusion still applies, and
 the numeric reference-jitter limit remains unowned (DR-019, DR-027).
@@ -295,28 +298,13 @@ another document cites the bound, it says nothing about a mismatched part.
 **The bound does not cover detector gain, and no gain result in this record
 is established, failing or passing.** Each `kd` is the difference of two
 `qnet` values over 400 ps (2.6 fC for the `typical`/27 °C/3.30 V ideal
-drive), and each ratio uses four. The 90 duty-versus-ideal lock-point pairs
+drive), and each ratio uses four. The 90 duty-versus-ideal zero-offset pairs
 have the same printed `d_ref`, `d_fb`, `width_up` and `width_dn`, yet their
 `qnet` differs by up to 0.7313 fC, 28 % of that signal. The cause of that
-difference remains open. A local diagnostic at the `ff`/−40 °C/3.30 V
-lock point split the 60–140 ns window into two reference cycles with a
-20 ps step ceiling. Half the probe’s printed full-window integral gives
-a per-cycle average for comparison with the printed `qnet` in each grid
-log. [Probe data](../../sim/reference-input-contract/diagnostics/20261225-qnet-per-cycle-probe.csv)
-
-| REF waveform | Absolute difference between cycles (fC) | Probe average (fC) | Grid `qnet` (fC) | Matching significant digits after rounding |
-|---|---:|---:|---:|---:|
-| `wideal` | 0.180735 | −0.3166155 | +0.0615654 | 0 |
-| `wd30` | 0.623598 | −0.669750 | −0.669749 | 5 |
-| `wd70` | 0.756320 | −0.604455 | −0.604408 | 3 |
-
-The largest absolute difference between cycles is 0.756320 fC at 70 %
-duty. The first cycle integrates to a more negative charge at 30 % duty
-and the second at 70 %. For the ideal pulse, the average charge changes
-sign between probe and grid despite identical printed `d_ref`. The probe
-ran three waveforms in one local ngspice-47 process on the frozen DUT
-netlist, altering the `REF` pulse between transients. The repeat at a 5 ps
-step ceiling timed out, so the dependence on integration step remains open. Nothing therefore establishes that the scatter cancels
+difference remains open, as does the dependence of `qnet` on the integration
+step. The shipped bench integrates once over both reference cycles, so it
+gives no per-cycle charge.
+Nothing therefore establishes that the scatter cancels
 inside a near pair, whose two runs place their FB edges, and so their time
 steps, differently. The 3 failing and the 3 passing verdicts stand on the
 record as recorded, and neither set is carried here as a statement about the

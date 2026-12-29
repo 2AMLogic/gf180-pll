@@ -428,7 +428,7 @@ class TestRealTreePremiseScope(unittest.TestCase):
         # Other decks do move REF (a phase step, a supply step against a
         # fixed-amplitude REF), so no file may say all the others hold it ideal.
         universal = re.compile(
-            r"every\s+other\s+(?:record|deck|testbench)\s+(?:drives|holds)[^.]*"
+            r"every\s+other\s+(?:record|deck|testbench)\s+(?:\w+\s+){0,3}?(?:drives|holds)[^.]*"
         )
         unscoped = []
         for path in paths + [CHECK]:

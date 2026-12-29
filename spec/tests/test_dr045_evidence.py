@@ -288,40 +288,18 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertIn("`UP` timing", owed)
         self.assertIn("numeric reference-jitter limit stays unowned", owed)
 
-    def test_charge_comparison_uses_every_waveform_and_its_own_grid_log(self):
-        probe = CAMPAIGN / "diagnostics/20261225-qnet-per-cycle-probe.csv"
-        expected = {}
-        fc_per_coulomb = Decimal("1e15")
-        with probe.open() as stream:
-            for row in csv.DictReader(stream):
-                wave = row["waveform"]
-                cycle1 = Decimal(row["qcycle_60_100ns_c"])
-                cycle2 = Decimal(row["qcycle_100_140ns_c"])
-                difference = abs(cycle1 - cycle2) * fc_per_coulomb
-                average = Decimal(row["qall_60_140ns_c"]) * fc_per_coulomb / 2
-                log = (GRID / f"ff_-40c_3.30v_{wave}_p0.log").read_text()
-                qnet, = re.findall(r"^qnet\s*=\s*(\S+)", log, re.MULTILINE)
-                printed_charge = Decimal(qnet)
-                grid_charge = printed_charge * fc_per_coulomb
-                matching_digits = 0
-                for digits in range(1, len(printed_charge.as_tuple().digits) + 1):
-                    precision = f".{digits}g"
-                    if Decimal(format(average, precision)) == Decimal(format(grid_charge, precision)):
-                        matching_digits = digits
-                expected[wave] = (difference, average, grid_charge, matching_digits)
-        self.assertEqual(set(expected), {"wideal", "wd30", "wd70"})
-
-        decision = DECISION.read_text()
-        comparison, = [table for table in tables(decision) if table[0][0] == "REF waveform"]
-        actual = {
-            plain(wave): tuple(Decimal(plain(n, minus_is_dash=True)) for n in values)
-            for wave, *values in comparison[1:]
-        }
-        self.assertEqual(actual, expected)
-        max_difference = max(values[0] for values in expected.values())
-        self.assertIn(f"{max_difference:f} fC", decision)
-        _, probe_average, grid_charge, _ = expected["wideal"]
-        self.assertLess(probe_average * grid_charge, 0)
+    def test_charge_resolution_is_qualified_without_per_cycle_figures(self):
+        # The shipped bench integrates one window, so DR-045 may not quote
+        # per-cycle charge figures.
+        decision = plain(decision_text(2))
+        self.assertIn("gives no per-cycle charge", decision)
+        self.assertNotIn("per-cycle-probe", decision_text(2))
+        owed, = [
+            line for line in (ROOT / "spec/pll.md").read_text().splitlines()
+            if line.startswith("| [Reference input]") and "reference-input-contract" in line
+        ]
+        self.assertIn("linear ramp", owed)
+        self.assertNotIn("worst legal slope", owed)
 
         manifest = json.loads((CAMPAIGN / "testbench/tb.json").read_text())
         methodology = " ".join(manifest["methodology"])
