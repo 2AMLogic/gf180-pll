@@ -2,11 +2,14 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+import errno
+import fcntl
 import hashlib
 from itertools import islice
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import stat
@@ -15,7 +18,7 @@ import sys
 import time
 
 
-def saved_path(root, checkout):
+def saved_stem(root, checkout):
     # The common Git directory survives 'worktree remove', including removal
     # of the checkout's private .git/worktrees/<id> administrative directory.
     if not (root / ".git").exists():
@@ -28,7 +31,7 @@ def saved_path(root, checkout):
         stderr=subprocess.PIPE,
     )
     key = hashlib.sha256(os.fsencode(checkout)).hexdigest()
-    return Path(os.fsdecode(common.removesuffix(b"\n"))) / "repo-handoffs" / f"{key}.md"
+    return Path(os.fsdecode(common.removesuffix(b"\n"))) / "repo-handoffs" / key
 
 
 @contextmanager
@@ -49,10 +52,30 @@ def note_directory(path, *, create=False):
         yield directory
 
 
-def save_note(path):
-    # Publish only a complete note. A second writer cannot replace an unread
-    # handoff, and the temporary file lives outside the removable worktree too.
-    with note_directory(path, create=True) as directory:
+def pending_name(directory, stem):
+    pattern = re.compile(re.escape(stem.name) + r"-[0-9a-f]{32}\.md")
+    return next((name for name in sorted(os.listdir(directory)) if pattern.fullmatch(name)), None)
+
+
+def find_saved(stem):
+    with note_directory(stem) as directory:
+        name = pending_name(directory, stem)
+    if name is None:
+        raise FileNotFoundError(errno.ENOENT, "No saved handoff", str(stem.parent))
+    return stem.parent / name
+
+
+def save_note(stem):
+    # Publish only a complete note, under a name no other save ever uses: a
+    # reader that deletes the path it was given cannot delete a later note. The
+    # lock keeps one unread note per checkout. The temporary file lives outside
+    # the removable worktree too.
+    with note_directory(stem, create=True) as directory:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        unread = pending_name(directory, stem)
+        if unread:
+            raise ValueError(f"An unread handoff already exists at {stem.parent / unread}")
+        path = stem.parent / f"{stem.name}-{secrets.token_hex(16)}.md"
         temp = ".saving-" + secrets.token_hex(16)
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
         try:
@@ -60,13 +83,11 @@ def save_note(path):
                 shutil.copyfileobj(sys.stdin.buffer, note)
                 note.flush()
                 os.fsync(note.fileno())
-            try:
-                os.link(temp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
-            except FileExistsError:
-                raise ValueError(f"An unread handoff already exists at {path}") from None
+            os.link(temp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
             os.fsync(directory)
         finally:
             os.unlink(temp, dir_fd=directory)
+    return path
 
 
 def open_note(path):
@@ -80,7 +101,7 @@ def open_note(path):
 
 def open_pending(root):
     try:
-        path = saved_path(root, root)
+        path = find_saved(saved_stem(root, root))
         return path, open_note(path)
     except FileNotFoundError:
         legacy = root / ".claude/handoff.md"
@@ -113,22 +134,27 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="report availability only")
     action.add_argument("--save", action="store_true", help="save stdin and print the recovery path")
-    action.add_argument("--path", action="store_true", help="print the destination for new saves")
+    action.add_argument("--path", action="store_true", help="print the unread saved note's path, else the save directory")
     action.add_argument("--recover", type=Path, metavar="CHECKOUT",
                         help="read a saved note by its former absolute checkout path")
     args = parser.parse_args()
     here = Path.cwd()
     if args.save or args.path:
-        path = saved_path(here, here)
+        stem = saved_stem(here, here)
         if args.save:
-            save_note(path)
+            path = save_note(stem)
+        else:
+            try:
+                path = find_saved(stem)
+            except FileNotFoundError:
+                path = stem.parent
         print(path)
         return
 
     if args.recover is not None:
         if not args.recover.is_absolute():
             parser.error("--recover needs the original absolute checkout path")
-        path = saved_path(here, args.recover)
+        path = find_saved(saved_stem(here, args.recover))
         note = open_note(path)
     else:
         try:

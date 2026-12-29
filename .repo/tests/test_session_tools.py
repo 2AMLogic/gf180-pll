@@ -103,6 +103,26 @@ class WorktreePruningTests(ScratchRepo):
                 self.assertNotIn(str(worktree), self.run_command(["git", "worktree", "list"]).stdout)
                 self.run_command(["git", "show-ref", "--verify", f"refs/heads/{runtime}"])
 
+    def test_upgrade_keeps_a_privately_ignored_legacy_note_unstaged_and_unpruned(self):
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text(".claude/handoff.md\n")
+        for runtime in RUNTIME_DOCS:
+            with self.subTest(runtime=runtime):
+                worktree = self.add_worktree(self.root / f"{runtime} private", f"private-{runtime}")
+                note = worktree / ".claude/handoff.md"
+                note.parent.mkdir()
+                note.write_text("private legacy note\n")
+                # This checkout's rules are the upgraded ones, copied in setUp.
+                self.run_command(["git", "add", "-A"], cwd=worktree)
+                staged = self.run_command(["git", "diff", "--cached", "--name-only"], cwd=worktree)
+                self.assertEqual(staged.stdout, "")
+
+                self.env["wt"] = str(worktree)
+                prune = command_block(runtime, "branches", "git worktree remove ")
+                kept = self.run_command(["bash", "-c", prune])
+                self.assertIn("pending handoff at .claude/handoff.md", kept.stdout)
+                self.assertEqual(note.read_text(), "private legacy note\n")
+
     def test_save_after_prune_check_survives_removal(self):
         expected_notes = {}
         for runtime in RUNTIME_DOCS:
@@ -252,6 +272,20 @@ class HandoffTests(ScratchRepo):
         self.assertNotEqual(second.returncode, 0)
         self.assertEqual(saved.read_text(), contents)
         self.assertEqual(list(saved.parent.iterdir()), [saved])
+
+    def test_delayed_cleanup_cannot_delete_the_next_handoff(self):
+        def read():
+            result = self.run_command(READER)
+            path = result.stderr.splitlines()[0].removeprefix("Handoff file: ")
+            return result.stdout, Path(path)
+
+        self.run_command(READER + ["--save"], input="note A\n")
+        first, delayed = read(), read()
+        self.assertEqual(first, delayed)
+        first[1].unlink()
+        self.run_command(READER + ["--save"], input="note B\n")
+        delayed[1].unlink(missing_ok=True)
+        self.assertEqual(read()[0], "note B\n")
 
     def test_fifo_and_absent_note_are_silent(self):
         self.assertEqual(self.hook(bridge=True), {})

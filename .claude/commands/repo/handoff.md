@@ -379,8 +379,9 @@ is worse than none, because the next session builds on it.
 
 **One-shot contract:** the note describes a single moment. The next session
 reads it, absorbs it, then deletes the file identified on the reader's
-standard error and its memory pointer. Promote durable items into memory
-or issues.
+standard error and its memory pointer. Delete exactly that path: every save
+gets its own file name. If it is already gone, another reader consumed it;
+leave any newer note in place. Promote durable items into memory or issues.
 
 Under `--dry-run`, print the note to the conversation instead of writing it.
 
