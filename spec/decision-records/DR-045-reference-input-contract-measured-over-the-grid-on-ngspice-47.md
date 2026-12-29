@@ -207,13 +207,13 @@ sample. [Diagnostic waveforms](../../sim/reference-input-contract/diagnostics/20
 
 - **Edge rate.** At the 5.00 ns edge limit the shift ranges from −0.2538 to
   +0.3315 ns across all 45 corners, within the 1 ns comparison.
-- **Duty.** No shift resolved at 5 ps. At each of 45 corners, both the 30 %
-  and 70 % delays equal the printed 50 % delay. The deck grades duty and
-  the feedback control against the larger of 1 % of the ideal `d_ref` and
-  5 ps. The 45 unfloored limits span **2.228–4.978 ps**, so the floor sets
-  the grade everywhere. These observations are consistent with rising-edge
-  detection. The **unfloored duty criterion remains open** until differential
-  timing converges below the limit at each corner.
+- **Duty.** At each of 45 corners, both the 30 % and 70 % delays equal
+  the printed 50 % delay. The deck grades duty and the feedback control
+  against the larger of 1 % of the ideal `d_ref` and 5 ps. The 45 unfloored
+  limits span **2.228–4.978 ps**, so the 5 ps grading floor sets the bound
+  everywhere. The record gives no timestep convergence result establishing
+  differential timing accuracy at 5 ps. The **unfloored duty criterion remains open**
+  until differential timing converges below each corner’s limit.
 - **Levels.** The measured shifts span +0.0035 to +0.0185 ns at 44 corners.
   The record lacks a delay at `fs_125c_3.30v`. Pinning `UP` and `DN`
   in a local diagnostic gives a +0.0062 ns shift there.
@@ -234,13 +234,26 @@ from the REF mid-rail crossing to UP assertion. Seven `fs` corners fail
 this guard because UP rose before REF reached mid-rail. At `fs`/125 °C/3.63 V
 the fit predicts a delay of +89.4 ps while the log measures −4.4 ps. [Combined-limit log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.63v_wworst_p0.log)
 
-**Detector gain at a legal reference is not established**: the record grades 3 of 6 gain checks as failing ±20 % and 3 as passing, and neither outcome is resolved (Decision 2). The stimulus guards held at every executed point (measured `slew_ref` ≤ 5.00 ns, `duty_ref_pct` 30–70 %). `spec/pll.md`'s Levels line therefore reads **measured at 44 of 45 corners, unmeasured at 1**, and the row stays open there until #499 disposes of it; no threshold is relaxed to make anything pass. The 1 ns figure compares the open-loop delay shifts to the scale of the Lock criterion. The loop's own settled error already reaches 1.049 ns at `typical`/−40 °C/3.63 V (DR-012). At 15 further corners the error still exceeds 1 ns while decaying, so those measurements are upper bounds. The spec allocates no share of the 1 ns figure to the reference waveform.
+**Stimulus checks.** Across all 288 logs, the measured 10–90 % edge times
+(`slew_ref`) span **0.16–5.00 ns**. The mid-rail high times (`thigh_ref`)
+span 12–28 ns out of 40 ns, giving **30–70 %** duty. These extrema meet the
+contract. The [manifest](../../sim/reference-input-contract/testbench/tb.json)
+allows up to **5.1 ns** and **29.5–70.5 %** duty. A guard pass alone can
+therefore admit an out-of-contract waveform.
+
+**Detector gain at a legal reference remains unresolved.** Three of six gain
+checks fall outside ±20 % and three pass. Both groups need charge convergence
+(Decision 2). The Levels line in `spec/pll.md` is **measured at 44 of 45
+corners, unmeasured at 1**. #499 retains the closed-loop question.
+The 1 ns figure compares the open-loop delay shifts to the scale of the Lock criterion. The loop's own settled error already reaches 1.049 ns at `typical`/−40 °C/3.63 V (DR-012). At 15 further corners the error still exceeds 1 ns while decaying, so those measurements are upper bounds. The spec allocates no share of the 1 ns figure to the reference waveform.
 
 **2. The ideal-reference qualification on jitter and spur remains in force.**
 DR-019 Amendment A2 and DR-027 Decision 3 scope the premise to records that
-report a jitter or spur number. This campaign varies the shape of REF and
-reports delays, pulse widths, charge and derived quantities. The bench
-measures **open-loop `UP` timing** relative to the REF mid-rail crossing.
+report a jitter or spur number and drive REF. The open-loop supply-ripple
+measurement uses a free-running VCO at fixed `Vctrl`. The reference-input
+campaign varies REF and reports delays, pulse widths, charge and derived
+quantities. The bench measures **open-loop `UP` timing** relative to the REF
+mid-rail crossing.
 At 25 MHz the largest absolute shift in `d_ref` among the measured points is
 **0.5198 ns**.
 
@@ -301,9 +314,9 @@ and by how much, is open. This record draws no loop-bandwidth, damping,
 stability or spur consequence from these ratios. Owed with #499: a near-pair
 run with `qnet` measured per cycle and the step ceiling and tolerances varied
 until the charge is resolved. #499 holds the exposure, and `spec/pll.md`'s
-period-jitter and reference-spur rows are marked accordingly, as are the
-loop-bandwidth, phase-margin and lock-time rows (8, 8a, 9), which depend on
-the loop gain that `kd` scales.
+closed-loop period-jitter figures and reference-spur row carry this
+qualification, as do the loop-bandwidth, phase-margin and lock-time rows
+(8, 8a, 9), which depend on the loop gain that `kd` scales.
 
 **3. DR-039’s cross-version comparison extends to the six pilot
 `d_ref` measurements only.** Each pilot job reproduced pinned-local
@@ -346,8 +359,9 @@ with one unmeasured corner. For a linear full-swing ramp the GF180 5 ns
 10–90 % edge limit corresponds to 3.75 ns at 20–80 %, compared with the
 CDCE913's 3 ns maximum at 20–80 %. The GF180 30–70 % mid-rail duty target
 is wider than the CDCE913's 40–60 % window. The 25 MHz open-loop sweep
-resolved no duty shift at 5 ps (Decision 1). The lower reference-frequency limit is the GF180
-range advantage at 1 MHz, compared with 8 MHz for the CDCE913 PLL and
+printed equal delays at both duty extremes and 50 % duty. The 5 ps grading
+floor leaves the 1 % criterion open (Decision 1). The lower reference-frequency
+limit is the GF180 range advantage at 1 MHz, compared with 8 MHz for the CDCE913 PLL and
 2 MHz for the ICS501 clock input. Both parts extend above 25 MHz. These
 interface comparisons leave the closed-loop question and the contract's
 disposition with #499 and the operator. [Market review and datasheet references](https://github.com/2AMLogic/gf180-pll/pull/1205#issuecomment-7905910708)

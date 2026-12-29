@@ -1,6 +1,7 @@
 """Re-derive DR-045's evidence claims from the committed tables and logs."""
 
 import csv
+import json
 import re
 import sys
 import unittest
@@ -12,6 +13,9 @@ sys.path.insert(0, str(ROOT / "lib"))
 from checklib.markdown import plain, tables
 
 SIM = ROOT / "sim"
+sys.path.insert(0, str(SIM))
+from harness.derived import RunView, load_module
+
 CAMPAIGN = SIM / "reference-input-contract"
 GRID = CAMPAIGN / "corners/20261221-053627-de47ed5"
 DECISION = next((ROOT / "spec/decision-records").glob("DR-045-*.md"))
@@ -40,6 +44,75 @@ def logged_delays_ps(log):
 
 
 class ReferenceInputEvidence(unittest.TestCase):
+    def test_reference_qualification_applies_only_to_closed_loop_jitter(self):
+        supply = SIM / "vco-tuning-range/testbench-supply"
+        manifest = json.loads((supply / "tb.json").read_text())
+        self.assertEqual(manifest["dut"], ["design/netlist/vco.spice"])
+        deck = (supply / "tb_vco_supply_jitter.spice").read_text()
+        self.assertRegex(deck, r"(?m)^vc vctl 0 dc 'vctrl'$")
+        self.assertNotRegex(deck, r"(?i)\b(ref|fb|pfd|charge_pump)\b")
+
+        proposal = (ROOT / "docs/chipalooza/challenge-5-proposal.md").read_text()
+        sensitivity, = [
+            row for table in tables(proposal) for row in table
+            if table[0][0] == "Parameter" and row[0] == "Period jitter (open-loop sensitivity)"
+        ]
+        self.assertIn("2.51 % RMS", sensitivity[2])
+        self.assertNotRegex(plain(" ".join(sensitivity)), r"(?i)\b(kd|reference|detector)\b")
+
+        spec = (ROOT / "spec/pll.md").read_text()
+        jitter, = [
+            row for table in tables(spec) for row in table
+            if row[:2] == ["5", "[Period jitter](#period-jitter)"]
+        ]
+        self.assertIn("2.51 % RMS", jitter[3])
+        self.assertIn("closed-loop jitter", plain(jitter[4]).lower())
+        self.assertIn("ideal reference", plain(jitter[4]).lower())
+        self.assertIn("kd", jitter[4])
+        self.assertNotIn("on this line", jitter[4])
+        self.assertIn("free-running VCO", jitter[4])
+        closed_loop, = [
+            row for table in tables(proposal) for row in table
+            if table[0][0] == "Parameter" and row[0].startswith("Period jitter, **closed-loop, deterministic (")
+        ]
+        self.assertIn("DR-045 Decision 2", closed_loop[2])
+        self.assertIn("kd", closed_loop[2])
+
+    def test_future_verdict_notes_distinguish_grading_from_accuracy(self):
+        reduction = load_module(CAMPAIGN / "testbench/derive.py")
+        verdict, = [
+            table for table in reduction.derive_tables(RunView(CAMPAIGN.name, (), ()))
+            if table.name == "reference_input_verdict"
+        ]
+        notes = " ".join(verdict.notes)
+        floor_ps = reduction.RESOLUTION_FLOOR_S * 1e12
+        self.assertIn(f"{floor_ps:g} ps grading floor", notes)
+        self.assertIn("Differential timing accuracy requires a convergence study", notes)
+        self.assertIn("fixed-voltage crossing sensitivity", notes)
+        self.assertIn("REF voltage perturbation", notes)
+
+    def test_stimulus_extrema_and_manifest_guards_are_distinct(self):
+        manifest = json.loads((CAMPAIGN / "testbench/tb.json").read_text())
+        checks = manifest["checks"]
+        period_ns = Decimal(manifest["params"]["period"].removesuffix("n"))
+        edges_ns = []
+        duties = []
+        for log in GRID.glob("*.log"):
+            measures = dict(re.findall(
+                r"^(slew_ref|thigh_ref)\s*=\s*(\S+)", log.read_text(), re.MULTILINE
+            ))
+            edges_ns.append(Decimal(measures["slew_ref"]) * Decimal("1e9"))
+            high_ns = Decimal(measures["thigh_ref"]) * Decimal("1e9")
+            duties.append(100 * high_ns / period_ns)
+
+        self.assertEqual(len(edges_ns), 288)
+        decision = plain(decision_text(1))
+        self.assertIn(f"{min(edges_ns):.2f}-{max(edges_ns):.2f} ns", decision)
+        self.assertIn(f"{min(duties):.0f}-{max(duties):.0f} %", decision)
+        duty_guard = checks["duty_ref_pct"]
+        self.assertIn(f"{duty_guard['min']}-{duty_guard['max']} %", decision)
+        self.assertIn(f"{checks['slew_ref']['max'] * 1e9:g} ns", decision)
+
     def test_spec_attributes_build_by_job_id(self):
         note = (SIM / "BATCH-EXECUTOR-IDENTITY-2026-12-21.md").read_text()
         job_tables = [table for table in tables(note) if table[0][:2] == ["point", "job id"]]
@@ -83,7 +156,9 @@ class ReferenceInputEvidence(unittest.TestCase):
         decision = decision_text(1)
         for statement in (plain(duty_row), plain(decision)):
             self.assertIn(limits, statement)
-            self.assertIn("no shift resolved at 5 ps", statement.lower())
+            self.assertIn("5 ps grading floor", statement.lower())
+            self.assertIn("printed", statement.lower())
+            self.assertIn("differential timing", statement.lower())
             self.assertIn("unfloored duty criterion remains open", statement.lower())
 
     def test_ramp_crossing_estimate_uses_only_the_applied_waveform(self):
@@ -121,6 +196,13 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertIn("unmeasured", row)
         self.assertIn("#499", row)
         self.assertIn("net charge per cycle balances", plain(decision_text(2)))
+        owed, = [
+            line for line in spec.split("## Verification owed", 1)[1].splitlines()
+            if line.startswith("| [Reference input]") and "reference-input-contract" in line
+        ]
+        self.assertIn("perturb REF voltage", owed)
+        self.assertIn("`UP` timing", owed)
+        self.assertIn("numeric reference-jitter limit stays unowned", owed)
 
     def test_charge_comparison_uses_every_waveform_and_its_own_grid_log(self):
         probe = CAMPAIGN / "diagnostics/20261225-qnet-per-cycle-probe.csv"
