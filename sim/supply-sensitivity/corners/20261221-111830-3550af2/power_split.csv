@@ -1,0 +1,13 @@
+# quiescent vs. dynamic power: I(f) = I_q + k*f fitted per supply domain through the same loop locked at 100 MHz and at 50 MHz (same N, half the reference). i_quiescent_a is the frequency-independent part and i_dynamic_a the frequency-proportional part at 100 MHz; p_* is each times VDD. Currents are magnitudes of the ammeters' readings, as report.sh wrote them. Domains: core = PFD + charge pump + lock detector (the loop filter is passive); vco = bias, band mirrors, V->I converter, ring and output buffer; div = divider chain.
+# Campaign verdict: PASS
+# 3 of 3 planned frequency pairs measured
+bundle,temp_c,vdd_v,domain,i_at_100mhz_a,i_at_50mhz_a,i_quiescent_a,i_dynamic_a,p_quiescent_w,p_dynamic_w
+typical,27,2.97,core,7.45952e-05,6.96795e-05,6.47638e-05,9.8314e-06,0.000192348,2.91993e-05
+typical,27,2.97,vco,0.000183042,0.000113498,4.3954e-05,0.000139088,0.000130543,0.000413091
+typical,27,2.97,div,0.000108125,5.4275e-05,4.25e-07,0.0001077,1.26225e-06,0.000319869
+typical,27,3.30,core,8.33858e-05,7.23617e-05,6.13376e-05,2.20482e-05,0.000202414,7.27591e-05
+typical,27,3.30,vco,0.000217791,0.000134295,5.0799e-05,0.000166992,0.000167637,0.000551074
+typical,27,3.30,div,0.000123685,6.18053e-05,-7.44e-08,0.000123759,-2.4552e-07,0.000408406
+typical,27,3.63,core,9.51965e-05,7.52465e-05,5.52965e-05,3.99e-05,0.000200726,0.000144837
+typical,27,3.63,vco,0.000254519,0.000155807,5.7095e-05,0.000197424,0.000207255,0.000716649
+typical,27,3.63,div,0.000139234,6.981e-05,3.86e-07,0.000138848,1.40118e-06,0.000504018

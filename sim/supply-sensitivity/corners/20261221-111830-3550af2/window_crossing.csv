@@ -1,0 +1,5 @@
+# DR-013 Consequences' window-vs-offset crossing read out of ONE closed-loop transient per cell, at each named cell's longest planned hold (the x368 escalation where one exists, as in record 20260920-180604-0f91a9b). phi_b_ns is this run's settled REF->FB offset; lock_asserted is the block's own flag at >= 0.90 VDD in the same window, which IS the comparison evaluated by the detector. twin_r_ns / twin_f_ns are CORROBORATION ONLY -- t_win at this cell and trim code from sim/lock-detector record 20260919-002812-1b12179, a different campaign at a different f_ref. dr013_* is what DR-013 inferred at the untrimmed cell; verdict is derived from dr013_crossed and lock_asserted, never typed.
+# Campaign verdict: PASS
+bundle,temp_c,vdd_v,trim_code,window,phi_b_ns,dphi_win_ns,lock_lvl_v,lock_asserted,in_loop_window_vs_offset,twin_r_ns,twin_f_ns,dr013_crossed,dr013_window_ns,dr013_offset_ns,verdict
+typical,-40,3.63,7,x368,0.799,0.02555257599999997,3.63,yes,above,1.14339,1.12565,crossed,1.14,1.049,confirmed
+ff,27,3.63,11,base,1.244,0.00013605535999999997,3.63,yes,above,1.31028,1.2888,not-crossed,1.155,1.227,moved

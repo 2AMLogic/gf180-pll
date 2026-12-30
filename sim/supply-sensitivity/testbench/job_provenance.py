@@ -51,7 +51,8 @@ ENV_FIELDS = ("executing_simulator", "simulator_init_sha256", "open_pdks", "imag
 JOB_NAME = re.compile(r"\.batch-(gf180-pll-sim-(.+)-[0-9a-f]{8})")
 
 
-def _record_log_digests(record_id: str) -> dict[str, str]:
+def record_log_digests(record_id: str) -> dict[str, str]:
+    """Map phase-log names to SHA-256 from the run manifest or its local logs."""
     manifest = manifest_path(EXP.name, record_id)
     if not manifest.exists():
         corners = EXP / "corners" / record_id
@@ -92,7 +93,7 @@ def _env(outputs: Path) -> dict:
 
 
 def collect(record_id: str, job_work_dirs: tuple[Path, ...] = ()) -> list[dict]:
-    logs = _record_log_digests(record_id)
+    logs = record_log_digests(record_id)
     current = (EXP / "work" / record_id).resolve()
     jobs: dict[str, dict[tuple[str, str], tuple[Path, str]]] = {}
     for work in dict.fromkeys([current, *(path.resolve() for path in job_work_dirs)]):
