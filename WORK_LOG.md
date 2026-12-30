@@ -484,14 +484,3 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **Issue #854** (closed): Attribute the 57 curated-deck LVS mismatch errors on vco_block to reference, extraction, or layout
 - **Issue #836** (closed): T1 item 11 (power delivery): make VDD_VCO metal-continuous in vco_block so klt erc resolves one island
 
-### 2026-10-30
-
-- **PR #850**: docs(layout): curated-deck DRC evidence for VDD_VCO strap; LVS reference unreadable by klt
-
-### 2026-10-29
-
-- **PR #831**: feat(sim): store new run output in the artifact store, commit manifests only
-- **Issue #830** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
-- **PR #846**: fix(sim): render record environment block via klt env-provenance, drop PDK path
-- **Issue #844** (closed): Evidence record writer emits a host-absolute PDK path: adopt klt env_provenance render_text_lines (blocks #739)
-
