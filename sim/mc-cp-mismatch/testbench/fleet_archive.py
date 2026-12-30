@@ -1,20 +1,29 @@
 """Package and restore one mc-cp-mismatch record using its measured unit IDs."""
 
 import csv
-import gzip
-import io
 import json
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from fleet_batch import (EXP, cached, execution_host, expected_units, group_of, load, require,
-                         sha, split_groups)
+from fleet_batch import (
+    EXP,
+    cached,
+    execution_host,
+    expected_units,
+    group_of,
+    load,
+    require,
+    sha,
+    split_groups,
+)
+
+# fleet_batch adds sim/lib to the import path.
+# isort: split
+import fleet_archive_io
 
 WORK = EXP / "work"
 REPO = EXP.parents[1]
@@ -156,45 +165,18 @@ def execution_summary(evidence, grid):
 
 
 def publish(directory, grid, rid):
-    # Stable metadata makes retries produce the same content-addressed object.
-    with tempfile.TemporaryDirectory(dir=WORK) as scratch:
-        archive = Path(scratch) / f"{rid}.tar.gz"
-        with (
-            archive.open("wb") as raw,
-            gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz,
-            tarfile.open(mode="w|", fileobj=gz) as tar,
-        ):
-            for name, data in members(directory, grid, rid):
-                info = tarfile.TarInfo(name)
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-        path = manifest(rid)
-        if path.exists():
-            require([entry["sha256"] for entry in load(path)["entries"]] == [sha(archive.read_bytes())],
-                    f"{rid}: existing manifest describes different evidence")
-        else:
-            subprocess.run([str(REPO / "sim/lib/artifact-put.sh"), BENCH, rid, archive.name],
-                           cwd=scratch, check=True, stdout=sys.stderr)
-        subprocess.run(["klt", "artifact", "verify", str(path)], cwd=REPO, check=True, stdout=sys.stderr)
-        # Render from the very same receipt index whose archive was verified.
-        with tarfile.open(archive) as tar:
-            return json.load(tar.extractfile("fleet.json"))
+    return fleet_archive_io.publish(
+        members(directory, grid, rid),
+        repo=REPO,
+        bench=BENCH,
+        rid=rid,
+        manifest=manifest(rid),
+        scratch_dir=WORK,
+    )
 
 
 def restore(rid, directory):
-    entry, = load(manifest(rid))["entries"]
-    directory.mkdir(exist_ok=True, parents=True)
-    require(not any(directory.iterdir()), f"restore needs an empty directory: {directory}")
-    with tempfile.TemporaryDirectory() as scratch:
-        archive = Path(scratch) / "evidence.tar.gz"
-        subprocess.run(["klt", "artifact", "get", entry["sha256"], "-o", str(archive)], cwd=REPO, check=True)
-        require(sha(archive.read_bytes()) == entry["sha256"], "downloaded archive checksum differs")
-        with tarfile.open(archive) as tar:
-            for member in tar:
-                require(member.isfile() and re.fullmatch(r"[\w.-]+\.(csv|log|json)", member.name),
-                        f"invalid evidence file {member.name}")
-                with (directory / member.name).open("xb") as dest:
-                    shutil.copyfileobj(tar.extractfile(member), dest)
+    fleet_archive_io.restore(directory, repo=REPO, manifest=manifest(rid))
 
 
 def main(args):

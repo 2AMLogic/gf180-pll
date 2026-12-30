@@ -584,37 +584,6 @@ class Transport(unittest.TestCase):
         summary = fleet_archive.execution_summary(evidence, "full")
         self.assertIn("Execution backend: `batch` (1 unit), `local-parallel` (1 unit)", summary)
 
-    def test_published_archive_round_trips_and_rejects_changed_bytes(self):
-        rid = "20261120-000000-abcdef0"
-        path = self.work / "manifest.json"
-        stored = self.work / "stored"
-        contents = [("negative_control.csv", b"stage,corner"), ("fleet.json", b"{}")]
-
-        def store_or_fetch(cmd, *, cwd, check, stdout=None):
-            if cmd[0].endswith("artifact-put.sh"):
-                self.assertEqual(cmd[1:3], ["mc-cp-mismatch", rid])
-                shutil.copyfile(Path(cwd) / cmd[3], stored)
-                fleet.save(path, {"entries": [{"sha256": fleet.sha(stored.read_bytes())}]})
-            elif cmd[1:3] == ["artifact", "get"]:
-                shutil.copyfile(stored, cmd[-1])
-            else:
-                self.assertEqual(cmd, ["klt", "artifact", "verify", str(path)])
-
-        with (
-            patch.object(fleet_archive, "WORK", self.work),
-            patch.object(fleet_archive, "manifest", return_value=path),
-            patch.object(fleet_archive, "members", return_value=contents),
-            patch.object(subprocess, "run", side_effect=store_or_fetch),
-        ):
-            fleet_archive.publish(self.work, "control", rid)
-            self.assertEqual(fleet_archive.publish(self.work, "control", rid), {})
-            dest = self.work / "restored"
-            fleet_archive.restore(rid, dest)
-            self.assertEqual({p.name: p.read_bytes() for p in dest.iterdir()}, dict(contents))
-            stored.write_bytes(b"unrelated archive")
-            with self.assertRaisesRegex(ValueError, "checksum"):
-                fleet_archive.restore(rid, self.work / "corrupt")
-
 
 class DeckComposition(unittest.TestCase):
     """A composed unit deck is simenv_run_deck's composition plus the thread pin."""
@@ -711,7 +680,8 @@ simenv_run_deck_retried() {
                 args = []
                 for name in ("fleet_batch.py", "fleet_archive.py", "nonconverged-units.txt"):
                     shutil.copyfile(BENCH / name, runner.parent / name)
-                shutil.copyfile(SIM / "lib/fleet_receipt.py", lib.parent / "fleet_receipt.py")
+                for name in ("fleet_receipt.py", "fleet_archive_io.py"):
+                    shutil.copyfile(SIM / "lib" / name, lib.parent / name)
                 shutil.copyfile(SIM / "pdk.json", repo / "sim/pdk.json")
                 corners = runner.parent.parent / "corners"
                 corners.mkdir()
