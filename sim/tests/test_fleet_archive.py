@@ -12,9 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _fleet import campaign_modules
-
 SIM = Path(__file__).resolve().parents[1]
+# Discovery adds sim/tests to the path; running by dotted name does not.
+sys.path.insert(0, str(SIM / "tests"))
+
+from _fleet import campaign_modules  # noqa: E402
+
 RID = "20261120-000000-abcdef0"
 CONTENTS = [
     ("unit.log", b"measurement = 1\n"),
