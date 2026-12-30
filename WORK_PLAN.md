@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-30T13:43:28Z (snapshot; compare against live labels)_
+_Generated: 2026-12-30T21:12:20Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -47,13 +47,12 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
-- **#1251**: test(sim): fleet tests fail to import _fleet when run by dotted name from the repo root
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1252**: test(sim): fleet tests import _fleet when run by dotted name
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -73,7 +72,6 @@ Issues carrying `loom:curated`.
 - **#680**: sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot *(curated)*
 - **#753**: Loop filter C2 is a MIM option-A device, but the repository's PV flow targets gf180mcuD (MIM option B) *(curated)* *(held)*
 - **#828**: Re-qualify closed-loop campaign records under open_pdks f6eeac7 (child of #790) *(curated)* *(held)*
-- **#1251**: test(sim): fleet tests fail to import _fleet when run by dotted name from the repo root *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -91,11 +89,11 @@ Issues carrying `loom:curated`.
 | Very important | 1 |
 | Important | 4 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 9 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
-| Curated | 9 |
+| Curated | 8 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 1 |
 <!-- guide:plan-body:end -->
