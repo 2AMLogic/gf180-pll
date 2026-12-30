@@ -9,6 +9,11 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #1250**: refactor(sim): share fleet archive publishing and restore
+- **Issue #1248** (closed): Share fleet archive publishing and replay between the mismatch campaigns
+
 ### 2026-12-29
 
 - **PR #1235**: layout: re-assemble pll_top with option-B loop filter; pinned LVS match, DRC tool error
