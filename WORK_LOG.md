@@ -11,7 +11,9 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-30
 
+- **PR #1252**: test(sim): fleet tests import _fleet when run by dotted name
 - **PR #1250**: refactor(sim): share fleet archive publishing and restore
+- **Issue #1251** (closed): test(sim): fleet tests fail to import _fleet when run by dotted name from the repo root
 - **Issue #1248** (closed): Share fleet archive publishing and replay between the mismatch campaigns
 
 ### 2026-12-29
