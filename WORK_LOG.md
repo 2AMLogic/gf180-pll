@@ -9,6 +9,11 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #1250**: refactor(sim): share fleet archive publishing and restore
+- **Issue #1248** (closed): Share fleet archive publishing and replay between the mismatch campaigns
+
 ### 2026-12-29
 
 - **PR #1235**: layout: re-assemble pll_top with option-B loop filter; pinned LVS match, DRC tool error
@@ -483,15 +488,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **PR #852**: docs(layout): record curated-deck LVS on vco_block (mismatch, unchanged by the strap)
 - **Issue #854** (closed): Attribute the 57 curated-deck LVS mismatch errors on vco_block to reference, extraction, or layout
 - **Issue #836** (closed): T1 item 11 (power delivery): make VDD_VCO metal-continuous in vco_block so klt erc resolves one island
-
-### 2026-10-30
-
-- **PR #850**: docs(layout): curated-deck DRC evidence for VDD_VCO strap; LVS reference unreadable by klt
-
-### 2026-10-29
-
-- **PR #831**: feat(sim): store new run output in the artifact store, commit manifests only
-- **Issue #830** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
-- **PR #846**: fix(sim): render record environment block via klt env-provenance, drop PDK path
-- **Issue #844** (closed): Evidence record writer emits a host-absolute PDK path: adopt klt env_provenance render_text_lines (blocks #739)
 
