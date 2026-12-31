@@ -13,7 +13,7 @@ import sys
 CAMPAIGN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CAMPAIGN.parent))
 from harness import pdk, report, runner, testbench
-from harness.derived import load_module
+from harness.derived import RawFile, load_module
 from lock_window import check_trace
 from check_operating_points import RULE, read_curves
 
@@ -70,6 +70,18 @@ def circuit_control(dut, control):
     if dut.count(original) != 1:
         raise ValueError(f"Expected exactly one {original!r} in PLL export")
     return dut.replace(original, replacement)
+
+
+def stage_sidebands(path, reduction, fref, nratio, window):
+    raw = RawFile("stages.dat", path, ("t", "y5", "nb2"))
+    measured = {}
+    for node in ("y5", "nb2"):
+        amplitudes = reduction.harmonic_amplitudes(raw.column("t"), raw.column(node), fref,
+                                                  *window, kmax=nratio + 1)
+        carrier = amplitudes[nratio]
+        for name, index in (("lower", nratio - 1), ("upper", nratio + 1)):
+            measured[f"{node}_{name}_dbc"] = 20 * math.log10(amplitudes[index] / carrier)
+    return measured
 
 
 def historical_misses():
@@ -162,7 +174,10 @@ def main():
                                float(tb.params["fref"]), int(tb.params["nratio"]), window)
             wave = r.raw_files["spur.dat"]
             fref = float(tb.params["fref"])
-            target = fref * int(tb.params["nratio"])
+            ratio = int(tb.params["nratio"])
+            extra.update(stage_sidebands(work / (r.point.corner_id + ".d") / "stages.dat",
+                                         reduction, fref, ratio, window))
+            target = fref * ratio
             _, _, gain = RULE.select_band(curves, (r.point.corner.name, r.point.temp_c, r.point.vdd),
                                           target)
             amplitude = reduction.harmonic_amplitudes(wave.column("t"), wave.column("vctrl"),

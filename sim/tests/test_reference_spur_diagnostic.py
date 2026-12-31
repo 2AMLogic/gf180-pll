@@ -1,12 +1,13 @@
 """Known-answer checks for free-running sidebands and the spectral lock guard."""
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 DIAGNOSTIC = Path(__file__).resolve().parents[1] / "reference-spur-band-top/diagnostic"
 sys.path.insert(0, str(DIAGNOSTIC))
-from lock_window import check_edges
+from lock_window import check_edges, check_trace
 from vco_control import measure
 
 
@@ -25,6 +26,28 @@ class SpectralLockGuard(unittest.TestCase):
             self.assertTrue(self.covered(self.ref, [t + phase for t in self.ref], self.clk))
         self.assertFalse(self.covered(self.ref, [t + 1.05e-9 for t in self.ref], self.clk))
         self.assertFalse(self.covered(self.ref, self.ref, [t * 1.002 for t in self.clk]))
+
+    def test_first_cold_hold_is_timed_from_release(self):
+        release = 4.5 * self.period
+        result = check_edges(self.ref, self.ref, self.clk, 1 / self.period, 8, release=release)
+        self.assertAlmostEqual(result["first_hold_start_s"], 5 * self.period, delta=1e-15)
+        short = check_edges(self.ref[:24], self.ref, self.clk, 1 / self.period, 8, release=release)
+        self.assertIsNone(short["first_hold_start_s"])
+
+    def test_crossings_survive_a_waveform_block_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "edges.dat"
+            # Place simultaneous REF, FB and CLK rises at sample 8192, the
+            # first sample of the second block. Losing this edge breaks hold.
+            with trace.open("w") as out:
+                for i in range(8700):
+                    ref = int(i % 256 < 128)
+                    clk = int(i % 32 < 16)
+                    out.write(f"{i * self.period / 256:.16e} {ref} {ref} {clk}\n")
+            result = check_trace(trace, 1.0, 1 / self.period, 8)
+            self.assertEqual(result["longest_lock_hold_cycles"], 32)
+            with self.assertRaisesRegex(ValueError, "trace ended"):
+                check_trace(trace, 1.0, 1 / self.period, 8, expected_stop=100 * self.period)
 
     def test_twenty_consecutive_cycles_cover_the_scored_window(self):
         # 19 edges bracket only 18 valid cycles, even at exactly nominal frequency.
