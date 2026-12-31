@@ -9,6 +9,11 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #1205**: sim: record the full reference-input-contract batch grid and DR-045
+
+
 ### 2026-12-30
 
 - **PR #1252**: test(sim): fleet tests import _fleet when run by dotted name
