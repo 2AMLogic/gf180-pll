@@ -32,7 +32,7 @@ for ps in 100 25; do
 done
 ```
 
-`diagnose_spur.py` selects the 11 misses from the historical raw CSV. Use `--corner` to reproduce an individual point. The script uses the campaign grid, DUT export, stimulus, initial conditions, convergence tolerances, lock measures and spectral reducer. Frequency, N, trim and the per-corner band and seed match the campaign. `results.json` contains both sidebands, the early and late window scores, the residual drift, the zero-drift fit and its R², and the harness verdict. A successful ngspice exit can still yield a failing verdict.
+`diagnose_spur.py` selects the 11 misses from the historical raw CSV. Use `--corner` to reproduce an individual miss or `--all-corners` to run the same controls on the full 45-point grid. The script uses the campaign grid, DUT export, stimulus, initial conditions, convergence tolerances, lock measures and spectral reducer. Frequency, N, trim and the per-corner band and seed match the campaign. `results.json` contains both sidebands, the early and late window scores, the residual drift, the zero-drift fit and its R², and the harness verdict. A successful ngspice exit can still yield a failing verdict.
 
 | Control | Change to the loop |
 | --- | --- |
@@ -41,6 +41,7 @@ done
 | divider | Drive only the divider input through a unity-gain ideal voltage follower. Feedback continues to run. |
 | buffer | Insert two transistor-level divider-domain inverters in that same path. |
 | ripple | Increase the fixed MIM shunt capacitor C2 from one copy to five. |
+| sense-rc | Put a 30 × 1 µm 3 kΩ/square poly resistor between VCTRL and the VCO tune port and an 11 µm square MIM capacitor from that port to VSS. |
 | c2-double | Increase the C2 square plate from 31.4 to 44.4 µm on a side. |
 | pump-quarter | Quarter the same six switch and dummy widths. |
 | pump | Halve the widths of the pump's steering and dump switches and their dummies, preserving their width ratio. |
@@ -72,3 +73,19 @@ Each filter control ran the 99-point `loop-dynamics` bench. The table selects th
 | Five parallel copies | 24.714–269.313 | 0.06668 | 31.06° | 26/35 | 78.95 |
 
 Row 9 requires acquisition from Vctrl = 0 V to a 20-cycle phase and frequency hold. The archived 270-point lock-time bench releases “cold” at 0.9 V and observes the lock-detector output. The current-pin rerun is outstanding in [#828](https://github.com/2AMLogic/gf180-pll/issues/828). Verifying the row also requires both PFD input edges and the output frequency from the specified release through the hold. The 1.049 ns miss at 100 MHz and the outstanding `ff`/27 °C/3.63 V band-5 measurement are tracked separately in [#1256](https://github.com/2AMLogic/gf180-pll/issues/1256).
+
+## Direct observation at the historical worst corner
+
+The unchanged `sf`/−40 °C/3.30 V band-7 DUT reproduces the November record at its 100 ps limit. The last scored window spans 7.00–7.64 µs. Its lower and upper lines are at 175 and 225 MHz. The first-order estimate uses the measured 25 MHz component on VCTRL and the slope of the matching VCO tuning curve.
+
+| Maximum step (ps) | Lower (dBc) | Upper (dBc) | VCTRL tone, peak (mV) | FM estimate (dBc) | Drift (fC/cycle) | Late phase (ns) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | −49.693 | −50.155 | 0.1821 | −67.56 | −0.295 | 2.128 |
+| 50 | −61.603 | −61.116 | 0.1474 | −69.39 | +0.333 | 1.880 |
+| 25 | −70.416 | −70.424 | 0.1481 | −69.35 | +0.031 | 1.909 |
+
+The worse sideband changes by 20.72 dB from 100 to 25 ps. The control-voltage estimate changes by 1.79 dB. At 100 ps the eight windows span −58.64 to −47.42 dBc, and the regression of sideband amplitude against drift charge has R² = 0.018. Extrapolating that fit to zero drift cannot support a repair decision. At 25 ps the independent edge-timing cross-check gives −71.19 dBc.
+
+Disconnecting the divider's reverse loading at 100 ps moves the worse sideband to −50.78 dBc. Five copies of C2 reduce the VCTRL tone to 0.0451 mV at 100 ps and 0.0362 mV at 25 ps. The corresponding output results are −53.40 and −76.70 dBc. Both capacitor runs fail the campaign's independent feedback-frequency check, and the configured phase-margin sweep rules this capacitor out.
+
+Each as-built late phase sample above exceeds 1 ns inside the scored window. In the November archive the absolute wrapped phase, `abs((phi_b + 20 ns) mod 40 ns − 20 ns)`, exceeds 1 ns at this probe in 39/45 cells, including 9/11 spur misses. The remaining six samples cannot establish a 20-cycle hold. Earlier and later windows, solver refinement and direct phase traces are necessary to distinguish acquisition from a steady physical spur.

@@ -49,6 +49,8 @@ SELF_BOOTSTRAPPED = sorted(
         "sim/period-jitter/random-bound/rb_extract.py",
         "sim/period-jitter/testbench/derive.py",
         "sim/reference-spur/testbench/derive.py",
+        "sim/reference-spur-band-top/diagnostic/lock_window.py",
+        "sim/reference-spur-band-top/diagnostic/vco_control.py",
         "sim/vco-tuning-range/testbench/_numeric.py",
     ]
 )

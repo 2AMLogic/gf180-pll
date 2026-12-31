@@ -49,6 +49,13 @@ def circuit_control(dut, control):
         replacement = ("Xiso1 CLK CLKB VDD_DIV VSS inv_3v3\n"
                        "Xiso2 CLKB DIVCLK VDD_DIV VSS inv2x_3v3\n"
                        "XDIV DIVCLK P0")
+    elif control == "sense-rc":
+        # Isolate the VCO tune input at reference frequencies. The pump still
+        # drives its original loop filter directly.
+        original = "XVCO VCTRL B0 B1"
+        replacement = ("XRFILT VCTRL VSENSE VSS ppolyf_u_3k r_width=1u r_length=30u m=1\n"
+                       "XCFILT VSENSE VSS cap_mim_2f0_m4m5_noshield c_width=11u c_length=11u m=1\n"
+                       "XVCO VSENSE B0 B1")
     elif control == "c2-double":
         # Double the nominal MIM area using one square plate.
         original = "c_width=31.4u c_length=31.4u m=1"
@@ -79,11 +86,12 @@ def main():
     parser.add_argument("out", type=Path, help="scratch directory for decks, logs and results")
     parser.add_argument("--control", default="baseline",
                         choices=["baseline", "breakpoint", "divider", "buffer", "ripple", "c2-double",
-                                 "pump", "pump-quarter"])
+                                 "pump", "pump-quarter", "sense-rc"])
     parser.add_argument("--tmax-ps", type=int, choices=[100, 50, 25, 12], default=100)
     parser.add_argument("--extra-windows", type=int, default=0,
                         help="extend the run and late probe by whole spectral windows")
     subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--all-corners", action="store_true", help="use the full 45-point campaign grid")
     subset.add_argument("--worst-only", action="store_true")
     subset.add_argument("--other-misses", action="store_true")
     subset.add_argument("--corner", action="append", help="select a historical miss (repeatable)")
@@ -94,20 +102,26 @@ def main():
     if args.timeout <= 0 or args.j <= 0:
         parser.error("--timeout and -j must be positive")
     tb = testbench.load(CAMPAIGN / "testbench")
+    grid = tb.declared_grid()
     misses = historical_misses()
+    selected = set(misses)
     worst = max(misses, key=misses.get)
-    if args.worst_only:
-        misses = {worst}
+    if args.all_corners:
+        selected = {p.corner_id for p in grid}
+        if len(selected) != 45:
+            raise ValueError("expected the full 45-point campaign grid")
+    elif args.worst_only:
+        selected = {worst}
     elif args.other_misses:
-        del misses[worst]
+        selected.remove(worst)
     elif args.corner:
-        unknown = set(args.corner) - set(misses)
+        selected = set(args.corner)
+        unknown = selected - set(misses)
         if unknown:
             parser.error(f"not a historical miss: {sorted(unknown)}")
-        misses = set(args.corner)
-    points = [p for p in tb.declared_grid() if p.corner_id in misses]
-    if len(points) != len(misses):
-        raise ValueError("Source record and manifest operating points differ")
+    points = [p for p in grid if p.corner_id in selected]
+    if len(points) != len(selected):
+        raise ValueError("source record and manifest operating points differ")
 
     if args.extra_windows < 0:
         parser.error("--extra-windows must be nonnegative")
@@ -155,7 +169,7 @@ def main():
                                                       fref, *window, kmax=1)[1]
             extra["vctrl_tone_mv_peak"] = 1e3 * amplitude
             extra["small_signal_fm_estimate_dbc"] = (20 * math.log10(gain * amplitude / (2 * fref))
-                                                     if amplitude > 0 else None)
+                                                     if amplitude > 0 and args.control != "sense-rc" else None)
         rows.append({"corner_id": r.point.corner_id, "status": r.status, "message": r.message,
                      "simulator": r.simulator, "solver": r.solver, "init": r.init,
                      "dut_sha256": hashlib.sha256(dut.encode()).hexdigest(),
