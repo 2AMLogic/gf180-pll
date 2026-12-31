@@ -354,8 +354,8 @@ REARGUED = {
     # three electrical lines, graded against its own `wideal` control. Other
     # decks can move one incidentally (supply-sensitivity's supply step holds
     # REF at 3.30 V while the rail moves). It reports no
-    # jitter number and no spur number: set delays, pulse widths, per-cycle
-    # charge in open loop, gain estimates and the reciprocal REF ramp slope.
+    # jitter number and no spur number: set delays, pulse widths, two-cycle
+    # average charge in open loop, gain estimates and the reciprocal REF ramp slope.
     # DR-045 qualifies the delay shifts by their resolution and leaves
     # detector noise sensitivity and locked-phase displacement open.
     "reference-input-contract": (

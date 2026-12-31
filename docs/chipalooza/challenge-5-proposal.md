@@ -420,8 +420,8 @@ summary table appears below with an explicit verdict —
 not, and if a row is reported here under a parameter name the specification
 does not have. The check was written because one row was missing: **Reference
 input** had no row here at all until 2026-09-24, so its unmeasured `budget`
-limits and the ideal-reference exclusion every jitter and spur number below
-rests on reached no reader of this document. A row this table cannot
+limits and the ideal-reference exclusion every `REF`-driven jitter and spur number
+below rests on reached no reader of this document. A row this table cannot
 substantiate is reported UNMET; it is not left out.
 
 The same check also requires that **every decision record a specification row
@@ -2171,7 +2171,8 @@ more.
    against a ratified target.
 10. **The reference input's open-loop waveform sweep reports `Overall: ERROR`
     (DR-045); the numeric reference-jitter limit is still unowned, and the
-    every jitter and spur number here assumes an ideal reference** (§5). Other
+    every jitter and spur number here from a bench that drives `REF` assumes an
+    ideal reference** (§5). Other
     campaigns exercise the 1–25 MHz frequency range as an operating condition.
     The 25 MHz open-loop `reference-input-contract` sweep exercised levels at
     0.2·VDD and 0.8·VDD over the 2.97/3.30/3.63 V supplies, 5 ns edges
