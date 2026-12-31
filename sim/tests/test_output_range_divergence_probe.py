@@ -30,6 +30,7 @@ SIM_DIR = Path(__file__).resolve().parents[1]
 PROBE_DIR = SIM_DIR / "output-range" / "divergence-probe"
 
 sys.path.insert(0, str(SIM_DIR))
+from harness.report import read_snapshot_source
 
 
 def _load(name):
@@ -146,16 +147,23 @@ class CommittedEvidence(unittest.TestCase):
                 self.assertIsNone(re.search(r"/home/|/Users/|loom/worktrees", log.read_text()))
 
     def test_hybrid_checksums_rederive_from_the_committed_sources(self):
+        # These log checksums identify the November DUT, even after later
+        # schematics change the live export used for a new harness run.
+        grid_snapshot = probe.BASELINE_SNAPSHOT.with_name(f"{probe.GRID_RECORD}.spice")
+        digest = "a7daa6a71578a134935427cb12bbe107811f4c148ffc3b23c7f0afbeeb51186d"
+        november = read_snapshot_source(grid_snapshot, "design/netlist/pll_top.spice", digest)
+        august = probe.BASELINE_SNAPSHOT.read_text()
         for cell, source, edits in (
-            ("harness_47p1_f6eeac7d_wnflag_c2m2m3", probe.DUT_EXPORT, {"c2": "m2m3"}),
-            ("harness_47p1_f6eeac7d_wnflag_dwaugust", probe.DUT_EXPORT, {"delaywin": "august"}),
-            ("august_47p1_f6eeac7d_wnflag_c2m4m5", probe.BASELINE_SNAPSHOT, {"c2": "m4m5"}),
+            ("harness_47p1_f6eeac7d_wnflag_c2m2m3", november, {"c2": "m2m3"}),
+            ("harness_47p1_f6eeac7d_wnflag_dwaugust", november, {"delaywin": "august"}),
+            ("august_47p1_f6eeac7d_wnflag_c2m4m5", august, {"c2": "m4m5"}),
         ):
             with self.subTest(cell=cell):
                 facts, _ = probe.read_log(probe.LOGS / f"{cell}.log")
-                self.assertEqual(facts["dut_sha256"], probe.sha256(probe.edit_dut(source.read_text(), edits)))
-        self.assertEqual(probe.sha256(probe.DUT_EXPORT.read_bytes())[:8], "a7daa6a7")
-        self.assertEqual(probe.sha256(probe.BASELINE_SNAPSHOT.read_bytes())[:8], "623c0518")
+                self.assertEqual(facts["dut_sha256"], probe.sha256(probe.edit_dut(source, edits)))
+        self.assertEqual(probe.sha256(november), digest)
+        self.assertEqual(probe.sha256(august)[:8], "623c0518")
+
 
 
 def millivolts(a: float, b: float) -> float:

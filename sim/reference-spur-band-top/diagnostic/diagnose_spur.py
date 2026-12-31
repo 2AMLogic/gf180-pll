@@ -24,12 +24,7 @@ def baseline_dut():
     """Read the original PLL export verbatim from the frozen campaign record."""
     snapshot = CAMPAIGN / "netlist-snapshots/20261122-174251-f9f5a7c.spice"
     digest = "a7daa6a71578a134935427cb12bbe107811f4c148ffc3b23c7f0afbeeb51186d"
-    marker = f"* ---- design/netlist/pll_top.spice (sha256 {digest})\n"
-    _, found, tail = snapshot.read_text().partition(marker)
-    source, _, _ = tail.partition("* ---- sim/reference-spur-band-top/testbench/")
-    if not found or hashlib.sha256(source.encode()).hexdigest() != digest:
-        raise ValueError(f"missing original PLL export in {snapshot}")
-    return source
+    return report.read_snapshot_source(snapshot, "design/netlist/pll_top.spice", digest)
 
 
 def pump_width(dut, scale):

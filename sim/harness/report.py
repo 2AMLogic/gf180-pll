@@ -1162,6 +1162,20 @@ class RecordExists(RuntimeError):
     """Refused to overwrite an existing append-only record."""
 
 
+def read_snapshot_source(snapshot: Path, source: str, digest: str) -> str:
+    """Recover a checksum-verified source from a composed record snapshot."""
+    marker = f"* ---- {source} (sha256 {digest})\n"
+    text = snapshot.read_text()
+    if text.count(marker) != 1:
+        raise ValueError(f"expected one {source} with digest {digest} in {snapshot}")
+    tail = text.split(marker, 1)[1]
+    chunk = re.split(r"^\* ---- [^\n]+ \(sha256 [0-9a-f]{64}\)\n",
+                     tail, maxsplit=1, flags=re.MULTILINE)[0]
+    if hashlib.sha256(chunk.encode()).hexdigest() != digest:
+        raise ValueError(f"{source} checksum mismatch in {snapshot}")
+    return chunk
+
+
 def write_netlist_snapshot(tb: Testbench, experiment_dir: Path, record_id: str) -> Path:
     """Freeze the DUT netlist for this record.
 
