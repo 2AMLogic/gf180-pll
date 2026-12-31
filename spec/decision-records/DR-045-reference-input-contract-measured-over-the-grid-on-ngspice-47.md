@@ -318,10 +318,11 @@ detector: whether a legal slow-edge reference changes `kd`, in which direction
 and by how much, is open. This record draws no loop-bandwidth, damping,
 stability or spur consequence from these ratios. Owed with #499: a near-pair
 run with `qnet` measured per cycle and the step ceiling and tolerances varied
-until the charge is resolved. #499 holds the exposure, and `spec/pll.md`'s
-closed-loop period-jitter figures and reference-spur row carry this
-qualification, as do the loop-bandwidth, phase-margin and lock-time rows
-(8, 8a, 9), which depend on the loop gain that `kd` scales.
+until the charge is resolved. #499 holds the exposure.
+The rows of `spec/pll.md` keep their limits and the reference-source
+exclusion keeps its wording (operator ruling, 2026-12-31). The row 7 spur miss
+(−49.69 dBc against ≤ −55 dBc, 11 of 45 corners; repair #1255) and the row 9
+static-phase miss (1.049 ns against ≤ 1 ns; repair #1256) are disclosed misses.
 
 **3. DR-039’s cross-version comparison extends to the six pilot
 `d_ref` measurements only.** Each pilot job reproduced pinned-local

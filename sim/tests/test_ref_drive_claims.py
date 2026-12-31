@@ -417,9 +417,10 @@ class TestRealTreePremiseScope(unittest.TestCase):
             for path in REPO_ROOT.glob(pattern)
         ]
         paths += [REPO_ROOT / rel for rel in (PROPOSAL, CHARACTERIZATION, "spec/pll.md")]
+        # "Every jitter and spur number" is the source-quality exclusion's own
+        # ratified wording (spec/pll.md), so it is not graded here.
         claim = re.compile(
-            r"every\s+(?:other\s+)?testbench(?=[^.]{0,160}?\bdrives\b)[^.]*"
-            r"|every\s+jitter\s+and\s+spur\s+number",
+            r"every\s+(?:other\s+)?testbench(?=[^.]{0,160}?\bdrives\b)[^.]*",
             re.IGNORECASE,
         )
         # A phase-transfer figure is measured by displacing REF, so the

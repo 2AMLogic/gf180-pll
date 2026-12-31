@@ -45,7 +45,7 @@ def logged_delays_ps(log):
 
 
 class ReferenceInputEvidence(unittest.TestCase):
-    def test_reference_qualification_applies_only_to_closed_loop_jitter(self):
+    def test_open_loop_supply_sensitivity_carries_no_reference_qualifier(self):
         supply = SIM / "vco-tuning-range/testbench-supply"
         manifest = json.loads((supply / "tb.json").read_text())
         self.assertEqual(manifest["dut"], ["design/netlist/vco.spice"])
@@ -67,17 +67,6 @@ class ReferenceInputEvidence(unittest.TestCase):
             if row[:2] == ["5", "[Period jitter](#period-jitter)"]
         ]
         self.assertIn("2.51 % RMS", jitter[3])
-        self.assertIn("closed-loop jitter", plain(jitter[4]).lower())
-        self.assertIn("ideal reference", plain(jitter[4]).lower())
-        self.assertIn("kd", jitter[4])
-        self.assertNotIn("on this line", jitter[4])
-        self.assertIn("free-running VCO", jitter[4])
-        closed_loop, = [
-            row for table in tables(proposal) for row in table
-            if table[0][0] == "Parameter" and row[0].startswith("Period jitter, **closed-loop, deterministic (")
-        ]
-        self.assertIn("DR-045 Decision 2", closed_loop[2])
-        self.assertIn("kd", closed_loop[2])
 
     def test_future_verdict_notes_distinguish_grading_from_accuracy(self):
         reduction = load_module(CAMPAIGN / "testbench/derive.py")
@@ -306,10 +295,12 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertIn("remains open under #499", live)
 
         spec = (ROOT / "spec/pll.md").read_text()
-        row, = (line for line in spec.splitlines() if line.startswith("| Source quality |"))
-        self.assertIn("open-loop", row)
-        self.assertIn("unmeasured", row)
-        self.assertIn("#499", row)
+        self.assertNotIn("Ideal reference only", spec)
+        for number, miss, issue in (("7", "−49.69 dBc", "#1255"), ("9", "1.049 ns", "#1256")):
+            row, = (line for line in spec.splitlines() if line.startswith(f"| {number} | ["))
+            disclosed = row.split("**Disclosed miss:**", 1)[1]
+            self.assertIn(miss, disclosed)
+            self.assertIn(issue, disclosed)
         self.assertIn("net charge per cycle balances", plain(decision_text(2)))
         owed, = [
             line for line in spec.split("## Verification owed", 1)[1].splitlines()
