@@ -468,7 +468,7 @@ def evidence(record_id):
                 continue
             rows.add(len(table))
             head = table[0]
-            bundle_col = next((c for c in ("corner", "bundle") if c in head), None)
+            bundle_col = next((c for c in ("corner", "bundle", "process") if c in head), None)
             vdd_col = next((c for c in ("vdd", "vdd_v") if c in head), None)
             if not (bundle_col and "temp_c" in head and vdd_col):
                 continue

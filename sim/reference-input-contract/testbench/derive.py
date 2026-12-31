@@ -9,8 +9,9 @@ verdict quantity here is a per-corner delta against the ideal pulse:
 
     dphi_shift(X) = d_ref(X) - d_ref(wideal)     the shift of the sampled phase
     dfb_dev(X)    = d_fb(X)  - d_fb(wideal)      the experiment's own control
-    kd(X)         = [q(+200ps) - q(-200ps)] / 400ps   detector gain at the
-                                                       reference variant X
+    kd(X)         = [q(+200ps) - q(-200ps)] / 400ps   zero-offset charge secant
+                                                       at reference variant X
+                                                       (not a locked-loop gain)
 
 `d_ref` and `d_fb` are ordinary per-point `.measure` results, so the manifest
 gates them directly.  Everything above differences two or more points of the
@@ -20,16 +21,13 @@ express that per point -- those are reduced per corner in
 :func:`derive_tables`, each with its own explicit `verdict` column, exactly as
 `sim/pfd-deadzone`'s linearity ratio is.
 
-Two per-point derivations do fit in :func:`derive_point`, and both exist so
-that the record *proves its own stimulus* rather than asserting it from the
-manifest's `pulse()` arguments:
+Two per-point derivations in :func:`derive_point` describe the applied waveform:
 
     duty_ref_pct  the applied mid-rail duty cycle, in percent
     slope_ref     the applied mid-rail slew rate, in V/s
 
-`duty_ref_pct` is gated against the ratified 30-70 % range by the manifest, so
-a point that failed to drive the duty it claims fails the record instead of
-quietly reporting a delay taken under the wrong condition.
+The manifest guards allow wider ranges than the contract. Use the measured
+edge time and duty to check the contract limits (DR-045 Decision 1).
 """
 
 from harness.derived import DerivedTable, corner_key, fmt_scalar
@@ -68,13 +66,7 @@ NEAR_HI = "pp200"
 #: The near pair's span, seconds -- `sim/pfd-deadzone`'s `kd_near` interval.
 NEAR_SPAN_S = 400e-12
 
-#: Acceptance bounds.  BOTH ARE TAKEN FROM THE RATIFIED SPEC, not from the
-#: measured distribution.
-#:
-#: `STATIC_PHASE_BOUND_S` is the 1 ns static-phase bound of spec/pll.md's Lock
-#: criterion: a reference-induced shift of the sampling instant is
-#: indistinguishable, at the detector's input, from static phase error, so it
-#: is the scale that makes the number mean something.
+#: The Lock criterion provides a 1 ns comparison scale for open-loop shifts.
 STATIC_PHASE_BOUND_S = 1e-9
 #: `DUTY_BOUND_FRACTION` is the falsifiable form of spec/pll.md's duty row,
 #: which argues from design/pfd.sch that the edge detectors fire on the rising
@@ -82,18 +74,13 @@ STATIC_PHASE_BOUND_S = 1e-9
 #: sampled phase".  1 % of the corner's own set delay is that claim with a
 #: number on it.
 DUTY_BOUND_FRACTION = 0.01
-#: ... floored at the deck's own crossing-time resolution.  `.measure ... when`
-#: interpolates linearly between adjacent timepoints, and the transient runs at
-#: a 20 ps maximum timestep, so two runs of the same crossing are not expected
-#: to agree below a few picoseconds.  Grading a difference against a bound
-#: tighter than the resolution that produced it would report solver noise as a
-#: contract violation.
+#: The grading floor allows for interpolation between transient samples.
+#: The 20 ps maximum timestep alone cannot establish differential accuracy.
 RESOLUTION_FLOOR_S = 5e-12
 
 
 def _duty_bound(d_ref_anchor):
-    """The duty / control bound at one corner: 1 % of `d_ref`, never below the
-    deck's own crossing-time resolution."""
+    """Grade duty and feedback against 1 % of the ideal delay with a 5 ps floor."""
     if d_ref_anchor is None:
         return RESOLUTION_FLOOR_S
     return max(DUTY_BOUND_FRACTION * abs(d_ref_anchor), RESOLUTION_FLOOR_S)
@@ -206,21 +193,22 @@ def derive_tables(run):
                 "the phase detector did with it"
             ),
             notes=(
-                "ref period 40 ns (25 MHz, the top of DR-002's ratified 1-25 MHz v1 range)",
+                "ref period 40 ns (25 MHz). Delay-shift coverage applies at this frequency.",
                 "vctrl held at 1.65 V; Icp trim code b1b0=10 (3 unit legs) -- the "
-                "sim/pfd-deadzone operating point, so the charge numbers compare",
-                "waveform: ideal = full-rail 200 ps edges 50 % duty (what every other "
-                "testbench in this repository drives); levels = 0.2*VDD - 0.8*VDD; "
+                "sim/pfd-deadzone operating point. The charge integration convention is shared. "
+                "Charge comparability requires convergence (DR-045 Decision 2). "
+                "DR-028's quarantine covers qnet, qnet2 and the other campaigns "
+                "(DR-045 Decision 3, six pilot d_ref measurements only).",
+                "waveform: ideal = full-rail 200 ps edges 50 % duty; levels = 0.2*VDD - 0.8*VDD; "
                 "edge5ns = 5.00 ns 10-90 %; duty30/duty70 = the ends of the ratified "
-                "30-70 % range; worst = all three at once",
-                "phase: p0 = zero applied phase offset (the lock point); pm200/pp200 = "
+                "30-70 % range; worst = the tested combination of all three limits",
+                "phase: p0 = zero applied phase offset; pm200/pp200 = "
                 "the +/-200 ps near pair, run only on the detector-gain sub-grid",
-                "d_ref_s: REF mid-rail crossing -> UP assertion (s).  THIS IS THE "
-                "SAMPLED PHASE: at lock the loop drives (t_ref + d_ref) = (t_fb + d_fb).",
-                "d_fb_s: the same set delay down the feedback path (s).  FB is driven "
-                "identically at every point, so this is the experiment's control.",
-                "slew_ref_s: the 10-90 % edge time OF THE APPLIED WAVEFORM (s) -- "
-                "measured, so the record proves it drove what it claims to have driven",
+                "d_ref_s: open-loop delay from REF mid-rail crossing to UP assertion (s).",
+                "d_fb_s: the same set delay down the feedback path (s). FB uses the "
+                "ideal waveform at the declared phase offset. Across p0 waveform "
+                "variants this is the experiment's control.",
+                "slew_ref_s: measured 10-90 % edge time of the applied waveform (s)",
                 "duty_pct: the applied mid-rail high span as a percentage of the period",
                 "slope_ref_v_per_s: the applied mid-rail slew rate (V/s)",
                 "width_up_s/width_dn_s: UP/DN pulse width at mid-supply, third "
@@ -249,11 +237,11 @@ def derive_tables(run):
         DerivedTable(
             name="reference_input_verdict",
             description=(
-                "per-corner shift of the sampled phase against the ideal reference -- "
+                "per-corner shift of the open-loop REF-to-UP delay against the ideal pulse -- "
                 f"{len(verdict_rows)} corner(s) checked, {nfail} FAILED"
                 + (
-                    f"; largest shift {worst_shift:.4g} s against the 1 ns "
-                    "static-phase bound"
+                    f"; largest measured absolute shift {worst_shift:.4g} s "
+                    "across the waveform variants against the 1 ns static-phase bound"
                     if worst_shift is not None
                     else ""
                 )
@@ -262,32 +250,27 @@ def derive_tables(run):
                 "d_ref_ideal_s: the reference-path set delay at the ideal waveform (s) "
                 "-- the anchor every shift in this row is measured against",
                 "shift_*_s: d_ref(variant) - d_ref(ideal) at this corner (s).  A "
-                "positive shift means the phase detector acted on the reference LATER "
-                "than it would have with the ideal pulse, which moves the locked "
-                "loop's reference-to-output phase by the same amount.",
+                "positive shift means the detector acted later than with the ideal pulse. "
+                "Locked phase depends on net charge balance per cycle.",
                 "dfb_dev_max_s: the largest |d_fb(variant) - d_fb(ideal)| at this "
-                "corner (s).  FB is driven identically at every point, so this is the "
-                "experiment's own control and is graded on the same bound the duty "
-                "claim is.",
+                "corner (s) among successful zero-offset waveform runs with measured "
+                "d_fb. The ideal point must also succeed and report d_fb. FB drive "
+                "is identical across these variants. The duty and feedback-control "
+                "checks share the same bound.",
                 "vth_off_v: the effective switching threshold of the REF input path, "
                 "measured from mid-rail (V), extracted from the ideal / 5 ns-edge "
                 "slope pair.  Positive = trips above VDD/2, so a slower edge arrives "
                 "later.",
                 "vth_model_resid_s: measured d_ref(worst) minus the value that "
-                "two-parameter model predicts at the worst point's own slope (s).  "
+                "two-parameter model predicts at the combined-limit point's own slope (s).  "
                 "This is a CHECK of the extraction against a third, independent "
                 "slope at reduced levels -- not a fit residual.",
-                "dtdv_worst_s_per_v: 1 / slope at the worst legal reference waveform "
-                "(s/V) -- the AM-to-PM coefficient an integrating system needs to turn "
-                "its own reference's amplitude noise into a sampling-instant "
-                "displacement.  This is the input side of the reference-source-quality "
-                "exclusion; the output-referred jitter number it does not replace is "
-                "named in that row's owner.",
-                "verdict: pass iff every shift is within the 1 ns static-phase bound "
-                "of spec/pll.md's Lock criterion, AND the two duty shifts are within "
-                "1 % of d_ref (the falsifiable form of the duty row's rising-edge-only "
-                "argument, floored at the deck's 5 ps crossing resolution), AND the "
-                "d_fb control did not move by more than that same bound",
+                "dtdv_worst_s_per_v: reciprocal slope of the combined-limit ramp (s/V). "
+                "This estimates fixed-voltage crossing sensitivity. Detector sensitivity "
+                "requires a REF voltage perturbation and a measurement of UP timing.",
+                "verdict: pass if all shifts are within 1 ns and both duty shifts and "
+                "the d_fb control are within 1 % of the ideal delay with a 5 ps grading "
+                "floor. Differential timing accuracy requires a convergence study.",
             ),
             columns=(
                 "corner",
@@ -308,22 +291,20 @@ def derive_tables(run):
         DerivedTable(
             name="reference_input_gain",
             description=(
-                "detector gain at a legal reference, against the same corner's ideal "
+                "zero-offset charge secant at a legal reference, against the same corner's ideal "
                 f"reference -- {len(gain_rows)} (corner, waveform) pair(s), "
                 f"{gain_fail} FAILED.  A declared 3-corner slice of the grid; see the "
                 "record's Corner matrix run field for why."
             ),
             notes=(
-                "kd_a: [q(+200ps) - q(-200ps)] / 400ps at this waveform (A) -- the "
-                "phase-detector gain the loop's bandwidth and stability depend on, "
-                "measured over the same near pair sim/pfd-deadzone uses",
+                "kd_a: [q(+200ps) - q(-200ps)] / 400ps at this waveform (A) -- a "
+                "secant about zero applied offset, over the same near pair "
+                "sim/pfd-deadzone uses. It is not shown to be the locked loop's "
+                "gain: the charge-balance phase is not located (DR-045 Decision 2)",
                 "kd_ratio: kd(this waveform) / kd(ideal) at the same corner.  1.0 is "
-                "'a legal reference does not change the gain'.",
-                "verdict: pass iff kd_ratio is within +/-20 % of unity -- the loop "
-                "already tolerates a 1.6x gain variation across the PVT grid "
-                "(spec/pll.md, Period jitter band-top row), so a reference-shape term "
-                "materially smaller than that does not move the loop's stability "
-                "argument, and one larger than it would have to be budgeted",
+                "'a legal reference does not change this secant'.",
+                "verdict: pass if kd_ratio is within +/-20 % of unity. Interpreting "
+                "the ratio requires a charge convergence study (DR-045 Decision 2).",
             ),
             columns=("corner", "waveform", "kd_a", "kd_ratio", "verdict"),
             rows=tuple(gain_rows),
@@ -339,7 +320,7 @@ def _sort_key(key):
 
 def _verdict_row(key, cell):
     """One row of `reference_input_verdict`, or nothing at a corner with no
-    lock-point slice (the detector-gain blocks add no new corners, so this
+    zero-offset slice (the detector-gain blocks add no new corners, so this
     never skips a corner in practice -- it is checked rather than assumed)."""
     anchor = cell.get((ANCHOR, LOCK_POINT))
     if anchor is None:

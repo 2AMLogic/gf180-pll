@@ -36,6 +36,17 @@
 # a reproduction command offered as proof has to be able to return the thing
 # that would disprove it.
 #
+# THE IDEAL-REFERENCE PREMISE (canonical wording)
+#
+# No committed record that reports a jitter, spur or phase-noise number drives
+# `REF` with anything but the construction-ideal full-rail pulse (200 ps edges,
+# nominal 50 % duty). Some decks do drive `REF` differently; each one the source
+# classifier reports as an exception, and that holds a record, is named in
+# `REARGUED` below. The classifier skips the high-voltage argument, so it does
+# not verify that a REF high level tracks the rail. The premise is therefore about
+# those records, not about every testbench. Other files should point here
+# rather than restate it.
+#
 # THE RULES
 #
 # 1. DECK ENUMERATION. Scan every committed SPICE deck under `sim/*/testbench*/`
@@ -84,7 +95,7 @@
 #    deviation must belong to a campaign with no committed record. This is the
 #    substance the wording is about: `spec/pll.md`'s Reference input row
 #    excludes reference-source quality from the jitter and spur budgets, and
-#    every number in those rows is the block's own contribution *against an
+#    every closed-loop number in those rows is the block's own contribution *against an
 #    ideal reference*. The day a deck that varies the reference waveform
 #    produces a record, that premise stops being true by construction and has
 #    to be re-argued -- so it must not pass quietly, whatever any document
@@ -332,11 +343,24 @@ REARGUED = {
     # deassert transition and reads the trim-code window it selects. DR-029
     # is a negative-result method characterization -- it reports deassert
     # latency and trim-code viability, no jitter or spur number, so the
-    # ideal-reference premise the rest of this tree's jitter/spur/phase-
-    # transfer figures rest on is untouched.
+    # ideal-reference premise the closed-loop jitter and spur figures rest
+    # on is untouched.
     "lock-window-bisection": (
         "spec/decision-records/"
         "DR-029-ref-phase-step-bisection-measures-the-wrong-quantity.md"
+    ),
+    # #680: this campaign drives REF to each stated boundary of the Reference
+    # input contract on purpose -- it is the dedicated boundary sweep of the
+    # three electrical lines, graded against its own `wideal` control. Other
+    # decks can move one incidentally (supply-sensitivity's supply step holds
+    # REF at 3.30 V while the rail moves). It reports no
+    # jitter number and no spur number: set delays, pulse widths, two-cycle
+    # average charge in open loop, gain estimates and the reciprocal REF ramp slope.
+    # DR-045 qualifies the delay shifts by their resolution and leaves
+    # detector noise sensitivity and locked-phase displacement open.
+    "reference-input-contract": (
+        "spec/decision-records/"
+        "DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md"
     ),
 }
 
@@ -357,9 +381,9 @@ for path, (_line, _src, _shape, why) in sorted(deviations.items()):
         failed = True
         sys.stderr.write(
             "FAIL: `%s` varies the reference waveform (%s) and its campaign "
-            "sim/%s/ has %d committed record(s), the first being %s. Every "
-            "jitter, spur and phase number this repository reports is stated "
-            "against an ideal reference *by construction*; a record measured "
+            "sim/%s/ has %d committed record(s), the first being %s. The "
+            "closed-loop jitter and spur numbers this repository reports "
+            "are stated against an ideal reference; a record measured "
             "with a varied reference means that premise now has to be argued "
             "rather than assumed. Re-state the Reference input row and the "
             "exclusion it carries in a decision record, then name that record "

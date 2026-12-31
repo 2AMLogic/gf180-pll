@@ -336,6 +336,25 @@
       ]
     },
     {
+      "cold_start": "python3 sim/run_corners.py reference-input-contract",
+      "disclosed_in": "sim/CHARACTERIZATION.md",
+      "experiment": "reference-input-contract",
+      "testbenches": [
+        {
+          "content_hash": "sha256:20a7880cb1d129656d895a3707fd6c20336c4177fc226928c18dfa44537a015b",
+          "path": "sim/reference-input-contract/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:3b150a4092d6148d15170f52161db8479454d4174bc6b2f5c8e83c44fb1becf7",
+          "path": "sim/reference-input-contract/testbench/tb.json"
+        },
+        {
+          "content_hash": "sha256:02c4bca48f6aeb6ddefdaa4993339986145d8ea2efbf6075faa5acf9bc69d96d",
+          "path": "sim/reference-input-contract/testbench/tb_reference_input_contract.spice"
+        }
+      ]
+    },
+    {
       "cold_start": "python3 sim/run_corners.py reference-phase-transfer",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "reference-phase-transfer",

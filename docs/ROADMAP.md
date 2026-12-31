@@ -96,7 +96,7 @@ This page says what comes next and why. It does not restate status: the machine 
    every cited record has a successor record naming what it supersedes, with an old-versus-new
    delta table.
 3. **Reference input contract (#680, then #499).** The full 288-point batch grid ran: 286
-   points measured, 44 of 45 corners inside both bounds (PR #1205, open as of `82990262`, with
+   points measured, 44 of 45 corners inside both shift bounds (seven of those fail the `d_ref ≥ 0` guard) (PR #1205, open as of `82990262`, with
    a draft DR-045). As recorded on #680 on 2026-12-21, two of its criteria are unmet as run:
    all 288 points measured (two points lack a delay measurement), and the six-point pilot
    ahead of the grid (18 grid jobs were launched before the pilot, and 15 of those points were

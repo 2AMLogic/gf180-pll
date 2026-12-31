@@ -21,6 +21,7 @@ each and only their ``vref`` line is ever read.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import unittest
@@ -280,11 +281,13 @@ class TestUnqualifiedClaim(_TreeTest):
 class TestDeviatingDeckHasNoRecord(_TreeTest):
     """Rule 5: the substance, which needs no wording at all."""
 
+    CAMPAIGN = "unlisted-ref-probe"
+
     def test_a_deviating_deck_with_a_record_fails_whatever_any_document_says(self):
         self.tree.deck(
-            "sim/reference-input-contract/testbench/tb_ref_contract.spice", VARYING
+            f"sim/{self.CAMPAIGN}/testbench/tb_ref_contract.spice", VARYING
         )
-        self.tree.record("reference-input-contract")
+        self.tree.record(self.CAMPAIGN)
         self.assertFails(
             "varies the reference waveform",
             "committed record(s)",
@@ -293,7 +296,7 @@ class TestDeviatingDeckHasNoRecord(_TreeTest):
 
     def test_the_same_deck_without_a_record_passes(self):
         self.tree.deck(
-            "sim/reference-input-contract/testbench/tb_ref_contract.spice", VARYING
+            f"sim/{self.CAMPAIGN}/testbench/tb_ref_contract.spice", VARYING
         )
         self.assertPasses()
 
@@ -398,8 +401,58 @@ class TestReargument(_TreeTest):
         self.tree.deck("sim/other-campaign/testbench/tb_dev.spice", VARYING)
         self.tree.record("other-campaign")
         self.assertFails(
-            "REARGUED table", "do not make this check pass any other way"
+            "REARGUED table",
+            "do not make this check pass any other way",
+            "closed-loop jitter and spur numbers",
         )
+
+
+class TestRealTreePremiseScope(unittest.TestCase):
+    """PR #1205: the ideal-reference premise must not be restated unscoped."""
+
+    def test_no_unscoped_restatement_in_decks_or_live_documents(self):
+        paths = [
+            path
+            for pattern in ("sim/*/testbench*/*.sp", "sim/*/testbench*/*.spice")
+            for path in REPO_ROOT.glob(pattern)
+        ]
+        paths += [REPO_ROOT / rel for rel in (PROPOSAL, CHARACTERIZATION, "spec/pll.md")]
+        # "Every jitter and spur number" is the source-quality exclusion's own
+        # ratified wording (spec/pll.md), so it is not graded here.
+        claim = re.compile(
+            r"every\s+(?:other\s+)?testbench(?=[^.]{0,160}?\bdrives\b)[^.]*",
+            re.IGNORECASE,
+        )
+        # A phase-transfer figure is measured by displacing REF, so the
+        # ideal-reference premise may cover jitter and spur figures only.
+        overbroad = re.compile(r"jitter,\s+spur\s+and\s+phase\s+(?:figures|numbers?)")
+        # Other decks do move REF (a phase step, a supply step against a
+        # fixed-amplitude REF), so no file may say all the others hold it ideal.
+        universal = re.compile(
+            r"every\s+other\s+(?:record|deck|testbench)\s+(?:\w+\s+){0,3}?(?:drives|holds)[^.]*"
+        )
+        unscoped = []
+        for path in paths + [CHECK]:
+            # Join SPICE comment continuation lines before matching sentences.
+            text = re.sub(r"\n\*[ \t]*", " ", path.read_text(encoding="utf-8"))
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in overbroad.finditer(text)
+            ]
+            # Comment markers of the checker's indented table comments.
+            joined = re.sub(r"\n\s*#[ \t]*", " ", text)
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in universal.finditer(joined)
+            ]
+            if path == CHECK:  # quotes the old claims as its own history
+                continue
+            unscoped += [
+                "%s: %s" % (path.relative_to(REPO_ROOT), match.group(0))
+                for match in claim.finditer(text)
+                if not re.search(r"\brecords?\b", match.group(0), re.IGNORECASE)
+            ]
+        self.assertEqual(unscoped, [])
 
 
 class TestRealTree(unittest.TestCase):

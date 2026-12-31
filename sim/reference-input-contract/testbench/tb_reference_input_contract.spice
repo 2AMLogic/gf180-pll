@@ -1,4 +1,4 @@
-* gf180-pll :: reference-input-contract :: the REF electrical contract, measured
+* gf180-pll :: reference-input-contract :: 25 MHz open-loop REF-to-UP delay
 *
 * sim/harness fragment.  The DUT (`pfd_cp`, the tri-state PFD driving its real
 * charge pump) is NOT in this file: the manifest's `dut_export` block has
@@ -12,12 +12,14 @@
 * states three electrical limits on the driving system -- levels
 * (V_IL <= 0.2*VDD, V_IH >= 0.8*VDD), edge rate (<= 5 ns, 10-90 %) and duty
 * cycle (30-70 %) -- and until this campaign every one of them was *budget*:
-* every testbench in this repository that drives REF drives it identically, as
-* an ideal full-rail pulse with 200 ps edges and exactly 50 % duty.  So the DUT
-* is held fixed at what four other campaigns already characterize, and the REF
-* *waveform* is the swept axis: six variants that walk the contract to each of
-* its stated boundaries, plus the ideal pulse every prior record used, as the
-* comparison anchor.
+* no record had measured them.  The ideal-reference premise behind the other
+* records, with its scope and exceptions, is stated in
+* sim/lib/check-ref-drive-claims.sh.  Here the DUT is held fixed at what four
+* other campaigns already characterize, and the REF
+* *waveform* is the swept axis: six variants including the ideal comparison
+* anchor, four single-limit variants, and one combination of limits. The
+* wworst identifier denotes that combination. The extrema are determined
+* across the measured variants.
 *
 * The measured quantity is the PFD's REFERENCE-PATH SET DELAY
 *
@@ -26,33 +28,34 @@
 * -- the interval between the reference edge as a driving system would time it
 * (the mid-rail crossing, the only timing reference that is well defined for
 * every variant here, since all six swing symmetrically about VDD/2) and the
-* instant the phase detector acts on it.  THAT interval *is* "the phase the
-* PFD sampled": a reference waveform that shifts d_ref shifts the whole
-* reference-to-output phase relationship of the locked loop by the same amount,
-* because at lock the loop drives (t_ref + d_ref) = (t_fb + d_fb).
+* assertion of UP at mid-rail. This measures open-loop UP timing. Vctrl is
+* clamped and FB is independently driven. A closed charge-pump loop settles
+* where net charge per cycle balances. The locked-phase displacement under
+* legal REF drive remains open under #499 (DR-045 Decision 2).
 *
 * Three supporting measurements make the record self-checking rather than
 * self-reporting:
 *
 *   - `slew_ref` and `thigh_ref` measure the 10-90 % edge time and the mid-rail
-*     high span OF THE APPLIED WAVEFORM.  The record therefore proves each
-*     point was inside the contract it claims to test, instead of asserting it
-*     from the `pulse()` arguments.
+*     high span OF THE APPLIED WAVEFORM. Compare the measured values with
+*     the contract limits. The manifest's stimulus guards are wider than
+*     those limits (DR-045 Decision 1).
 *   - `d_fb` is the same set delay measured down the FEEDBACK path, whose
-*     stimulus is byte-for-byte identical at every point of the sweep.  Any
-*     movement in `d_fb` across the waveform axis is a defect in this deck, not
-*     a property of the reference contract, so it is the experiment's own
-*     control.
+*     stimulus uses the ideal waveform at every point of the sweep. Compare
+*     movement in `d_fb` across the waveform axis at p0 with the same floored
+*     grading bound used for the duty checks.
 *   - `qnet`, `width_up` and `width_dn` are the charge-domain and logic-domain
-*     quantities `sim/pfd-deadzone` reports, measured here the same way (same
-*     DUT, same 25 MHz reference, same Vctrl, same trim code), so a degraded
-*     reference can be compared against that campaign's ideal-reference numbers
-*     directly.
+*     quantities `sim/pfd-deadzone` reports, using the same integration
+*     convention and operating point. Charge comparability remains open
+*     (DR-045 Decision 2). The DR-028 quarantine applies to charge and to
+*     the other campaigns. DR-045 Decision 3 qualifies only six pilot delays.
 *
-* Reference period 40 ns (25 MHz) -- the TOP of DR-002 Decision 1's ratified
-* 1-25 MHz v1 range, and deliberately the demanding end for this claim: a 5 ns
-* 10-90 % edge is 15.6 % of a 25 MHz period and 0.6 % of a 1 MHz one, so a
-* result that holds here holds for every slower reference in the range.
+* Reference period 40 ns (25 MHz), the top of DR-002 Decision 1's ratified
+* 1-25 MHz v1 range. A 5 ns 10-90 % edge occupies 12.5 % of a 25 MHz
+* period and 0.5 % of a 1 MHz period (the full 6.25 ns linear ramp occupies
+* 15.625 % and 0.625 %, respectively). Duty is already a fraction of the
+* period and the level limits are voltages. This sweep measures delay shifts
+* at 25 MHz only.
 *
 * Expects from the harness header:
 *   .lib <process corner bundle>, .temp <temp_c>
@@ -81,13 +84,13 @@ vss vss 0 dc 0
 vref ref 0 pulse('vlo' 'vhi' 'tmid-0.5*trf' 'trf' 'trf' 'pw' period)
 
 * FB -- ALWAYS the ideal buffered edge, identical at every point of the sweep.
-* This is the control: the feedback path is not what this campaign varies, and
-* `d_fb` measured down it must not move when the reference waveform does.
+* At p0 the FB drive is identical across REF variants. The change in `d_fb`
+* is the feedback control and is graded against the floored duty bound.
 vfb  fb  0 pulse(0 'vdd_val' 'tmid-100p+dphi' 200p 200p '0.5*period-200p' period)
 
 * Static trim code: b1 b0 = 1 0 -> Icp = 3 units (the nominal setting,
-* mid-range of the 2-bit trim -- see design/README.md).  Same code
-* sim/pfd-deadzone holds, so the two campaigns' charge numbers compare.
+* mid-range of the 2-bit trim -- see design/README.md). Same operating
+* point used by sim/pfd-deadzone.
 vb0 b0 0 dc 'vdd_val*b0_code'
 vb1 b1 0 dc 'vdd_val*b1_code'
 
