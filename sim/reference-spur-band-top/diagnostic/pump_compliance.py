@@ -5,7 +5,7 @@ import csv
 from dataclasses import replace
 from pathlib import Path
 
-from diagnose_spur import CAMPAIGN, circuit_control
+from diagnose_spur import baseline_dut, CAMPAIGN, circuit_control
 from harness import pdk, report, runner, testbench
 
 
@@ -17,10 +17,9 @@ def main():
     args = parser.parse_args()
     work = args.out.resolve() / args.control
     work.mkdir(parents=True)
-    loop = testbench.load(CAMPAIGN / "testbench")
     dc = testbench.load(CAMPAIGN.parent / "cp-compliance/testbench")
     dut = work / "export.spice"
-    dut.write_text(circuit_control(loop.dut[0].read_text(), args.control))
+    dut.write_text(circuit_control(baseline_dut(), args.control))
     dc = replace(dc, dut=(dut,), dut_export=None)
     results = runner.run_grid(dc, pdk.find_pdk(), dc.declared_grid(), work, args.j, timeout_s=240)
     if len(results) != 180 or any(r.status != "ok" for r in results):

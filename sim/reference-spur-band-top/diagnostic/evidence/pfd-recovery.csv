@@ -1,0 +1,7 @@
+control,corner,kd_near_a,kd_wide_a,ratio,wmin_zero_s,q_zero_c,t_offset_s,verdict
+baseline,typical/27C/3.30V,6.43909e-06,5.22525e-06,1.2323,1.62212e-09,-8.40045e-16,1.60766e-10,pass
+baseline,ss/-40C/2.97V,6.31585e-06,4.77258e-06,1.3234,1.88737e-09,-1.92082e-16,4.0247e-11,pass
+baseline,sf/-40C/3.30V,6.87513e-06,5.06853e-06,1.3564,1.44146e-09,-7.75302e-16,1.52964e-10,pass
+pump-quarter,typical/27C/3.30V,5.47693e-06,5.23445e-06,1.0463,1.59559e-09,8.55899e-16,-1.63513e-10,pass
+pump-quarter,ss/-40C/2.97V,5.25155e-06,4.75123e-06,1.1053,1.8525e-09,1.04246e-15,-2.19409e-10,pass
+pump-quarter,sf/-40C/3.30V,4.74005e-06,4.70094e-06,1.0083,1.4151e-09,8.11149e-16,-1.7255e-10,pass

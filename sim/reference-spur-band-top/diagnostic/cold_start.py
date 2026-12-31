@@ -7,7 +7,7 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
-from diagnose_spur import CAMPAIGN, circuit_control
+from diagnose_spur import baseline_dut, CAMPAIGN, circuit_control
 from harness import pdk, runner, testbench
 from lock_window import check_trace
 
@@ -39,7 +39,7 @@ def main():
     work = args.out.resolve() / f"{args.control}-{args.tmax_ps}ps-{args.duration_us:g}us" / args.corner
     work.mkdir(parents=True)
     dut = work / "dut.spice"
-    dut.write_text(circuit_control(warm.dut[0].read_text(), args.control))
+    dut.write_text(circuit_control(baseline_dut(), args.control))
     params = {**cold.params, **warm.params, "vctrl_ic": "0", "t_force": f"{force:.12g}",
               "tmax": f"{tmax:.12g}", "tstop": f"{stop:.12g}"}
     measures = {

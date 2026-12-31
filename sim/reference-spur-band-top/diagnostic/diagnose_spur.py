@@ -20,6 +20,18 @@ from check_operating_points import RULE, read_curves
 BASELINE = CAMPAIGN / "corners/20261122-174251-f9f5a7c/raw_measures.csv"
 
 
+def baseline_dut():
+    """Read the original PLL export verbatim from the frozen campaign record."""
+    snapshot = CAMPAIGN / "netlist-snapshots/20261122-174251-f9f5a7c.spice"
+    digest = "a7daa6a71578a134935427cb12bbe107811f4c148ffc3b23c7f0afbeeb51186d"
+    marker = f"* ---- design/netlist/pll_top.spice (sha256 {digest})\n"
+    _, found, tail = snapshot.read_text().partition(marker)
+    source, _, _ = tail.partition("* ---- sim/reference-spur-band-top/testbench/")
+    if not found or hashlib.sha256(source.encode()).hexdigest() != digest:
+        raise ValueError(f"missing original PLL export in {snapshot}")
+    return source
+
+
 def pump_width(dut, scale):
     # Resize the steering pair, dump switches and dummies together.
     def scaled(match):
@@ -140,7 +152,7 @@ def main():
     suffix = f"-plus{args.extra_windows}windows" if args.extra_windows else ""
     work = args.out.resolve() / f"{args.control}-{args.tmax_ps}ps{suffix}"
     work.mkdir(parents=True)
-    dut = circuit_control(tb.dut[0].read_text(), args.control)
+    dut = circuit_control(baseline_dut(), args.control)
     path = work / "dut.spice"
     path.write_text(dut)
     params = {**tb.params, "ktmax": f"{args.tmax_ps}p"}

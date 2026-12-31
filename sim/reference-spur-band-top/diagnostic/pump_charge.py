@@ -8,7 +8,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from diagnose_spur import BASELINE, CAMPAIGN, historical_misses, pump_width
+from diagnose_spur import baseline_dut, BASELINE, CAMPAIGN, historical_misses, pump_width
 from harness import pdk, runner, testbench
 from harness.corners import PvtPoint
 
@@ -40,9 +40,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--worst-only", action="store_true")
-    parser.add_argument("--measured-skew", action="store_true",
+    drive = parser.add_mutually_exclusive_group()
+    drive.add_argument("--fb-lag-ns", type=float, help="one imposed FB delay in ns")
+    drive.add_argument("--measured-skew", action="store_true",
                         help="drive the recorded late REF/FB skew and measure pump current at 25 MHz")
+    parser.add_argument("--width-scale", type=float, choices=[1, 0.5, 0.25],
+                        help="measure only this switch width")
     args = parser.parse_args()
+    if args.fb_lag_ns is not None and (not math.isfinite(args.fb_lag_ns) or abs(args.fb_lag_ns) >= 20):
+        parser.error("FB lag must be within half a reference period")
     out = args.out.resolve()
     out.mkdir(parents=True)
     loop = testbench.load(CAMPAIGN / "testbench")
@@ -71,7 +77,10 @@ xld up dn lock vwin 0 0 0 ldt vdd vss lock_detector
         scales = (1, 0.5)
         analyses += ("set wr_singlescale", "wrdata pump.dat i(vam)")
         fields.append("pump_tone_ua_peak")
-    source = loop.dut[0].read_text()
+    if args.width_scale is not None:
+        scales = (args.width_scale,)
+    fixed_skews = (0.0, 1e-9) if args.fb_lag_ns is None else (args.fb_lag_ns * 1e-9,)
+    source = baseline_dut()
     with (out / "charge.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(fields)
@@ -79,7 +88,7 @@ xld up dn lock vwin 0 0 0 ldt vdd vss lock_detector
             dut = out / f"scale-{scale}.spice"
             dut.write_text(pump_width(source, scale))
             for point in points:
-                for skew in ((phi[point.corner_id],) if args.measured_skew else (0.0, 1e-9)):
+                for skew in ((phi[point.corner_id],) if args.measured_skew else fixed_skews):
                     params = {**charge.params, "vctrl": point.params["vstart"],
                               "b0_code": "0", "b1_code": "0", "dphi": str(skew)}
                     tb = replace(charge, params=params, netlist=stimulus, dut=(dut,),

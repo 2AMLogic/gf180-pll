@@ -6,7 +6,7 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
-from diagnose_spur import CAMPAIGN, historical_misses
+from diagnose_spur import CAMPAIGN, baseline_dut, historical_misses
 from harness import pdk, runner, testbench
 from harness.derived import load_module
 from harness.numeric import crossings, linfit
@@ -70,7 +70,9 @@ vb2 b2 0 dc 'vdd_val*b2_code'
 xring vctrl b0 b1 b2 clk vdd 0 vco
 .ic v(xring.y1)=0 v(xring.y2)='vdd_val' v(xring.y3)=0 v(xring.y4)='vdd_val' v(xring.y5)=0
 """)
-    tb = replace(tb, netlist=fragment, derived=None, raw_measures={}, measure={},
+    dut = out / "dut.spice"
+    dut.write_text(baseline_dut())
+    tb = replace(tb, dut=(dut,), netlist=fragment, derived=None, raw_measures={}, measure={},
                  dut_export=None, checks={}, analyses=(f"tran 2n 1.65u 0.32u {args.tmax_ps}p",
                                                        "set wr_singlescale",
                                                        "wrdata spur.dat v(clk) v(vctrl)"))

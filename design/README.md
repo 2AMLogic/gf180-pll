@@ -518,17 +518,13 @@ unit-element Icp trim.
   kick modulates the delivered current for the whole pulse. Measured at the
   worst corner (ss/−40 °C/2.97 V), scaling the bias 4× raised the
   phase-to-charge gain by **3.8×** with no other change.
-- **Steering switches are sized for CHARGE and for RECOVERY, not for
-  on-resistance.** They pass a few microamps, so IR drop is irrelevant (tens
-  of millivolts at worst). Equal N and P widths (6u/0.3u) — *not*
-  mobility-ratioed widths — because unequal widths put unequal channel and
-  overlap charge on the two polarities and inject a net residue onto the
-  control node at every switching event; an earlier 3u(N)/9u(P) pair did
-  exactly that. They are not shrunk, either: the switch must re-establish its
-  tail node at turn-on, and that recovery is what bounds how short the PFD's
-  minimum pulse may be. A 1u pair measurably lowered the detector gain.
-  `MDUMN`/`MDUMP` are the standard half-width dummies gated by the
-  complementary control.
+- **Steering and dump switches** use equal 1.5 µm widths and 0.3 µm lengths
+  on the N and P sides. `MDUMN` and `MDUMP` use 0.75 µm widths and the
+  complementary controls. Reducing all six widths together lowers switched
+  charge while preserving the dummy ratio. Tail recovery sets the charge
+  delivered during a minimum-width PFD pulse. The 200 MHz measurements
+  compare the original 6 µm switches and the smaller candidates.
+  [Spur diagnostic](../sim/reference-spur-band-top/diagnostic/README.md)
 - **Shared, Vctrl-tracking dump node.** Idle legs steer to `VDUMP`, which
   `cp_dumpbuf` holds at the control-node voltage. Because the dump node and
   the control node are then at the same potential, a steering switch closing
