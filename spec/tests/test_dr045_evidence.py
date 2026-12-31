@@ -438,3 +438,62 @@ class ReferenceInputEvidence(unittest.TestCase):
             self.assertEqual(int(count), len(sample))
             self.assertEqual(plain(waveform), largest)
             self.assertEqual(Decimal(deviation), deviations[largest])
+
+
+class PhaseTransferStatementTests(unittest.TestCase):
+    """Spec and proposal wording tied to the current phase-transfer record."""
+
+    CAMPAIGN = SIM / "reference-phase-transfer"
+    RECORD_ID = "20261120-151718-d0000b5"
+
+    def logs(self):
+        found = sorted((self.CAMPAIGN / "corners" / self.RECORD_ID).glob("*.log"))
+        self.assertEqual(len(found), 10)
+        return found
+
+    def measure(self, log, name):
+        value, = re.findall(rf"^{name}\s*=\s*(\S+)", log.read_text(), re.MULTILINE)
+        return Decimal(value)
+
+    def test_proposal_quotes_the_current_record(self):
+        record = (self.CAMPAIGN / "records" / f"{self.RECORD_ID}.md").read_text()
+        rolloff, = [
+            table for table in tables(record)
+            if table[0][:2] == ["corner-id", "d_fast"]
+        ]
+        below = [-Decimal(row[4]) for row in rolloff[1:]]
+        proposal = (ROOT / "docs/chipalooza/challenge-5-proposal.md").read_text()
+        row, = (line for line in proposal.splitlines()
+                if line.startswith("| Reference input | 1–25 MHz CMOS"))
+        text = plain(row)
+        self.assertIn(f"{min(below):.1f} … {max(below):.1f} dB below", text)
+        self.assertNotIn("at one frequency", text)
+        self.assertLess(text.index("Historical:"), text.index("21.6 … 32.7 dB"))
+
+    def test_lock_readings_ran_at_trim_code_8(self):
+        for log in self.logs():
+            with self.subTest(log=log.name):
+                text = log.read_text()
+                levels = [
+                    Decimal(re.findall(rf"^ldt{bit}\s+(\S+)", text, re.MULTILINE)[0])
+                    for bit in range(4)
+                ]
+                self.assertEqual([level > 0 for level in levels],
+                                 [False, False, False, True])
+
+    def test_residual_is_compared_with_the_floor_per_corner(self):
+        above = set()
+        for log in self.logs():
+            if not log.name.startswith("stp_"):
+                continue
+            control = log.with_name("ctl_" + log.name[len("stp_"):])
+            # d(t) = phi_stp(t) - phi_ctl(t), at the pairing and late instants.
+            floor, late = (
+                self.measure(log, "s" + name) - self.measure(control, "c" + name)
+                for name in ("phi_pre", "phi_post")
+            )
+            if abs(late) > abs(floor):
+                above.add(log.name.split("_")[1])
+        self.assertEqual(above, {"fs", "sf"})
+        spec = plain((ROOT / "spec/pll.md").read_text())
+        self.assertNotIn("no larger than the differential", spec)
