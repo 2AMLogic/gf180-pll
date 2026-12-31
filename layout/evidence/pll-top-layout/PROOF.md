@@ -8,7 +8,7 @@ statement about the whole PLL refers to; the skeleton's clean DRC result came
 only from every rule in the deck being silent on layer (0,0) (see that
 directory's `PROOF.md`) and says nothing about this file.
 
-**Verdict in one line:** every block is the real generator output, placed and
+**Initial option-A verdict (historical):** every block is the real generator output, placed and
 wired as the netlist says (checked from the exported GDS, with negative
 controls); the foundry DRC deck reports **1 violation on gf180mcuD: the
 `MIMTM.3` on the loop filter's C2 that `layout/evidence/loop-filter-layout/`
@@ -36,6 +36,26 @@ signoff result.
 >   width sets them); the sum of block bounding boxes is 193,957.6 um^2 and the
 >   measured overhead x2.103. The ratified row is not touched; the decision is
 >   #758. Details: [`../vco-layout/decap-20261009/PROOF.md`](../vco-layout/decap-20261009/PROOF.md).
+
+> **Update 2026-12-27 (issue #753, DR-042): the loop filter is now the ratified
+> option-B device, and `pll_top.gds` was re-generated again.** C2 is drawn as
+> `cap_mim_2f0_m4m5_noshield` (FuseTop under Metal5, Via4) in place of DR-006's
+> option-A device. What changed, with the fresh run in
+> [`optionB-20261227/`](optionB-20261227/) (the sections below that this
+> affects are updated in place; everything else is as written):
+>
+> * on 2026-12-28 a top-level LVS against a composed flat reference
+>   **matches** on KLayout 0.28.16. The stock variant-D DRC deck aborts
+>   on the pin in both deep and flat mode, so DRC closure remains owed
+>   ([`optionB-20261227/PROOF.md`](optionB-20261227/PROOF.md));
+> * the boundary, placements, tracks, 47 of 48 port accesses, the layer counts
+>   above and the area are unchanged; `loop_filter.VCTRL`'s access moved
+>   0.13 um and the `VCTRL` pin with it. "No block draws either layer" (How it
+>   is wired) is no longer true: the loop filter draws Metal4/Metal5/Via3/Via4,
+>   and `access.py` now treats them as obstacles;
+> * `pll_top.gds` sha256 is `90105c99b07a863d1cb9cc37a1a7b5347c3e21c8a8cbbeb8bb0e9cf430198261`
+>   (was `fbe40013...` at the immediate option-A predecessor). The option-B
+>   record updates limitations 1 and 2 below. Limitations 3-9 still apply.
 
 ## What is assembled
 

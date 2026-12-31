@@ -22,6 +22,13 @@ What is pinned, and against what:
   keep-out and a top-level shape over the MIM capacitor as keep-out failures.
 * **The committed GDS** passes the same check, matches the committed
   assembly report, and the evidence record states its measured area.
+* **The loop filter is DR-042's option-B device** (issue #753): its
+  ``FuseTop`` sits under Metal5 with a Via4 grid, the assembly's block is
+  geometrically the committed ``loop-filter-optionB-variantD`` copy, and it
+  is the one block that draws Metal4/Metal5/Via3/Via4. The extraction keeps
+  the MIM's two plates apart -- a Via4 bridging them outside ``FuseTop`` is a
+  short -- and the router treats the block's Metal5 as an obstacle: a block
+  Metal5 shape under a port's column makes the assembler refuse the block.
 
 The foundry DRC run is recorded in ``layout/evidence/pll-top-layout/PROOF.md``,
 not re-run here. Reproducibility of the committed GDS from its generator is
@@ -164,6 +171,75 @@ def _decap_gate_regions(db, gds_path):
     pair = [g for g in gates.each() if (g.bbox().width(), g.bbox().height()) == (50_000, 50_000)]
     placeholders = region(0, 0).count()
     return pair, placeholders
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel")
+class RoutingAndExtractionTests(unittest.TestCase):
+    def test_column_clears_block_metal5_by_one_micron_at_sides_and_ends(self):
+        from pll_top.top_level import access as A, extract as X, route as R
+
+        db = X.db()
+        ly = db.Layout()
+        ly.dbu = R.DBU
+        cell = ly.create_cell("block")
+        cell.shapes(ly.layer(*X.LAYER["metal3"])).insert(db.Box(-200, -200, 200, 200))
+        cell.shapes(ly.layer(*X.LABEL_LAYER["metal3"])).insert(db.Text("PORT", db.Trans()))
+        obstacles = ly.layer(*X.LAYER["metal5"])
+        half_width = R.um(R.SIGNAL_W_UM) // 2
+        column_end = R.um(5)
+
+        for edge in ("side", "end"):
+            for gap in (0.9, 1.0, 1.5):
+                with self.subTest(edge=edge, gap=gap):
+                    near = half_width + R.um(gap)
+                    if edge == "side":
+                        obstacle = db.Box(near, 1_000, near + 1_000, 4_000)
+                    else:
+                        near += column_end
+                        obstacle = db.Box(-500, near, 500, near + 1_000)
+                    cell.shapes(obstacles).clear()
+                    cell.shapes(obstacles).insert(obstacle)
+                    view = A.make_view("block", ly, cell, db.Trans())
+
+                    def find():
+                        return A.find(
+                            view, "PORT", "NET", score=lambda x, y: abs(x) + abs(y),
+                            column_span=lambda x, y: (y, column_end), column_width_um=R.SIGNAL_W_UM,
+                            board=R.Board(), columns=[], keepout=db.Region(),
+                        )
+
+                    if gap < R.TOP_CLEAR_UM:
+                        with self.assertRaisesRegex(A.NoAccess, "column near a block Metal5 shape"):
+                            find()
+                    else:
+                        landing, _ = find()
+                        self.assertEqual((landing.x, landing.y), (0, 0))
+
+    def test_options_a_and_b_do_not_share_a_fusetop_conductor(self):
+        from pll_top.top_level import extract as X
+
+        db = X.db()
+        ly = db.Layout()
+        ly.dbu = 0.001
+        cell = ly.create_cell("mixed_mim")
+        for layer, box in (
+            ("metal2", db.Box(0, 0, 2_000, 2_000)),
+            ("metal3", db.Box(0, 0, 2_000, 2_000)),
+            ("via2", db.Box(870, 870, 1_130, 1_130)),
+            ("metal4", db.Box(3_000, 0, 5_000, 2_000)),
+            ("metal5", db.Box(3_000, 0, 5_000, 2_000)),
+            ("via4", db.Box(3_870, 870, 4_130, 1_130)),
+            ("fusetop", db.Box(500, 500, 1_500, 1_500)),
+            ("fusetop", db.Box(3_500, 500, 4_500, 1_500)),
+        ):
+            cell.shapes(ly.layer(*X.LAYER[layer])).insert(box)
+        extraction = X.extract_layout(ly, cell)
+        plate_keys = [
+            extraction.cluster_at("metal2", 1, 1), extraction.cluster_at("metal3", 1, 1),
+            extraction.cluster_at("metal4", 4, 1), extraction.cluster_at("metal5", 4, 1),
+        ]
+        self.assertNotIn(None, plate_keys)
+        self.assertEqual(len(set(plate_keys)), 4, plate_keys)
 
 
 @unittest.skipUnless(HAVE_KLAYOUT, "needs the klayout pip wheel")
@@ -331,6 +407,111 @@ class AssembledLayoutTests(unittest.TestCase):
 
         pair, _ = _decap_gate_regions(db, self._mutated(edit))
         self.assertEqual(len(pair), 1)
+
+    # -- the option-B loop filter (DR-042, issue #753) -------------------------
+
+    def _lf_region(self, ly, name):
+        return self.db.Region(ly.cell("loop_filter").begin_shapes_rec(self._layer(ly, name))).merged()
+
+    def test_loop_filter_is_the_option_b_drawing(self):
+        from harness import reproduce
+
+        db = self.db
+        ly = db.Layout()
+        ly.read(str(self.gds))
+        ft = self._lf_region(ly, "fusetop")
+        self.assertFalse((ft & self._lf_region(ly, "metal5")).is_empty(), "FuseTop under Metal5 is option B's top plate")
+        self.assertTrue((ft & self._lf_region(ly, "metal3")).is_empty(), "Metal3 under FuseTop is option A")
+        self.assertFalse((ft & self._lf_region(ly, "via4")).is_empty(), "the MIM's top vias are Via4")
+        self.assertTrue((ft & self._lf_region(ly, "via2")).is_empty())
+        # the assembly places the committed copy the block-level DRC/LVS record
+        # (layout/evidence/loop-filter-optionB-variantD/) was made on
+        spec = next(s for s in self.assemble.BLOCKS if s.subckt == "loop_filter")
+        self.assertEqual(spec.args, ())
+        self.assertEqual(spec.evidence, "evidence/loop-filter-optionB-variantD/loop_filter.gds")
+        self.assertEqual(reproduce.layer_differences(self.blocks["loop_filter"], self.assemble.LAYOUT_DIR / spec.evidence), {})
+
+    def test_only_the_loop_filter_draws_metal4_metal5(self):
+        for name, view in self.asm.views.items():
+            drawn = {lname for lname in ("metal4", "metal5", "via3", "via4") if not view.layers[lname].is_empty()}
+            self.assertEqual(drawn, {"metal4", "metal5", "via3", "via4"} if name == "loop_filter" else set(), name)
+
+    def test_mim_plates_are_apart_in_the_extraction(self):
+        view = self.asm.views["loop_filter"]
+        vctrl, vss = view.port_regions("VCTRL"), view.port_regions("VSS")
+        ft = view.layers["fusetop"]
+        # under the one FuseTop: the Metal4 bottom plate is VCTRL, the Metal5 top plate is VSS
+        self.assertFalse((ft & vctrl["metal4"]).is_empty(), "the MIM bottom plate (Metal4) is VCTRL")
+        self.assertFalse((ft & vss["metal5"]).is_empty(), "the MIM top plate (Metal5) is VSS")
+        self.assertTrue((ft & vss["metal4"]).is_empty() and (ft & vctrl["metal5"]).is_empty())
+        self.assertTrue((vctrl["metal4"] & vss["metal4"]).is_empty())
+        self.assertFalse(any({"VCTRL", "VSS"} <= set(s) for s in self.report.shorts), self.report.summary())
+
+    def test_via4_bridge_between_the_mim_plates_is_a_short(self):
+        # Outside FuseTop a Via4 lands on both plates' metals: the extraction
+        # must read VCTRL shorted to VSS (the plates apart only through the
+        # deck's top_via split, as the foundry LVS runset does).
+        db = self.db
+        view = self.asm.views["loop_filter"]
+        # top coords: VCTRL's Metal4 under VSS's Metal5, outside FuseTop -- the
+        # bottom plate's enclosure band where the VSS strap meets the plate
+        ft, m5 = view.layers["fusetop"], view.layers["metal5"]
+        bridge = (view.port_regions("VCTRL")["metal4"] & m5) - ft.sized(200)
+        self.assertFalse(bridge.is_empty(), "the bottom plate's enclosure band under the VSS strap")
+        c = next(bridge.each()).bbox().center()
+        x0 = round(self.asm.placements["loop_filter"]["bbox_um"][0] * 1000)
+        x, y = c.x - x0, c.y
+
+        def edit(ly, top):
+            ly.cell("loop_filter").shapes(self._layer(ly, "via4")).insert(db.Box(x - 130, y - 130, x + 130, y + 130))
+
+        rep = self.netcheck.check(self._mutated(edit))
+        self.assertFalse(rep.ok)
+        self.assertTrue(any({"VCTRL", "VSS"} <= set(s) for s in rep.shorts), rep.summary())
+
+    def test_split_metal5_contacts_share_the_continuous_fusetop_plate(self):
+        db = self.db
+
+        def split_contact(ly, top):
+            cell = ly.cell("loop_filter")
+            plate = self._lf_region(ly, "fusetop").bbox()
+            slot = db.Box(197_700, plate.bottom, 200_000, plate.top)
+            metal5 = cell.shapes(self._layer(ly, "metal5"))
+            for shape in list(metal5.each_overlapping(slot)):
+                pieces = db.Region(shape.polygon) - db.Region(slot)
+                shape.delete()
+                metal5.insert(pieces)
+            vias = cell.shapes(self._layer(ly, "via4"))
+            for via in list(vias.each_overlapping(slot.enlarged(200))):
+                via.delete()
+
+        def bridge_to_vctrl(ly, top):
+            split_contact(ly, top)
+            # The left contact is strapped to VSS. Wire the right contact
+            # to the VCTRL stub outside the plate so only FuseTop joins them.
+            cell = ly.cell("loop_filter")
+            cell.shapes(self._layer(ly, "metal5")).insert(db.Box(201_900, 118_900, 202_900, 122_500))
+            cell.shapes(self._layer(ly, "via4")).insert(db.Box(202_270, 119_270, 202_530, 119_530))
+
+        split = self.netcheck.check(self._mutated(split_contact))
+        self.assertTrue(split.ok, split.summary())
+        bridged = self.netcheck.check(self._mutated(bridge_to_vctrl))
+        self.assertTrue(any({"VCTRL", "VSS"} <= set(s) for s in bridged.shorts), bridged.summary())
+
+    def test_assembler_refuses_a_column_through_block_metal5(self):
+        # A Metal5 shape the block itself draws under the VCTRL port's only
+        # column path: every candidate is refused, never routed across it.
+        db = self.db
+        acc = self._access("loop_filter", "VCTRL")
+        x0 = round(self.asm.placements["loop_filter"]["bbox_um"][0] * 1000)
+        cx = acc.x - x0
+        src = db.Layout()
+        src.read(str(self.blocks["loop_filter"]))
+        src.cell("loop_filter").shapes(self._layer(src, "metal5")).insert(db.Box(cx - 1000, 60_000, cx + 1000, 100_000))
+        p = Path(self.tmp.name) / "loop_filter_m5.gds"
+        src.write(str(p))
+        with self.assertRaisesRegex(self.assemble.AssemblyError, "column near a block Metal5 shape"):
+            self.assemble.assemble(dict(self.blocks, loop_filter=p))
 
     # -- negative controls: blocks -------------------------------------------
 

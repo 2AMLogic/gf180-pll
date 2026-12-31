@@ -356,10 +356,11 @@ produced by `signoff/t1_attest.py` (stdlib only), item 2 by klt itself:
   assembly generator (`python3 -m pll_top.top_level.assemble`, the entry
   point `layout/harness/reproduce.py` re-runs) and that generator's geometry
   digest, and asserts three mechanical stream properties only — readable,
-  non-empty top cell, dbu on grid. What it does **not** claim: the stream
-  still carries the inherited `MIMTM.3` on the loop filter's C2 and has no
-  matching top-level LVS (items 3 and 4; #753, #149), and when #753 swaps C2
-  to the option-B device the GDS hash changes and this row goes
+  non-empty top cell, dbu on grid. What it does **not** claim: that the stream
+  satisfies items 3 and 4 (#753, #149). The option-B `pll_top` matches raw
+  foundry LVS on KLayout 0.28.16 (2026-12-28); the DRC deck aborts on that
+  engine and the LVS evidence envelope and citation are still owed. When the assembled GDS changes
+  (as it did for the option-B C2) its hash changes and this row goes
   `stale_evidence` until re-attested — the intended behaviour, not an
   exemption.
 - **Item 9** — per partition, every `sim/<slug>/` campaign that has a committed

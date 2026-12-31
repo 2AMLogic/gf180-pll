@@ -1,6 +1,6 @@
 # DR-042: Loop-filter C2 becomes the option-B MIM (`cap_mim_2f0_m4m5_noshield`) on gf180mcuD
 
-- **Status**: ratified (2026-12-24, PR #1201) — by the two reviewer keys, not by an operator approval: the EE key returned `approve` and the market key `adequate-for-catalog` on head `0f5cb032`, and the PR merged as `dce6541f` with no operator sign-off (Consequences). Design and sim work may rely on Decisions 1–5. **Revised 2026-12-19** with the measured Decision 3 and Decision 4 evidence (operator ruling `d19-w3-f17`, recorded on #753); the revision leaves Decision 1, Decision 2 and the Decision 3 tolerances as written. **Ratified is not signed off**: post-layout equivalence is unmeasured, the assembled `pll_top` still holds the option-A filter, and the Decision 4 DRC/LVS verdicts are still off the KLayout pin (Decision 5).
+- **Status**: ratified (2026-12-24, PR #1201) — by the two reviewer keys, not by an operator approval: the EE key returned `approve` and the market key `adequate-for-catalog` on head `0f5cb032`, and the PR merged as `dce6541f` with no operator sign-off (Consequences). Design and sim work may rely on Decisions 1–5. **Revised 2026-12-19** with the measured Decision 3 and Decision 4 evidence (operator ruling `d19-w3-f17`, recorded on #753); the revision leaves Decision 1, Decision 2 and the Decision 3 tolerances as written. **Ratified is not signed off**: post-layout equivalence is unmeasured, and Decision 4's block-level verification remains subject to its documented engine-pin limitation (Decision 5). The assembled `pll_top` has carried the option-B filter since 2026-12-27 (#753; Consequences). On 2026-12-28 its LVS matched on KLayout 0.28.16; the stock variant-D DRC deck aborted on that engine.
 - **Date**: 2026-10-17; revised 2026-12-19; ratified 2026-12-24
 - **Decided by**: operator ruling (attended session of 2026-10-16, batch 10 Q3 option 1, recorded 2026-10-17 00:15 UTC on #753) selected the direction; this record was drafted by a Builder agent, issue #753. The operator's ruling `r5-q43` (2026-11-04, #753) authorized the measurement campaign and its batch-fleet spend; the operator's ruling `d19-w3-f17` (2026-12-19, #753) accepted the off-pin Decision 4 run as recorded and returned this record for ratification. The record was ratified on 2026-12-24 by the two reviewer keys on PR #1201, with no operator approval.
 - **Supersedes (in part)**: DR-006 Decision 1, **the C2 device only**. DR-006 stays ratified and its body is not rewritten; everything in it other than the C2 device row is unchanged (see Decision 2). Its header carries a one-line pointer to this record.
@@ -40,9 +40,10 @@ column in Decision 5's table; the original text stays readable beside them.
 EE and market reviewer keys both passed its head `0f5cb032`, and it merged as
 `dce6541f` with no operator sign-off. Decisions 1–5 are binding from that
 date. Ratification settles the device choice this record makes and nothing
-else: it is not signoff (Decision 5), the assembled `pll_top` still holds the
-option-A filter (Consequences), the Decision 4 verdicts are still off the
-KLayout pin, and post-layout equivalence is still unmeasured.
+else: it is not signoff (Decision 5), the Decision 4 verdicts are still off
+the KLayout pin, and post-layout equivalence is still unmeasured. *(The
+assembled `pll_top` held the option-A filter at ratification; it was
+re-assembled with the option-B device on 2026-12-27, #753 — Consequences.)*
 
 ## Decision
 
@@ -327,6 +328,15 @@ still does not claim the third:
 
 *Ratification on 2026-12-24 (PR #1201) moved no row of this table.* It made
 Decisions 1–5 binding; the third row is still not claimed.
+*The re-assembly on 2026-12-27 (#753) and its pinned-engine rerun on
+2026-12-28 moved no row of this table.* `pll_top` now contains the option-B
+filter. Stock variant-D LVS against a composed flat reference matches on
+KLayout 0.28.16. The DRC deck aborts on that engine in deep and flat mode
+(`layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`). The operator's
+2026-12-28 ruling requires pinned-engine verification for the assembly;
+DRC closure remains unmet and the Decision 4 block-level record retains
+its own provenance above. The third row still waits on post-layout
+equivalence (#18).
 
 ## Alternatives considered
 
@@ -360,15 +370,23 @@ Decisions 1–5 binding; the third row is still not claimed.
   `dr042_cell_comparison` table grades every cell against Decision 3.2
   (PR #1163). Records `20261204-080655-79cf7a7` and `20261204-081022-9193341`
   are the measurements (PR #1170).
-- **The assembled `pll_top` layout still contains the option-A filter** and is
-  therefore not consistent with `design/netlist/pll_top.spice` (which now
+- ~~**The assembled `pll_top` layout still contains the option-A filter** and
+  is therefore not consistent with `design/netlist/pll_top.spice` (which now
   names the option-B device). Re-assembling `pll_top` with the Metal4/Metal5
   loop filter, and the top-level routing and verification that implies, is
-  follow-up work; the area row's status (DR-041) is not affected by this record.
-  *(Still open at the 2026-12-19 revision and at ratification on 2026-12-24;
-  it is the step before the formal top-level DRC/LVS reports of #149 and the
-  extracted re-run of #18, and it needs its own scoped authorization — #753
-  stays open for it.)*
+  follow-up work; the area row's status (DR-041) is not affected by this
+  record. *(Still open at the 2026-12-19 revision and at ratification on
+  2026-12-24; it is the step before the formal top-level DRC/LVS reports of
+  #149 and the extracted re-run of #18, and it needs its own scoped
+  authorization — #753 stays open for it.)*~~
+  **(Closed 2026-12-27, #753: `pll_top` was re-assembled with the option-B
+  filter, and `assemble.BLOCKS` now places it.)** The 2026-12-28 stock
+  variant-D LVS rerun matches on KLayout 0.28.16 against a composed flat
+  reference. Both DRC modes tested abort on that engine
+  (`layout/evidence/pll-top-layout/optionB-20261227/PROOF.md`). The area
+  remains 0.4078 mm² against the held 0.30 mm² row (DR-041, UNMET).
+  What stays open: DRC closure and formal evidence citations (#149, #987)
+  and the extracted re-run (#18).
 - **A Metal4/Metal5 plate pair changes the parasitics on `VCTRL`** (different
   dielectric stack and plate-to-substrate geometry). Like DR-006, this record
   is schematic-level for the filter's own parasitics; post-layout simulation

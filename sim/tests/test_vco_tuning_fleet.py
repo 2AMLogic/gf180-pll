@@ -2,7 +2,6 @@
 
 import contextlib
 import csv
-import importlib.util
 import io
 import json
 import os
@@ -15,37 +14,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 SIM = Path(__file__).resolve().parents[1]
+# Discovery adds sim/tests to the path; running by dotted name does not.
+sys.path.insert(0, str(SIM / "tests"))
+
+from _fleet import campaign_modules  # noqa: E402
+
 EXP = SIM / "vco-tuning-range"
 BENCH = EXP / "testbench"
 
-
-def load_campaign_modules():
-    """Import this campaign's transport modules by path.
-
-    sim/mc-cp-mismatch's testbench ships modules of the same names, and
-    under ``unittest discover`` both test modules share one interpreter:
-    a plain ``import fleet_batch`` would return whichever campaign's module
-    was imported first. Load by file under the plain names (so
-    ``fleet_archive``'s own ``from fleet_batch import`` resolves to this
-    campaign's), then put the interpreter's previous entries back.
-    """
-    names = ("fleet_batch", "fleet_archive")
-    saved = {name: sys.modules.get(name) for name in names}
-    try:
-        for name in names:
-            spec = importlib.util.spec_from_file_location(name, BENCH / f"{name}.py")
-            sys.modules[name] = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(sys.modules[name])
-        return sys.modules["fleet_batch"], sys.modules["fleet_archive"]
-    finally:
-        for name, module in saved.items():
-            if module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = module
-
-
-fleet, fleet_archive = load_campaign_modules()
+fleet, fleet_archive = campaign_modules(BENCH)
 
 
 def compose(grid, work, **env):

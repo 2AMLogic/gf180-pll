@@ -946,15 +946,19 @@ for rel, text, cell in deck_logs(evidence):
     if text.startswith("PV harness KLayout version: ") and not version:
         fail("layout/evidence/%s carries an unreadable KLayout version stamp" % rel)
     direct_results = DIRECT_RESULT.findall(text)
-    if not version and not direct_results:
-        continue
     clean = direct_results == ["SUCCESS (0 violations)"] if direct_results else DRC_CLEAN in text
     if direct_results and clean and not cell:
         fail("layout/evidence/%s has a clean DRC verdict but no identifiable top cell" % rel)
-    logs.append({
-        "rel": rel, "version": version, "cell": cell,
-        "drc_clean": clean, "lvs_match": LVS_MATCH in text,
-    })
+    verdicts = set()
+    if clean:
+        verdicts.add("DRC-clean")
+    if LVS_MATCH in text:
+        verdicts.add("LVS-match")
+    if version or direct_results or verdicts:
+        logs.append({
+            "rel": rel, "version": version, "cell": cell,
+            "verdicts": verdicts,
+        })
 
 on_pin = [entry for entry in logs if pin is not None and entry["version"] == pin]
 off_pin = [entry for entry in logs if pin and entry["version"] and entry["version"] != pin]
@@ -984,13 +988,10 @@ for item in blocks_spec.split(";"):
     if not item:
         continue
     label, top, has_drc, has_lvs = item.split("|")
-    for want, flag, what in (
-        ("drc_clean", has_drc, "DRC-clean"),
-        ("lvs_match", has_lvs, "LVS-match"),
-    ):
+    for what, flag in (("DRC-clean", has_drc), ("LVS-match", has_lvs)):
         if flag != "yes":
             continue
-        if not any(e["cell"] == top and e[want] for e in on_pin):
+        if not any(e["cell"] == top and what in e["verdicts"] for e in on_pin):
             fail(
                 "%s reads as %s from the evidence tree, but no committed deck "
                 "log for top cell `%s` carries that verdict on %s. T1 items 3 and 4 "
@@ -1006,9 +1007,8 @@ graded_tops = {}
 for entry in logs:
     if not entry["cell"]:
         continue
-    for want, needle_name in (("drc_clean", "DRC-clean"), ("lvs_match", "LVS-match")):
-        if entry[want]:
-            graded_tops.setdefault((entry["cell"], needle_name), []).append(entry)
+    for what in entry["verdicts"]:
+        graded_tops.setdefault((entry["cell"], what), []).append(entry)
 missing_pin = set()
 for (top, what), entries in sorted(graded_tops.items()):
     if top in OFF_PIN_TOPCELL_DISCLOSED:
@@ -1040,16 +1040,16 @@ for entry in sorted(off_pin, key=lambda e: e["rel"]):
         "  off-pin  %-16s %-56s (%s)"
         % (entry["version"], entry["rel"], OFF_PIN_DISCLOSED.get(entry["rel"], "UNDISCLOSED"))
     )
-graded_cells = sorted({top for top, _what in graded_tops})
-exempt_cells = [c for c in graded_cells if c in OFF_PIN_TOPCELL_DISCLOSED]
+graded_cells = {top for top, _what in graded_tops}
+exempt_cells = graded_cells.intersection(OFF_PIN_TOPCELL_DISCLOSED)
 print(
     "  %d graded top cell(s); %d with every stated verdict reproduced on the "
     "pin, %d deliberately exempt (%s)"
     % (
         len(graded_cells),
-        len(graded_cells) - len(exempt_cells) - len(missing_pin),
+        len(graded_cells - exempt_cells - missing_pin),
         len(exempt_cells),
-        ", ".join(exempt_cells) or "none",
+        ", ".join(sorted(exempt_cells)) or "none",
     )
 )
 sys.exit(1 if failed else 0)

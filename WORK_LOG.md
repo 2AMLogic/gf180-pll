@@ -9,8 +9,23 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #1252**: test(sim): fleet tests import _fleet when run by dotted name
+- **PR #1250**: refactor(sim): share fleet archive publishing and restore
+- **Issue #1251** (closed): test(sim): fleet tests fail to import _fleet when run by dotted name from the repo root
+- **Issue #1248** (closed): Share fleet archive publishing and replay between the mismatch campaigns
+
+### 2026-12-29
+
+- **PR #1235**: layout: re-assemble pll_top with option-B loop filter; pinned LVS match, DRC tool error
+
 ### 2026-12-28
 
+- **PR #1246**: refactor(layout): read the pll_top netlist through harness.spice_flatten.parse_subckts
+- **PR #1244**: sim(mc-cp-mismatch): raise the per-corner draw count to 200 and re-derive the item-6 yield evidence (#1092)
+- **Issue #1245** (closed): Remove the duplicate SPICE subcircuit parser from pll_top layout assembly
+- **Issue #1092** (closed): sim(mc-cp-mismatch): raise the per-corner draw count to klt yield's sample-size bar (n>=183) for budget terms 1-4
 - **PR #1242**: docs(sim): paired PDK-only control for the vco mismatch family closes the attribution #826 left open
 - **PR #1241**: refactor(sim): share the fleet worker and completion checks between the VCO and charge-pump collectors
 - **PR #1239**: sim(vco-tuning-range): re-qualify the 11-point joint two-band mismatch grid under f6eeac7 on fleet receipts
@@ -475,15 +490,4 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 - **PR #852**: docs(layout): record curated-deck LVS on vco_block (mismatch, unchanged by the strap)
 - **Issue #854** (closed): Attribute the 57 curated-deck LVS mismatch errors on vco_block to reference, extraction, or layout
 - **Issue #836** (closed): T1 item 11 (power delivery): make VDD_VCO metal-continuous in vco_block so klt erc resolves one island
-
-### 2026-10-30
-
-- **PR #850**: docs(layout): curated-deck DRC evidence for VDD_VCO strap; LVS reference unreadable by klt
-
-### 2026-10-29
-
-- **PR #831**: feat(sim): store new run output in the artifact store, commit manifests only
-- **Issue #830** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
-- **PR #846**: fix(sim): render record environment block via klt env-provenance, drop PDK path
-- **Issue #844** (closed): Evidence record writer emits a host-absolute PDK path: adopt klt env_provenance render_text_lines (blocks #739)
 

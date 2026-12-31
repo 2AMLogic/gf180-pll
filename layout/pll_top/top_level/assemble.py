@@ -55,9 +55,12 @@ FLOORPLAN
 ROUTING
 -------
 Top-level wires are Metal4 (horizontal tracks in the two channels) and Metal5
-(vertical columns from a port to its channel or to the chip edge); no block
-draws either layer. A wire reaches a port through a via stack placed by
-:mod:`access` on that port's own net. Supplies are **star-routed**: every
+(vertical columns from a port to its channel or to the chip edge). The loop
+filter is the one block that draws either layer -- its option-B MIM sits between
+Metal4 and Metal5 (DR-042) -- so :mod:`access` treats every block's Metal4,
+Metal5, Via3 and Via4 shape as an obstacle for the stack it places. A wire
+reaches a port through a via stack placed by :mod:`access` on that port's own
+net. Supplies are **star-routed**: every
 (supply, block) pair is its own branch from its own pad slot, and the branches
 of one supply touch only at its pad (``route.compatible`` refuses anything
 else at drawing time), per ``PLL-FLOORPLAN.md`` section 2's "four physically
@@ -119,11 +122,12 @@ BLOCKS: tuple[BlockSpec, ...] = (
               "evidence/lock-detector-layout/lock_detector.gds"),
     BlockSpec("pfd_cp", "pll_top.pfd_cp.block", "pfd_cp.gds", "pfd_cp", "M90",
               "evidence/pfd-cp-layout/pfd_cp.gds"),
-    # The committed assembly was built with the option-A (DR-006) loop filter; DR-042 makes the
-    # generator's default option B, so the historical filter is selected explicitly. Re-assembling
-    # with the option-B filter is follow-up work (DR-042 Consequences).
+    # DR-042's ratified option-B filter (C2 = cap_mim_2f0_m4m5_noshield): the generator's
+    # default, and the drawing layout/evidence/loop-filter-optionB-variantD/ records the stock
+    # variant-D DRC/LVS runs on (issue #753). DR-006's option-A filter stays reproducible through
+    # harness/reproduce.py's registration of evidence/loop-filter-layout/loop_filter.gds.
     BlockSpec("loop_filter", "pll_top.loop_filter.block", "loop_filter.gds", "loop_filter", "R0",
-              "evidence/loop-filter-layout/loop_filter.gds", ("--mim-option", "A")),
+              "evidence/loop-filter-optionB-variantD/loop_filter.gds"),
     BlockSpec("vco", "pll_top.vco.block", "vco_block.gds", "vco_block", "R0",
               "evidence/vco-layout/vco_block.gds"),
     BlockSpec("divider_chain", "pll_top.divider_chain.divider_chain", "divider_chain.gds", "divider_chain", "R180",
@@ -460,8 +464,7 @@ def assemble(block_gds: dict[str, Path], *, netlist: NL.TopNetlist | None = None
     # --- draw wires --------------------------------------------------------------
     def vwire(key, net, x, ya, yb, w, branch=""):
         y0, y1 = min(ya, yb), max(ya, yb)
-        h = w // 2
-        board.add("metal5", _db.Box(x - h, y0 - h, x + h, y1 + h), net, "wire", branch)
+        board.add("metal5", R.Column(key, x, y0, y1, w).wire_box(), net, "wire", branch)
 
     def hwire(key, net, x0, x1, y, w, branch=""):
         h = w // 2

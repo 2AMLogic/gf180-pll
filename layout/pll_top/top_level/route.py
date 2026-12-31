@@ -2,9 +2,11 @@
 
 Every top-level wire is Metal4 (horizontal, in the routing channels between
 and around the blocks) or Metal5 (vertical, from a block port up or down to
-its channel or to the chip edge). No block draws either layer, so a top-level
-wire can only ever touch a block through the via stack :mod:`access` drops
-onto that block's own port net.
+its channel or to the chip edge). The loop filter is the one block that draws
+either layer -- its option-B MIM capacitor sits between Metal4 and Metal5
+(DR-042) -- and :mod:`access` treats every block's Metal4/Metal5/Via3/Via4
+shape as an obstacle, so a top-level wire still reaches a block only through
+the via stack :mod:`access` drops onto that block's own port net.
 
 :class:`Board` is the single place shapes are added. It keeps every shape
 tagged with the net it belongs to and **refuses** a shape that comes within
@@ -170,6 +172,10 @@ class Column:
         _db = db()
         h = self.width // 2
         return _db.Box(self.x - h - clear, self.y0, self.x + h + clear, self.y1)
+
+    def wire_box(self):
+        """Drawn Metal5 footprint, including the half-width end caps."""
+        return self.box().enlarged(0, self.width // 2)
 
 
 def columns_conflict(a: Column, b: Column) -> bool:
