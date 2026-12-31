@@ -341,7 +341,7 @@
       "experiment": "reference-input-contract",
       "testbenches": [
         {
-          "content_hash": "sha256:15b378280eab3786fcbf44a3270619fc85bd8f228e9700f1aa5fc20ac1ca7263",
+          "content_hash": "sha256:20a7880cb1d129656d895a3707fd6c20336c4177fc226928c18dfa44537a015b",
           "path": "sim/reference-input-contract/testbench/derive.py"
         },
         {

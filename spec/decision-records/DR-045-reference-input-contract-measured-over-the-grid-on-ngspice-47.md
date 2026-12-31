@@ -135,8 +135,8 @@ and `wworst`. The other four waveforms at this corner produced `d_ref`.
 
 **Feedback-control erratum.** All six `p0` logs at `fs`/125 °C/3.30 V
 report a feedback delay. The ideal `d_fb` is 344.334 ps. The published
-`dfb_dev_max_s` uses only points with a measured `d_ref`, so it omits
-`wlevel` (344.273 ps) and `wworst` (344.710 ps). The latter has the
+`dfb_dev_max_s` uses successful `p0` points with a measured `d_fb`. Missing
+`d_ref` excluded `wlevel` (344.273 ps) and `wworst` (344.710 ps). The latter has the
 largest deviation from ideal. [Published corner verdict](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/reference_input_verdict.csv#L26) · [Ideal log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wideal_p0.log) · [Levels log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wlevel_p0.log) · [Combined-limit log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wworst_p0.log)
 
 | Feedback control sample | Waveforms | Waveform at maximum | Maximum deviation from ideal (ps) |
@@ -256,7 +256,15 @@ therefore admit an out-of-contract waveform.
 zero-offset charge-secant checks fall outside ±20 % and three pass. Both groups need charge convergence
 (Decision 2). The Levels line in `spec/pll.md` is **measured at 44 of 45
 corners, unmeasured at 1**. #499 retains the closed-loop question.
-The 1 ns figure compares the open-loop delay shifts to the scale of the Lock criterion. The loop's own settled error already reaches 1.049 ns at `typical`/−40 °C/3.63 V (DR-012). At 15 further corners the error still exceeds 1 ns while decaying, so those measurements are upper bounds. The spec allocates no share of the 1 ns figure to the reference waveform.
+
+The 1 ns comparison puts the open-loop delay shifts on the scale of the
+closed-loop Lock criterion. The spec allocates no share of that limit to the
+reference waveform. DR-012 recorded a settled static phase of 1.049 ns at
+`typical`/−40 °C/3.63 V on rule-selected band 6 with open_pdks `c6d73a3`
+and an M2/M3 loop-filter capacitor. At 15 further corners on that historical
+grid the error was above 1 ns and still decaying, so those measurements are
+upper bounds. The current design's settled result remains open pending the
+reviewed baseline tracked by #1256. [Historical measurement](../../sim/supply-sensitivity/corners/20260901-155456-46b92f8/supply_steady.csv#L62) · [Lock time evidence](../pll.md#lock-time)
 
 **2. The ideal-reference qualification on jitter and spur remains in force.**
 DR-019 Amendment A2 and DR-027 Decision 3 scope the premise to records that
@@ -321,8 +329,8 @@ run with `qnet` measured per cycle and the step ceiling and tolerances varied
 until the charge is resolved. #499 holds the exposure.
 The rows of `spec/pll.md` keep their limits and the reference-source
 exclusion keeps its wording (operator ruling, 2026-12-31). The row 7 spur miss
-(−49.69 dBc against ≤ −55 dBc, 11 of 45 corners; repair #1255) and the row 9
-static-phase miss (1.049 ns against ≤ 1 ns; repair #1256) are disclosed misses.
+(−49.69 dBc against ≤ −55 dBc, 11 of 45 corners, repair #1255) and the row 9
+historical static-phase miss (Decision 1, repair #1256) are disclosed.
 
 **3. DR-039’s cross-version comparison extends to the six pilot
 `d_ref` measurements only.** Each pilot job reproduced pinned-local

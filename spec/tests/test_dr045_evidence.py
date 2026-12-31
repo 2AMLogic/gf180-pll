@@ -298,7 +298,7 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertNotIn("Ideal reference only", spec)
         for number, miss, issue in (("7", "−49.69 dBc", "#1255"), ("9", "1.049 ns", "#1256")):
             row, = (line for line in spec.splitlines() if line.startswith(f"| {number} | ["))
-            disclosed = row.split("**Disclosed miss:**", 1)[1]
+            disclosed = row.split("**Disclosed miss", 1)[1]
             self.assertIn(miss, disclosed)
             self.assertIn(issue, disclosed)
         self.assertIn("net charge per cycle balances", plain(decision_text(2)))
@@ -309,6 +309,37 @@ class ReferenceInputEvidence(unittest.TestCase):
         self.assertIn("perturb REF voltage", owed)
         self.assertIn("`UP` timing", owed)
         self.assertIn("numeric reference-jitter limit stays unowned", owed)
+
+    def test_static_phase_miss_is_scoped_to_the_dr012_configuration(self):
+        grid = SIM / "supply-sensitivity/corners/20260901-155456-46b92f8"
+        source = (grid / "supply_steady.csv").read_text().splitlines()
+        sample, = [
+            row for row in csv.DictReader(line for line in source if not line.startswith("#"))
+            if (row["bundle"], row["temp_c"], row["vdd_v"], row["band"])
+            == ("typical", "-40", "3.63", "6")
+        ]
+        phase_ns = Decimal(sample["phi_b_s"]) * Decimal("1e9")
+        self.assertGreater(phase_ns, 1)
+        pin, = [line.split()[-1] for line in source if line.startswith("# pdk_open_pdks_hash:")]
+        snapshot = SIM / f"supply-sensitivity/netlist-snapshots/{grid.name}.spice"
+        self.assertIn("cap_mim_2f0_m2m3_noshield", snapshot.read_text())
+
+        spec = (ROOT / "spec/pll.md").read_text()
+        row_nine, = (line for line in spec.splitlines() if line.startswith("| 9 | [Lock time]"))
+        scope = spec.split("**Scope of the 1 ns comparison", 1)[1].split("\n\n", 1)[0]
+        proposal = (ROOT / "docs/chipalooza/challenge-5-proposal.md").read_text()
+        proposal_row, = (line for line in proposal.splitlines()
+                         if line.startswith("| Lock time (small-signal settling) | < 100 µs"))
+        for name, disclosure in (
+            ("row 9", row_nine), ("reference input", scope),
+            ("proposal", proposal_row), ("DR-045", decision_text(1)),
+        ):
+            with self.subTest(name=name):
+                statement = plain(disclosure)
+                for detail in (f"{phase_ns:.3f} ns", pin[:7], "M2/M3", "band 6", "DR-012"):
+                    self.assertIn(detail, statement)
+                self.assertRegex(statement, r"current[^.]+(?:open|pending)[^.]+reviewed baseline")
+                self.assertIn("#1256", statement)
 
     def test_charge_resolution_is_qualified_without_per_cycle_figures(self):
         # The shipped bench integrates one window, so DR-045 may not quote
@@ -364,17 +395,37 @@ class ReferenceInputEvidence(unittest.TestCase):
     def test_feedback_control_includes_logs_missing_reference_delay(self):
         feedback = {}
         complete = set()
+        points = []
+        failed_points = []
         for log in GRID.glob("fs_125c_3.30v_*_p0.log"):
             waveform = log.stem.split("_")[-2]
             measures = logged_delays_ps(log)
             feedback[waveform] = measures["d_fb"]
+            point = PointView(
+                "fs", log.stem, 125, 3.30,
+                axes={"w": waveform, "p": "p0"},
+                measurements={name: float(delay / PS_PER_SECOND)
+                              for name, delay in measures.items()},
+            )
             if "d_ref" in measures:
                 complete.add(waveform)
+                points.append(point)
+            else:
+                failed_points.append(point)
 
         self.assertEqual(set(feedback) - complete, {"wlevel", "wworst"})
         deviations = {wave: abs(delay - feedback["wideal"]) for wave, delay in feedback.items()}
         published = Decimal(verdict_rows()["fs/125C/3.30V"]["dfb_dev_max_s"]) * PS_PER_SECOND
         self.assertEqual(published, max(deviations[wave] for wave in complete))
+        reduction = load_module(CAMPAIGN / "testbench/derive.py")
+        run = RunView(CAMPAIGN.name, (), tuple(points), failed_points=tuple(failed_points))
+        verdict, = [table for table in reduction.derive_tables(run)
+                    if table.name == "reference_input_verdict"]
+        row, = verdict.rows
+        maximum = Decimal(row[verdict.columns.index("dfb_dev_max_s")]) * PS_PER_SECOND
+        self.assertEqual(maximum, published)
+        note, = (note for note in verdict.notes if note.startswith("dfb_dev_max_s:"))
+        self.assertIn("successful zero-offset waveform runs", note)
 
         table, = [
             table for table in tables(DECISION.read_text()) if table[0][0] == "Feedback control sample"

@@ -253,9 +253,10 @@ def derive_tables(run):
                 "positive shift means the detector acted later than with the ideal pulse. "
                 "Locked phase depends on net charge balance per cycle.",
                 "dfb_dev_max_s: the largest |d_fb(variant) - d_fb(ideal)| at this "
-                "corner (s). FB drive is identical across the zero-offset waveform "
-                "variants. This control is graded on the same bound the duty "
-                "claim is.",
+                "corner (s) among successful zero-offset waveform runs with measured "
+                "d_fb. The ideal point must also succeed and report d_fb. FB drive "
+                "is identical across these variants. The duty and feedback-control "
+                "checks share the same bound.",
                 "vth_off_v: the effective switching threshold of the REF input path, "
                 "measured from mid-rail (V), extracted from the ideal / 5 ns-edge "
                 "slope pair.  Positive = trips above VDD/2, so a slower edge arrives "
