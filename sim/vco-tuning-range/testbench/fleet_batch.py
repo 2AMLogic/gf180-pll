@@ -80,7 +80,6 @@ def check_log(data, stage):
 
 def expected_units(batch):
     decks = batch / "decks"
-    work = batch.parent
     units = {}
     includes = {}
     with (batch / "units.tsv").open() as stream:
@@ -290,7 +289,6 @@ def retry(batch, plan, jobs, units):
     only when its own report shows failed units; any other attach error
     propagates and the launch stays on the ledger.
     """
-    work = batch.parent
     for name in plan["requests"]:
         job_id = accepted_job(batch, name, jobs)
         if job_id is None:

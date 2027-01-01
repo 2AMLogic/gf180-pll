@@ -737,8 +737,6 @@ def run(args: argparse.Namespace) -> int:
             grid_fingerprint=fingerprint,
         )
     record_id = reservation.record_id
-    workdir = reservation.workdir
-    log_dir = reservation.log_dir
     if evidence:
         for info in report.interrupted_reservations(experiment_dir):
             print(
