@@ -68,6 +68,16 @@ source is ideal). A trace that cannot host a full window starting before
 100 µs carries **no** lock verdict in either direction — which is what makes
 the smoke a smoke.
 
+## Status
+
+- **Smoke measured, clean tree**: record
+  `records/20270101-230227-8a29f8f.md` — 6 of 6 points at `typical`/27 °C/3.30 V,
+  `Overall: PASS` on the stimulus and trace checks, ngspice-47 / `f6eeac7`,
+  460 s wall with three in flight; supersedes the 4-of-6 first attempt
+  `records/20270101-223741-6b57f60.md` (one launch refused for fleet
+  capacity).
+- **Pilot and grid: owed.** Not yet run; neither fits a builder step.
+
 ## Running it — in this order
 
 The cost is stated first because it decides everything else. A locked loop at

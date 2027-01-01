@@ -109,9 +109,22 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    corner over all six drives for minutes. It establishes the simulator build
    and PDK on the executor, convergence from `Vctrl` = 0, a valid trace, the
    applied stimulus inside the guards, and the per-point cost. By Decision 3
-   it cannot read a lock verdict. Its first run is record
-   `20270101-223741-6b57f60` (batch backend); the grid and the six-point pilot
-   are **owed**, and the pilot requires a step budget that spans its ~5 h.
+   it cannot read a lock verdict. Its record is
+   `20270101-230227-8a29f8f` (clean tree, batch backend, ngspice-47 / `f6eeac7`):
+   **6 of 6 points, `Overall: PASS`** on the stimulus and trace checks, every
+   drive converged from `Vctrl` = 0, `stim_ok` = 1, `trace_valid` = 1,
+   `dt_int_max` = 100 ps, `dn_guard` = 2, 15.4k internal steps and a 1.1 MB
+   trace per point, 460 s wall with three in flight. It supersedes the 4-of-6
+   first attempt (`20270101-223741-6b57f60`), whose fifth launch was refused
+   for fleet capacity (`BATCH_MAX_VCPU=1024` held by other work). The grid and
+   the six-point pilot are **owed**, and the pilot requires a step budget that
+   spans its ~5 h. One observation from the smoke, not a result: at 1.5 µs
+   every drive sits at `Vctrl` ≈ 0.116 V with `UP` asserted 92 % of the time
+   while `FB` leads `REF` by 8.6 → 14.1 ns, i.e. the loop is slewing *up*
+   with the feedback already ahead of the reference — the low-`Vctrl`
+   acquisition regime below the 0.9 V window edge, where DR-025 located the
+   pump's residual charge. The 101 µs run is what shows how acquisition
+   proceeds from there.
 
 ## Alternatives considered
 
