@@ -252,6 +252,25 @@ class TestStateAnnotationRule(_TreeTest):
         )
         self.assertPasses()
 
+    def test_closed_campaign_with_unmeasured_points(self):
+        self.tree.set_forge(_gh_stub({**STATES, 680: "closed", 1260: "open"}))
+        self.tree.write(
+            PROPOSAL, _proposal(section7="The missing delays leave #680 open.")
+        )
+        self.tree.write(SIM_README, "# sim\n\n#680 remains open for the measurement criterion.\n")
+        self.assertFails(f"{PROPOSAL}:", f"{SIM_README}:", "says #680 is open")
+
+        history = (
+            "The grid ran all 288 points and measured 286. Issue #680 is closed. "
+            "The two missing delays prompted follow-up issue #1260."
+        )
+        self.tree.write(PROPOSAL, _proposal(section7=history))
+        self.tree.write(SIM_README, f"# sim\n\n{history}\n")
+        for state in ("open", "closed"):
+            with self.subTest(follow_up_state=state):
+                self.tree.set_forge(_gh_stub({**STATES, 680: "closed", 1260: state}))
+                self.assertPasses()
+
 
 class TestOwnershipRule(_TreeTest):
     def test_tracked_at_a_closed_issue_is_caught(self):
