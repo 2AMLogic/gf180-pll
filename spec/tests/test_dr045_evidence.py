@@ -16,6 +16,7 @@ from checklib.markdown import plain, tables
 SIM = ROOT / "sim"
 sys.path.insert(0, str(SIM))
 from harness.derived import PointView, RunView, load_module
+from harness.numeric import crossings
 
 CAMPAIGN = SIM / "reference-input-contract"
 GRID = CAMPAIGN / "corners/20261221-053627-de47ed5"
@@ -391,6 +392,51 @@ class ReferenceInputEvidence(unittest.TestCase):
         delay = logged_delays_ps(GRID / "fs_125c_3.63v_wworst_p0.log")["d_ref"]
         self.assertIn(f"delay of {(ideal + predicted) * PS_PER_SECOND:+.1f} ps", text)
         self.assertIn(f"log measures {delay:+.1f} ps", text)
+
+    def test_startup_states_in_batch_logs(self):
+        high_points = set()
+        logs = list(GRID.glob("*.log"))
+        self.assertEqual(len(logs), 288)
+        for log in logs:
+            with self.subTest(point=log.stem):
+                text = log.read_text()
+                initial = dict(re.findall(r"^(vdd|up|dn)[ \t]+(\S+)$", text, re.MULTILINE))
+                midrail = float(initial["vdd"]) / 2
+                self.assertLess(float(initial["dn"]), midrail)
+                up_high = float(initial["up"]) > midrail
+                if up_high:
+                    high_points.add(log.stem)
+                for measure in ("d_ref", "width_up"):
+                    measured = re.search(rf"^{measure}\s*=", text, re.MULTILINE)
+                    self.assertEqual(measured is None, up_high, measure)
+        self.assertEqual(high_points, {"fs_125c_3.30v_wlevel_p0", "fs_125c_3.30v_wworst_p0"})
+
+    def test_startup_response_on_third_ref_edge(self):
+        diagnostics = CAMPAIGN / "diagnostics"
+        with (diagnostics / "20261221-fs-startup.csv").open() as stream:
+            traces = list(csv.DictReader(stream))
+        with (diagnostics / "20261225-fs-ic-pinned.csv").open() as stream:
+            pinned_ps = {r["point"]: float(r["d_ref_s"]) * 1e12 for r in csv.DictReader(stream)}
+
+        for wave, expected_ps in (("wlevel", 388.3), ("wworst", 4.5)):
+            with self.subTest(wave=wave):
+                trace = [row for row in traces if row["waveform"] == wave]
+                t = [float(row["time_ns"]) for row in trace]
+                ref = [float(row["ref_v"]) for row in trace]
+                up = [float(row["up_v"]) for row in trace]
+                self.assertEqual((t[0], t[-1]), (0, 140))
+                self.assertGreater(up[0], 1.65)
+                ref_rises = crossings(t, ref, 1.65)
+                self.assertEqual([round(x, 3) for x in ref_rises], [20.1, 60.1, 100.1])
+                first_fall = crossings(t, up, 1.65, falling=True)[0]
+                self.assertEqual(round(first_fall, 2), 22.32)
+                up_rises = crossings(t, up, 1.65)
+                self.assertEqual(len(up_rises), 2)
+                for t_up, t_ref in zip(up_rises, ref_rises[1:]):
+                    self.assertEqual(round((t_up - t_ref) * 1000, 1), expected_ps)
+                third_delay_ps = (up_rises[-1] - ref_rises[-1]) * 1000
+                self.assertAlmostEqual(third_delay_ps, pinned_ps[f"fs_125c_3.30v_{wave}_p0"],
+                                       delta=0.002)  # 2 fs between local diagnostics
 
     def test_feedback_control_includes_logs_missing_reference_delay(self):
         feedback = {}
