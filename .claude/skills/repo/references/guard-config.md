@@ -4,7 +4,7 @@ Deep reference for the hooks documented in `skills/repo/SKILL.md` (`.claude/skil
 
 ## Loom guard deferral & parity (`0.9.0+`)
 
-Loom wires `.loom/hooks/guard-destructive.sh` as its registered hook; that dispatcher `exec`s Repo Skills' canonical `guard-destructive.sh` when the installed copy passes both a version probe and a Bash-tool write-confinement capability probe (`grep -q 'worktree-write-confinement'`). Because that probe switches which guard runs entirely, parity with the vendored copy was established across the pattern surface:
+Loom wires `.loom/hooks/guard-destructive.sh` as its registered hook; that dispatcher `exec`s Repo Skills' canonical `guard-destructive.sh` only when the installed copy is readable and passes all four probes: the `repo#29` version marker, Bash-tool write confinement (`worktree-write-confinement`), masking of `gh --search` and `jq --arg`/`--argjson` values (`--comment|--search` and `--arg|--argjson`, checked as one capability), and the `--body @path` literal-string deny for comment bodies (`gh-comment-body-literal-at`). An absent, unreadable, or ineligible copy sends the dispatcher to Loom's vendored `guard-destructive-generic.sh` when that copy is readable and not empty. When neither guard can run, Loom v0.20.175 denies the command, unless `LOOM_GUARD_WIRING_FAILOPEN=1` is set in the environment that starts the session. A repository that sets `guards.genericGuard` to `"vendored"` keeps a usable vendored guard even when the installed copy is eligible. Because passing the probes switches which guard runs entirely, parity with the vendored copy was established across the pattern surface:
 
 - **`git stash` coverage:** `pop`/`drop`/`clear` are gated by `guards.stashScope` / `REPO_GUARD_STASH_SCOPE` because `refs/stash` is shared across all linked worktrees.
 - **Redacted scanning:** SQL DDL, force ops, cloud CLI, and `rm -rf` scope scan the literal-redacted `COMMAND_ASK_SCAN` rather than raw `COMMAND`, so prose inside quoted `--body`/`-m`/`--title`/`--notes`/`--comment` values does not trip false denials (command substitution inside quoted values still triggers).
@@ -45,8 +45,10 @@ See `hooks/repo/guard-destructive.sh` for the full stable interface (JSON I/O co
 
 ## Handoff-note hook (`session-start-handoff.sh`) details
 
-- **Size cap:** Notes at or under `MAX_BODY_BYTES` (10 KB) inline their full body into `hookSpecificOutput.additionalContext`; oversized notes fall back to an outline of `#`/`##` headers plus an explicit oversize warning.
-- **Sibling visibility (opt-in):** Export `REPO_HANDOFF_SIBLING_ROOT=<dir of checkouts>` to list sibling repos under that root (`"$ROOT"/*/.claude/handoff.md`, capped at `MAX_SIBLING_DIRS=64`) that hold a handoff note when the current repo has none (**path and age only, never the body**). Read-only, never `cd`s into siblings, fails open on missing/unreadable root.
+Startup emits a fixed notice. Run `python3 -I .repo/read-handoff.py` from the checkout root to read the local note. New notes are saved in the common Git directory under a checkout-specific name. The reader also recognizes legacy `.claude/handoff.md` files and checks the opened file before reading. From a surviving checkout, use `--recover "/original/checkout/path"` to read a saved note after worktree removal. It warns when the note is at least seven days old.
+
+For sibling visibility, export `REPO_HANDOFF_SIBLING_ROOT=<dir of checkouts>`. When the local note is absent, the reader lists paths and ages for pending notes among the first 64 sibling directories.
+
 - **Disable:** Remove the `SessionStart` entries from `.claude/settings.json` or run `uninstall.sh`.
 
 ## Refreshing & pinning (`resync-installed.sh`)
