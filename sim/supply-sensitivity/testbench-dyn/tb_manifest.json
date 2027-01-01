@@ -5,7 +5,8 @@
   "methodology": [
     "Start from the nominal-rail voltage solved by testbench-vpre. Replay the frozen band codes and apply the rule-selected lock-detector trim.",
     "Run the default hold and both settling escalations. Grade the strongest criterion-3 hold each corner ran against the residual frequency bound on the low, high and end plateaus.",
-    "Run the re-lock hold as well (prof rlk, #395 DR-011 Decision 4): the same excursion with the high-plateau hold pushed to 76.8 us, so the post-step phase tail is MEASURED 71.1 us (7.64 tau) past the step edge instead of extrapolated. It is graded by the relock_measurement table, not by criterion 3, because its post-ramp window is the default one and does not supersede xend's."
+    "Run the re-lock hold as well (prof rlk, #395 DR-011 Decision 4): the same excursion with the high-plateau hold pushed to 76.8 us, so the post-step phase tail is MEASURED 71.1 us (7.64 tau) past the step edge instead of extrapolated. It is graded by the relock_measurement table, not by criterion 3, because its post-ramp window is the default one and does not supersede xend's.",
+    "Compare the historical and rule-trimmed detector ladders separately. Supply --join steady_ctrl=<path to supply_steady.csv> for the matching high-rail control. Its LOCK level describes only the measured window."
   ],
   "dut": [
     "design/netlist/pll_top.spice"
@@ -268,7 +269,7 @@
     ],
     "joins": {
       "ld_window": "lock-detector/corners/20260916-052313-b1633b5/window_edges.csv",
-      "steady_ctrl": "supply-sensitivity/corners/20260901-155456-46b92f8/supply_steady.csv"
+      "ld_window_trimmed": "lock-detector/corners/20261114-091604-ffbc0e2/window_edges.csv"
     }
   }
 }

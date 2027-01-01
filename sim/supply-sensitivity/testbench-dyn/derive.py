@@ -387,11 +387,10 @@ def sequence_tables(run) -> list[DerivedTable]:
 # `relock_measurement.sh` is the analysis DR-011 Decision 4 names: it reads the
 # per-REFERENCE-cycle REF->FB phase trace of a step/ramp run whose high-plateau
 # hold was pushed past `lock` re-assertion (the `rlk` profile) and reports, for
-# each corner, WHEN the phase got back inside each of three different
-# thresholds and STAYED there, plus a measured decay law.  Everything below is
-# that script's analysis over the same trace -- the one this module already
-# extracts from `supply_transient_full.csv` for every profile -- with one
-# deliberate difference.  The script reads a CSV that holds only the PAIRED
+# each corner, WHEN the phase got back inside each threshold and STAYED
+# there, plus a measured decay law. The batch deck also has detector trim
+# inputs, so we report its ladder beside the one the shell campaign used.
+# The script reads a CSV that holds only the PAIRED
 # reference cycles, so a reference cycle with no feedback edge is invisible to
 # it and the rows on either side look adjacent.  Here every REF edge is a row,
 # and one without a phase VIOLATES each phase threshold: an interval cannot be
@@ -403,10 +402,9 @@ def sequence_tables(run) -> list[DerivedTable]:
 # supersede `xend`'s end-plateau reading.  Keeping the re-lock columns out of
 # `supply_dynamic` also keeps that table byte-identical for a run without `rlk`.
 #
-# THREE re-lock times, because conflating them is how a settling result turns
-# into a spec claim it cannot support:
-#   t_relock_assert_us   against lock_detector's OWN measured assert edge
-#                        (the join below) -- the quantity DR-011 bracketed.
+#   t_relock_assert_us   against the historical untrimmed edge (#1265).
+#   t_relock_assert_trimmed_us
+#                        against the rule-trimmed detector's measured edge.
 #   t_relock_1ns_us      against the ratified Lock criterion's phase bound
 #                        (campaign.ACC_PHI_S, spec/pll.md "Lock criterion").
 #   t_lockcrit_us        that criterion in FULL: LOCK_CYCLES consecutive
@@ -456,8 +454,10 @@ MIN_HOLD_CYCLES = 50
 #: the MEASURED asymptote (phi_settled) is the mean of.
 SETTLED_CYCLES = 20
 
-#: Joins relock_tables needs, declared in the manifest's derived.joins.
+#: The manifest pins the detector ladders. The attended run supplies
+#: steady_ctrl with --join using the corresponding steady grid.
 LD_WINDOW_JOIN = "ld_window"
+LD_TRIMMED_JOIN = "ld_window_trimmed"
 STEADY_CTRL_JOIN = "steady_ctrl"
 
 
@@ -593,7 +593,8 @@ def _decay_rows(times: list[float], error_ns: list[float], edge_end: float) -> l
 
 
 def relock_measures(cycles, *, t_step: float, edge_end: float, hold_end: float,
-                    tref: float, v_hi: float, ld_assert_ns: float) -> dict | None:
+                    tref: float, v_hi: float, ld_assert_ns: float,
+                    ld_assert_trimmed_ns: float | None = None) -> dict | None:
     """``relock_measurement.sh``'s whole reduction over one phase trace.
 
     ``cycles`` is ``reduce_trace``'s per-REFERENCE-cycle sequence, whole-profile:
@@ -634,7 +635,12 @@ def relock_measures(cycles, *, t_step: float, edge_end: float, hold_end: float,
         "t_phipeak_us": (times[peak_index] - edge_end) * 1e6,
         "phi_settled_ns": phi_settled,
         "ld_assert_ns": ld_assert_ns,
+        "ld_assert_trimmed_ns": ld_assert_trimmed_ns,
         "t_relock_assert_s": _stays_within(ref_times, ref_phi, ld_assert_ns, edge_end),
+        "t_relock_assert_trimmed_s": (
+            _stays_within(ref_times, ref_phi, ld_assert_trimmed_ns, edge_end)
+            if ld_assert_trimmed_ns is not None else None
+        ),
         "t_relock_1ns_s": _stays_within(ref_times, ref_phi, _c.ACC_PHI_S * 1e9, edge_end),
         "t_lockcrit_s": _lock_criterion(hold, edge_end),
         "t_lockflag_s": _stays_within(ref_times, [row[2] for row in hold],
@@ -650,41 +656,46 @@ def relock_measures(cycles, *, t_step: float, edge_end: float, hold_end: float,
 
 
 def _join_row(run, alias: str, match) -> dict | None:
-    """One row of a declared join, or ``None`` when the join has no such row."""
-    return next((row for row in run.join(alias).rows if match(row)), None)
+    """Only an unambiguous match supplies evidence, regardless of CSV order."""
+    join = run.joins.get(alias)
+    matches = [row for row in join.rows if match(row)] if join else []
+    return matches[0] if len(matches) == 1 else None
 
 
-def _relock_inputs(run, point) -> tuple:
-    """This corner's detector assert edge and undisturbed steady-state verdict.
+def _detector_edge(run, alias, point) -> tuple[float | None, float | None]:
+    """Return the ladder rail and largest asserted phase error in ns.
 
-    Both are read from the records relock_measurement.sh names, through the
-    manifest's declared joins: the detector's OWN assert edge is the threshold
-    the phase has to get back inside before `lock` CAN assert, and the
-    undisturbed steady state at the SAME high rail is the control condition --
-    where it does not assert, the corner is structural (spec row 16 / #393) and
-    no amount of settling time changes its flag.
-
-    The assert edge is ``None`` unless it is a phase error the trace could
-    actually show: positive, and under half a reference period.
+    Both records have one ladder per (process, temperature). Of the three
+    campaign cells only ss was swept at the high rail.
     """
-    edge = _join_row(run, LD_WINDOW_JOIN,
+    edge = _join_row(run, alias,
                      lambda row: row.get("process") == point.corner
                      and _num(row.get("temp_c")) == point.temp_c)
-    v_hi = float(point.params["v_hi"])
+    if not edge:
+        return None, None
+    rail = _num(edge.get("vdd_v"))
+    limit = _num(edge.get("asserted_up_to_s"))
+    if rail is None or rail <= 0 or limit is None or not 0 < limit < 0.5 / float(point.params["fref"]):
+        return None, None
+    return rail, limit * 1e9
+
+
+def _steady_control(run, point, trim_code: int | str, v_hi: float) -> tuple[str, float | None]:
+    """Average LOCK from tb to tstop and phase movement from ta to tb.
+
+    A low flag can still rise later. The pre-trim grid cannot supply this
+    comparison because it has no detector trim code.
+    """
     steady = _join_row(run, STEADY_CTRL_JOIN,
                        lambda row: row.get("bundle") == point.corner
                        and _num(row.get("temp_c")) == point.temp_c
-                       and _num(row.get("vdd_v")) == v_hi)
-    assert_ns = _num(edge.get("asserted_up_to_s")) if edge else None
-    if assert_ns is not None:
-        in_range = 0.0 < assert_ns < 0.5 / float(point.params["fref"])
-        assert_ns = assert_ns * 1e9 if in_range else None
+                       and _num(row.get("vdd_v")) == v_hi
+                       and _num(row.get("trim_code")) == trim_code)
     level = _num(steady.get("lock_lvl_v")) if steady else None
     if level is None:
-        steady_ok = "unknown"
-    else:
-        steady_ok = "yes" if level >= _c.ACC_LOCK_FRAC * v_hi else "no"
-    return assert_ns, steady_ok, v_hi
+        return "unknown", None
+    flag = "yes" if level >= _c.ACC_LOCK_FRAC * v_hi else "no"
+    return flag, _num(steady.get("dphi_win_ns"))
 
 
 def _num(text) -> float | None:
@@ -708,8 +719,9 @@ def _na(value, pattern: str = "%.4f") -> str:
 RELOCK_COLUMNS = (
     "corner_id", "bundle", "temp_c", "prof", "t_edge_end_s", "t_hold_end_s",
     "hold_us_from_edge", "hold_tau", "n_cycles", "n_unpaired", "phi_pre_ns", "phi_peak_ns",
-    "t_phipeak_us", "phi_settled_ns", "ld_assert_ns", "steady_lock_ok",
-    "t_relock_assert_us", "t_relock_1ns_us", "t_lockcrit_us", "t_lockflag_us",
+    "t_phipeak_us", "phi_settled_ns", "trim_code", "ld_window_vdd_v",
+    "ld_assert_ns", "ld_assert_trimmed_ns", "steady_lock_ok", "steady_dphi_win_ns",
+    "t_relock_assert_us", "t_relock_assert_trimmed_us", "t_relock_1ns_us", "t_lockcrit_us", "t_lockflag_us",
     "tau_loop_us", "tau_meas_us", "tau_ratio", "fit_r2", "fit_n", "e_sign_changes",
     "phi07_meas_ns", "phi07_trace_ns", "phi08_meas_ns", "phi08_trace_ns",
 )
@@ -733,25 +745,35 @@ def relock_tables(run) -> list[DerivedTable]:
     rows: list[tuple] = []
     decay: list[tuple] = []
     incomplete: list[str] = []
+    no_trimmed_edge: list[str] = []
     no_control: list[str] = []
     planned = [p for p in (*run.points, *run.failed_points)
                if p.axes.get("prof") == RELOCK_PROF]
     failed = {p.corner_id for p in run.failed_points}
     for point in sorted(planned, key=lambda p: (p.corner, p.temp_c)):
         trace = None if point.corner_id in failed else _reduce_point(point)
-        assert_ns, steady_ok, v_hi = ((None, "unknown", float(point.params["v_hi"]))
-                                      if trace is None else _relock_inputs(run, point))
+        rail, assert_ns = _detector_edge(run, LD_WINDOW_JOIN, point)
+        if trace is None or assert_ns is None:
+            incomplete.append(point.corner_id)
+            continue
         p = point.params
-        measures = None
-        if trace is not None and assert_ns is not None:
-            measures = relock_measures(
-                trace["cycles"], t_step=seconds(p["t_step"]),
-                edge_end=seconds(p["t_step"]) + seconds(p["t_edge"]),
-                hold_end=seconds(p["t_ramp"]), tref=1.0 / float(p["fref"]),
-                v_hi=v_hi, ld_assert_ns=assert_ns)
+        v_hi = float(p["v_hi"])
+        trim_code = _c.trim_of(p)
+        trimmed_rail, trimmed_ns = _detector_edge(run, LD_TRIMMED_JOIN, point)
+        # The trimmed ladder measures only the rule-selected code per process.
+        if trimmed_rail != rail or trim_code != _c.TRIM_CODE.get(point.corner):
+            trimmed_ns = None
+        measures = relock_measures(
+            trace["cycles"], t_step=seconds(p["t_step"]),
+            edge_end=seconds(p["t_step"]) + seconds(p["t_edge"]),
+            hold_end=seconds(p["t_ramp"]), tref=1.0 / float(p["fref"]),
+            v_hi=v_hi, ld_assert_ns=assert_ns, ld_assert_trimmed_ns=trimmed_ns)
         if measures is None:
             incomplete.append(point.corner_id)
             continue
+        if trimmed_ns is None:
+            no_trimmed_edge.append(point.corner_id)
+        steady_ok, steady_dphi = _steady_control(run, point, trim_code, v_hi)
         if steady_ok == "unknown":
             no_control.append(point.corner_id)
         m = point.measurements
@@ -763,8 +785,11 @@ def relock_tables(run) -> list[DerivedTable]:
             measures["n_cycles"], measures["n_unpaired"],
             "%.4f" % measures["phi_pre_ns"], "%.4f" % measures["phi_peak_ns"],
             "%.4f" % measures["t_phipeak_us"], "%.4f" % measures["phi_settled_ns"],
-            "%.4g" % assert_ns, steady_ok,
-            _hold(measures["t_relock_assert_s"]), _hold(measures["t_relock_1ns_s"]),
+            trim_code, "%.2f" % rail, "%.4g" % assert_ns, _na(trimmed_ns, "%.4g"),
+            steady_ok, _na(steady_dphi),
+            _hold(measures["t_relock_assert_s"]),
+            _hold(measures["t_relock_assert_trimmed_s"]) if trimmed_ns is not None else "n/a",
+            _hold(measures["t_relock_1ns_s"]),
             _hold(measures["t_lockcrit_s"]), _hold(measures["t_lockflag_s"]),
             "%.4f" % measures["tau_loop_us"], _na(measures["tau_meas_us"]),
             _na(measures["tau_ratio"]), _na(measures["fit_r2"]),
@@ -780,34 +805,42 @@ def relock_tables(run) -> list[DerivedTable]:
                           "%.4f" % e_start, "%.4f" % e_end,
                           _na(shrink),
                           "%.6f" % exp(-1.0)))
-    if planned:
-        note = ((f"no re-lock measurement for {', '.join(incomplete)}",) if incomplete else ()) + (
-            (f"no steady-state LOCK control for {', '.join(no_control)}",) if no_control else ())
-    else:
-        note = ("no point on the rlk profile in this run: the re-lock measurement is "
-                "empty by construction, not missing",)
+    notes = []
+    if not planned:
+        notes.append("no point on the rlk profile in this run: the re-lock measurement is "
+                     "empty by construction, not missing")
+    if incomplete:
+        notes.append(f"no re-lock measurement for {', '.join(incomplete)}")
+    if no_trimmed_edge:
+        notes.append(f"no matching ld_window_trimmed edge for {', '.join(no_trimmed_edge)}")
+    if no_control:
+        notes.append(f"no matching steady-state LOCK control for {', '.join(no_control)}. "
+                     "Supply --join steady_ctrl=<supply_steady.csv> with the same corner, rail and trim_code.")
     return [
         DerivedTable(
             name="relock_measurement",
             description=(
                 "the post-supply-step RE-LOCK measurement (#395, DR-011 Decision 4), one row "
-                "per corner on the rlk profile. Every t_*_us column is MEASURED -- an instant "
-                "the transient actually reached, not extrapolated -- is given in us from the "
-                "END of the supply step edge, and means '...and STAYS satisfied to the end of "
-                "the hold', scanned backward from the hold's end so a momentary excursion "
-                "during a ringing tail cannot be reported as the answer. '>hold' means the "
-                "threshold was still not satisfied at the hold's end: a LOWER BOUND, not a "
-                "number. n_unpaired counts the hold's reference cycles with no feedback edge "
+                "per corner on the rlk profile. Each re-lock time is measured in us from "
+                "the END of the supply step edge. A backward scan finds the first cycle "
+                "from which the condition holds through the end of the hold. '>hold' is "
+                "a lower bound when no such interval was observed. "
+                "n_unpaired counts the hold's reference cycles with no feedback edge "
                 "within half a period; each one violates every phase threshold, so no phase "
-                "time is read across it. t_relock_assert_us grades |phi| against ld_assert_ns, this corner's "
-                "own detector assert edge (join ld_window); t_relock_1ns_us against the "
-                "ratified Lock criterion's phase bound; t_lockcrit_us against that criterion "
+                "time is read across it. t_relock_assert_us uses the historical untrimmed "
+                "ld_assert_ns (ld_window, #1265). t_relock_assert_trimmed_us uses "
+                "ld_assert_trimmed_ns (ld_window_trimmed, rule-selected trim_code). Both "
+                "ladders were swept at ld_window_vdd_v, which can differ from the high rail. "
+                "A missing trimmed edge gives n/a. t_relock_1ns_us tests the ratified "
+                "Lock criterion's phase bound. t_lockcrit_us tests that criterion "
                 f"in full (|phi| and |df_out/f_target| together, {LOCK_CYCLES} consecutive "
                 "reference cycles, reported at the START of the window); t_lockflag_us is "
-                "when v(lock) itself comes up and stays up, sampled at every reference edge. steady_lock_ok is whether this "
-                "corner's UNDISTURBED steady state at the same high rail asserts LOCK (join "
-                "steady_ctrl) -- 'no' means structural (spec row 16 / #393), and no amount of "
-                "settling time changes its flag. phi_settled_ns is the MEASURED asymptote, "
+                "when v(lock) itself comes up and stays up, sampled at every reference edge. "
+                "steady_lock_ok tests whether the undisturbed control's mean LOCK level "
+                "from tb to tstop was at least 90% of the high rail (steady_ctrl, same "
+                "corner and trim_code). A 'no' allows later assertion. steady_dphi_win_ns "
+                "gives the phase movement from ta to tb when available. "
+                "phi_settled_ns is the MEASURED asymptote, "
                 f"the mean phase over the hold's last {SETTLED_CYCLES} paired cycles. tau_meas_us / "
                 f"fit_r2 are a log-linear fit of |phi - phi_settled| over {FIT_TAU_LO:g} tau "
                 f".. {FIT_TAU_HI:g} tau after the edge, excluding |e| < {E_FLOOR_NS} ns (the "
@@ -821,8 +854,8 @@ def relock_tables(run) -> list[DerivedTable]:
             ),
             columns=RELOCK_COLUMNS,
             rows=tuple(rows),
-            verdict="incomplete" if incomplete or no_control else None,
-            notes=note,
+            verdict="incomplete" if incomplete or no_control or no_trimmed_edge else None,
+            notes=tuple(notes),
         ),
         DerivedTable(
             name="relock_decay_law",
@@ -837,7 +870,7 @@ def relock_tables(run) -> list[DerivedTable]:
             ),
             columns=DECAY_COLUMNS,
             rows=tuple(decay),
-            notes=note,
+            notes=tuple(notes),
         ),
     ]
 

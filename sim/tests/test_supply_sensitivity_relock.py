@@ -28,6 +28,7 @@ No PDK, no ngspice, no network.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import sys
@@ -50,9 +51,10 @@ dyn = load_module(DYN / "derive.py")
 campaign = load_module(TB / "campaign.py")
 
 CAMPAIGN_SH = TB / "relock_campaign.sh"
-#: The detector assert edge and the steady-state control the manifest joins.
+#: The two detector ladders and the pre-trim control (a negative test).
 LD_WINDOW = SIM / "lock-detector" / "corners" / "20260916-052313-b1633b5" / "window_edges.csv"
-STEADY_CTRL = EXP / "corners" / "20260901-155456-46b92f8" / "supply_steady.csv"
+LD_TRIMMED = SIM / "lock-detector" / "corners" / "20261114-091604-ffbc0e2" / "window_edges.csv"
+PRE_TRIM_CTRL = EXP / "corners" / "20260901-155456-46b92f8" / "supply_steady.csv"
 
 TREF = 1.0 / campaign.KFREF          # 80 ns at the campaign's 12.5 MHz reference
 V_LO, V_HI = 3.30, 3.63
@@ -149,7 +151,7 @@ T_STEP = 5.6e-6
 TAU_S = dyn.TAU_LOOP_US * 1e-6       # the loop's own dominant-pole tau
 PHI_SET = 0.2                        # the asymptote the tail decays to, ns
 PHI_AMPL = 12.0                      # the excursion the step throws it to, ns
-LD_ASSERT_NS = 1.2                   # typical/27 C in window_edges.csv
+LD_ASSERT_NS = 1.2                   # historical edge at typical/27 C and ss/-40 C
 
 
 def decaying_phi(t: float) -> float:
@@ -180,7 +182,8 @@ def build_phase(phi, *, lock_from: float | None = EDGE_END, pre_phi: float = PHI
 
 def measure(cycles):
     return dyn.relock_measures(cycles, t_step=T_STEP, edge_end=EDGE_END, hold_end=HOLD_END,
-                               tref=TREF, v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS)
+                               tref=TREF, v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS,
+                               ld_assert_trimmed_ns=1.0)
 
 
 def unpair(cycles, start_us: float, stop_us: float):
@@ -189,7 +192,7 @@ def unpair(cycles, start_us: float, stop_us: float):
             for row in cycles]
 
 
-PHASE_TIMES = ("t_relock_assert_s", "t_relock_1ns_s", "t_lockcrit_s")
+PHASE_TIMES = ("t_relock_assert_s", "t_relock_assert_trimmed_s", "t_relock_1ns_s", "t_lockcrit_s")
 
 
 class TestRelockMeasuresOnASettlingCurve(unittest.TestCase):
@@ -214,6 +217,7 @@ class TestRelockMeasuresOnASettlingCurve(unittest.TestCase):
 
     def test_each_threshold_is_crossed_where_the_closed_form_says(self):
         for key, limit in (("t_relock_assert_s", LD_ASSERT_NS),
+                           ("t_relock_assert_trimmed_s", 1.0),
                            ("t_relock_1ns_s", campaign.ACC_PHI_S * 1e9)):
             with self.subTest(key=key):
                 self.assertIsNotNone(self.out[key])
@@ -222,8 +226,7 @@ class TestRelockMeasuresOnASettlingCurve(unittest.TestCase):
                 delta = self.out[key] * 1e6 - crossing_us(limit)
                 self.assertGreaterEqual(delta, 0.0, key)
                 self.assertLess(delta, TREF * 1e6, key)
-        # The detector's own assert edge is a LOOSER threshold than the
-        # ratified 1 ns bound at this corner, so it is reached first.
+        # The historical edge is looser than the ratified 1 ns bound.
         self.assertLess(self.out["t_relock_assert_s"], self.out["t_relock_1ns_s"])
 
     def test_the_full_lock_criterion_needs_phase_and_frequency_together(self):
@@ -265,7 +268,7 @@ class TestRelockMeasuresWhenItDoesNotSettle(unittest.TestCase):
     def test_a_tail_that_never_settles_reports_hold_for_every_threshold(self):
         out = measure(build_phase(lambda t: 3.0, lock_from=None))
         self.assertIsNotNone(out)
-        for key in ("t_relock_assert_s", "t_relock_1ns_s", "t_lockcrit_s", "t_lockflag_s"):
+        for key in (*PHASE_TIMES, "t_lockflag_s"):
             self.assertIsNone(out[key], key)
         self.assertEqual(dyn._hold(out["t_relock_1ns_s"]), ">hold")
 
@@ -465,34 +468,39 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
         return SimpleNamespace(
             corner=corner, corner_id=f"f100b5vc2p1618{corner}_{prof}", temp_c=temp, vdd=V_LO,
             axes={"cell": f"f100b5vc2p1618{corner}", "prof": prof},
-            params=dict(self.params), measurements=dict(DYN_MEASUREMENTS),
+            params={**self.params, **op.static_params(5, corner)}, measurements=dict(DYN_MEASUREMENTS),
             raw=lambda name: SimpleNamespace(exists=path.is_file, path=path))
 
     def _relock_row(self, **dead) -> dict:
         """The re-lock row of the baseline waveform with one node held dead."""
         path = Path(self.tmp.name) / f"{self.id()}.csv"
         write_trace(path, self.params, decaying_phi, lock_from=EDGE_END + 30e-6, **dead)
-        table = _table(dyn.derive_tables(self._run([self._point(path=path)])), "relock_measurement")
+        run = self._run([self._point(path=path)], steady_ctrl=self._control())
+        table = _table(dyn.derive_tables(run), "relock_measurement")
         self.assertIsNone(table.verdict)
         return _rows(table)[0]
 
-    def _run(self, points, **joined):
-        joins = {dyn.LD_WINDOW_JOIN: derived_mod.read_join_csv(dyn.LD_WINDOW_JOIN, LD_WINDOW),
-                 dyn.STEADY_CTRL_JOIN: derived_mod.read_join_csv(dyn.STEADY_CTRL_JOIN, STEADY_CTRL)}
-        joins.update(joined)
-        return SimpleNamespace(points=tuple(points), failed_points=(), joins=joins,
-                               join=joins.__getitem__)
+    def _control(self, **overrides):
+        row = dict(bundle="typical", temp_c="27", vdd_v="3.63", trim_code="7",
+                   lock_lvl_v="3.63", dphi_win_ns="0.01") | overrides
+        return derived_mod.JoinTable(alias="steady_ctrl", path=Path("supply_steady.csv"),
+                                     columns=tuple(row), rows=(row,))
 
-    def test_the_declared_joins_are_committed_and_carry_this_corners_row(self):
-        for alias, path in ((dyn.LD_WINDOW_JOIN, LD_WINDOW), (dyn.STEADY_CTRL_JOIN, STEADY_CTRL)):
-            self.assertTrue(path.is_file(), alias)
-        manifest = (DYN / "tb_manifest.json").read_text()
-        for rel in ("lock-detector/corners/20260916-052313-b1633b5/window_edges.csv",
-                    "supply-sensitivity/corners/20260901-155456-46b92f8/supply_steady.csv"):
-            self.assertIn(rel, manifest)
+    def _run(self, points, **joined):
+        declared = json.loads((DYN / "tb_manifest.json").read_text())["derived"]["joins"]
+        joins = {alias: derived_mod.read_join_csv(alias, SIM / path) for alias, path in declared.items()}
+        joins.update(joined)
+        return derived_mod.RunView(experiment="supply-sensitivity", measure_names=(),
+                                   points=tuple(points), joins=joins)
+
+    def test_the_manifest_pins_both_ladders_and_leaves_the_control_to_the_run(self):
+        declared = json.loads((DYN / "tb_manifest.json").read_text())["derived"]["joins"]
+        self.assertEqual(SIM / declared["ld_window"], LD_WINDOW)
+        self.assertEqual(SIM / declared["ld_window_trimmed"], LD_TRIMMED)
+        self.assertNotIn("steady_ctrl", declared)
 
     def test_one_row_per_rlk_corner_with_every_measure_populated(self):
-        tables = dyn.derive_tables(self._run([self._point()]))
+        tables = dyn.derive_tables(self._run([self._point()], steady_ctrl=self._control()))
         table = _table(tables, "relock_measurement")
         self.assertIsNone(table.verdict)
         rows = _rows(table)
@@ -501,6 +509,9 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
         self.assertEqual((row["bundle"], row["temp_c"], row["prof"]), ("typical", "27", "rlk"))
         self.assertEqual(row["steady_lock_ok"], "yes")
         self.assertAlmostEqual(float(row["ld_assert_ns"]), LD_ASSERT_NS, places=6)
+        self.assertEqual(float(row["ld_assert_trimmed_ns"]), LD_ASSERT_NS)
+        self.assertEqual(row["t_relock_assert_trimmed_us"], row["t_relock_assert_us"])
+        self.assertEqual(float(row["ld_window_vdd_v"]), 3.30)
         self.assertEqual(int(row["n_cycles"]), 889)
         self.assertAlmostEqual(float(row["hold_tau"]), 7.64, delta=0.02)
         for column, limit in (("t_relock_assert_us", LD_ASSERT_NS),
@@ -536,13 +547,13 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
         row = self._relock_row(dead_fb=(75.91e-6, 76.02e-6), dead_lock=(75.91e-6, 76.02e-6))
         self.assertEqual(int(row["n_unpaired"]), 1)
         self.assertEqual(row["t_lockcrit_us"], ">hold")
-        for column in ("t_relock_assert_us", "t_relock_1ns_us", "t_lockflag_us"):
+        for column in ("t_relock_assert_us", "t_relock_assert_trimmed_us", "t_relock_1ns_us", "t_lockflag_us"):
             self.assertAlmostEqual(float(row[column]), 76.0401 - 5.7, delta=0.006, msg=column)
 
     def test_the_last_feedback_cycle_of_the_hold_is_required(self):
         row = self._relock_row(dead_fb=(76.70e-6, 76.81e-6))
         self.assertEqual(int(row["n_unpaired"]), 1)
-        for column in ("t_relock_assert_us", "t_relock_1ns_us", "t_lockcrit_us"):
+        for column in ("t_relock_assert_us", "t_relock_assert_trimmed_us", "t_relock_1ns_us", "t_lockcrit_us"):
             self.assertEqual(row[column], ">hold", column)
         self.assertAlmostEqual(float(row["t_lockflag_us"]), 30.0, delta=0.1)
 
@@ -589,14 +600,80 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
                 table = _table(tables, "relock_measurement")
                 self.assertEqual((table.rows, table.verdict), ((), "incomplete"))
 
-    def test_an_unreadable_steady_state_control_keeps_the_row_and_marks_it_incomplete(self):
-        join = self._edited_join(dyn.STEADY_CTRL_JOIN, STEADY_CTRL, {"bundle": "typical"},
-                                 "lock_lvl_v", "nan")
-        tables = dyn.derive_tables(self._run([self._point()], **{dyn.STEADY_CTRL_JOIN: join}))
-        table = _table(tables, "relock_measurement")
-        self.assertEqual(_rows(table)[0]["steady_lock_ok"], "unknown")
+    def test_only_a_readable_control_at_the_same_trim_and_rail_can_answer(self):
+        high = self._control()
+        low = self._control(lock_lvl_v="0")
+        conflicting = derived_mod.JoinTable(high.alias, high.path, high.columns, high.rows + low.rows)
+        for reason, control in (
+            ("no join", None),
+            ("no trim column", derived_mod.read_join_csv("steady_ctrl", PRE_TRIM_CTRL)),
+            ("wrong trim", self._control(trim_code="3", lock_lvl_v="0")),
+            ("empty trim", self._control(trim_code="")),
+            ("wrong rail", self._control(vdd_v="3.30")),
+            ("invalid level", self._control(lock_lvl_v="nan")),
+            ("ambiguous controls", conflicting),
+        ):
+            with self.subTest(reason=reason):
+                joins = {"steady_ctrl": control} if control else {}
+                run = self._run([self._point()], **joins)
+                table = _table(dyn.derive_tables(run), "relock_measurement")
+                row, = _rows(table)
+                self.assertEqual(row["steady_lock_ok"], "unknown")
+                self.assertNotEqual(row["t_relock_assert_us"], ">hold")
+                self.assertEqual(table.verdict, "incomplete")
+                self.assertIn("steady_ctrl", table.notes[0])
+
+    def test_the_driven_trim_takes_precedence_over_the_process_default(self):
+        point = self._point()
+        point.params.update(op.trim_params(3))  # typical's ladder and control use code 7
+        run = self._run([point], steady_ctrl=self._control())
+        table = _table(dyn.derive_tables(run), "relock_measurement")
+        row, = _rows(table)
         self.assertEqual(table.verdict, "incomplete")
-        self.assertIn("steady-state LOCK control", table.notes[0])
+        self.assertEqual(row["trim_code"], 3)
+        self.assertEqual(row["steady_lock_ok"], "unknown")
+        self.assertEqual(row["t_relock_assert_trimmed_us"], "n/a")
+
+    def test_a_low_unsettled_control_does_not_preclude_later_assertion(self):
+        point = self._point(corner="ff", temp=125)
+        control = self._control(bundle="ff", temp_c="125", trim_code="11",
+                                lock_lvl_v="0.801826", dphi_win_ns="0.72784")
+        table = _table(dyn.derive_tables(self._run([point], steady_ctrl=control)), "relock_measurement")
+        row, = _rows(table)
+        self.assertIsNone(table.verdict)
+        self.assertEqual(row["trim_code"], 11)
+        self.assertEqual(row["steady_lock_ok"], "no")
+        self.assertAlmostEqual(float(row["steady_dphi_win_ns"]), 0.72784, delta=0.0001)
+        self.assertAlmostEqual(float(row["t_lockflag_us"]), 30.0, delta=0.1)
+        self.assertEqual(float(row["ld_window_vdd_v"]), 2.97)
+        self.assertEqual(float(row["ld_assert_trimmed_ns"]), 1.5)
+        self.assertEqual(row["t_relock_assert_trimmed_us"], row["t_relock_assert_us"])
+
+    def test_ss_reports_the_historical_and_trimmed_assert_edges_separately(self):
+        point = self._point(corner="ss", temp=-40)
+        control = self._control(bundle="ss", temp_c="-40", trim_code="3")
+        table = _table(dyn.derive_tables(self._run([point], steady_ctrl=control)), "relock_measurement")
+        row, = _rows(table)
+        self.assertIsNone(table.verdict)
+        self.assertEqual(row["trim_code"], 3)
+        self.assertEqual(float(row["ld_window_vdd_v"]), 3.63)
+        self.assertEqual(float(row["ld_assert_ns"]), 1.2)
+        self.assertEqual(float(row["ld_assert_trimmed_ns"]), 1.0)
+        self.assertAlmostEqual(float(row["t_relock_assert_us"]), crossing_us(1.2), delta=0.1)
+        self.assertAlmostEqual(float(row["t_relock_assert_trimmed_us"]), crossing_us(1.0), delta=0.1)
+
+    def test_a_missing_trimmed_edge_is_distinct_from_a_missed_threshold(self):
+        for column, value in (("asserted_up_to_s", "nan"), ("vdd_v", "2.97")):
+            with self.subTest(column=column):
+                join = self._edited_join("ld_window_trimmed", LD_TRIMMED, {"process": "typical"},
+                                         column, value)
+                run = self._run([self._point()], ld_window_trimmed=join)
+                table = _table(dyn.derive_tables(run), "relock_measurement")
+                row, = _rows(table)
+                self.assertEqual(table.verdict, "incomplete")
+                self.assertEqual(row["ld_assert_trimmed_ns"], "n/a")
+                self.assertEqual(row["t_relock_assert_trimmed_us"], "n/a")
+                self.assertNotEqual(row["t_relock_assert_us"], ">hold")
 
     def test_a_missing_detector_row_leaves_the_measurement_incomplete(self):
         point = self._point(corner="fs", temp=27)

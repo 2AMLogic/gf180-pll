@@ -80,45 +80,51 @@ over the same per-REFERENCE-cycle REF→FB phase trace it already extracts from
 extrapolated: every time is an instant the transient reached, and the decay law
 is measured from ~890 samples rather than fitted to 2.
 
-Three re-lock times, because there are three different thresholds in play and
-conflating them is how a settling result turns into a spec claim it cannot
-support:
+The two detector comparisons use the largest swept phase error that still
+asserted LOCK in each detector test. `t_relock_assert_us` keeps the historical
+untrimmed threshold `ld_assert_ns` required by #1265
+([`ld_window`](../../lock-detector/corners/20260916-052313-b1633b5/window_edges.csv)).
+`t_relock_assert_trimmed_us` uses `ld_assert_trimmed_ns` from the detector
+tested at the batch deck's rule-selected trim
+([`ld_window_trimmed`](../../lock-detector/corners/20261114-091604-ffbc0e2/window_edges.csv)).
 
-- `t_relock_assert_us` — against `lock_detector`'s **own measured assert edge**
-  (`sim/lock-detector/corners/20260916-052313-b1633b5/window_edges.csv`, join
-  `ld_window`): when the phase re-enters the window the detector can assert on.
-  This is the quantity DR-011 bracketed.
-- `t_relock_1ns_us` — against the ratified Lock criterion's phase bound
-  (`campaign.ACC_PHI_S`, `spec/pll.md` "Lock criterion"). DR-010 already
-  establishes these are not the same threshold today.
-- `t_lockcrit_us` — that criterion **in full**: 20 consecutive reference cycles
-  with |φ| ≤ 1 ns *and* |Δf_out/f_target| ≤ 0.1 %, reported at the START of the
-  window, which is how `spec/pll.md` defines lock time.
+| Corner | Detector trim | Ladder rail (`ld_window_vdd_v`) | Historical edge | Trimmed edge |
+|---|---|---|---|---|
+| `typical` / 27 °C | 7 | 3.30 V | 1.2 ns | 1.2 ns |
+| `ss` / −40 °C | 3 | 3.63 V | 1.2 ns | **1.0 ns** |
+| `ff` / 125 °C | 11 | 2.97 V | 1.5 ns | 1.5 ns |
 
-plus `t_lockflag_us`, when `v(lock)` itself comes up and stays up. Every one of
-them means "…**and stays**, to the end of the hold", scanned **backward** from
-the hold's end — a forward scan would report the first momentary excursion
-through the threshold during a ringing tail as the answer, which is exactly what
-an under-damped response produces. A threshold never satisfied by the hold's end
-is reported as **`>hold`**: a lower bound, explicitly not a number.
+At `ss` the trimmed detector **did not assert at 1.2 ns**. Only this corner's
+ladder was swept at the post-step rail. Both comparisons time phase crossings.
+Read `t_lockflag_us` for the observed assertion of `v(lock)` in the transient.
 
-The three phase times need every reference cycle to have a feedback edge. One
+`t_relock_1ns_us` uses the ratified phase bound (`campaign.ACC_PHI_S`).
+`t_lockcrit_us` applies the full Lock criterion in `spec/pll.md` and reports
+the start of 20 consecutive reference cycles with |φ| ≤ 1 ns *and*
+|Δf_out/f_target| ≤ 0.1 %.
+
+The reducer scans **backward** from the end of the hold to find when each
+condition became true and stayed true. This excludes momentary crossings
+during ringing. Times are in µs from the end of the step edge. **`>hold`**
+is a lower bound when no qualifying interval was observed.
+
+All four phase-based times need every reference cycle to have a feedback edge. One
 with none within half a period (`n_unpaired` counts them) violates each phase
 threshold, so a time is only ever read after the last such cycle, and a hold
 whose final cycle is unpaired reports `>hold`. Cycle slips soon after the step do
 this normally and do not prevent a later re-lock. `t_lockflag_us` is sampled at
 every reference edge, paired or not. `relock_measurement.sh` reads a CSV of
-paired cycles only and cannot see such a gap; this is the one place the port
-differs from it.
+paired cycles only and cannot see such a gap.
 
 `phi07_trace_ns`/`phi08_trace_ns` are the trace's phase at the cycle the deck's
 `.measure` triggers on — the first reference rise after each probe delay — and
 must agree with `phi07_meas_ns`/`phi08_meas_ns`.
 
-The table is marked incomplete, never filled in, when a corner's detector assert
-edge is absent or is not a positive phase error under half a reference period,
-when its steady-state control is unreadable, or when the trace is missing
-reference edges.
+Missing reference edges or an unusable historical edge leave the measurement
+incomplete. Each detector edge must be positive and below half a reference
+period. If the trimmed edge is unavailable, uses a different ladder rail or
+doesn't cover the point's trim, its columns read `n/a` and the table is
+incomplete. The other measurements remain available.
 
 The decay law is reported two ways, and the second is the one that adjudicates
 DR-011's stated contradiction: `tau_meas_us`/`fit_r2` (a log-linear fit of
@@ -128,10 +134,18 @@ model-free: a first-order decay crosses 0 times, an under-damped second-order
 response rings through). `relock_decay_law.csv` is the per-τ shrink table over
 the whole hold.
 
-`steady_lock_ok` is the control condition, read from the same corner's
-undisturbed steady state at the same 3.63 V rail (join `steady_ctrl`): where it
-is `no`, the corner is structural (spec row 16 / #393) and no amount of settling
-time changes its flag.
+`steady_lock_ok` compares the undisturbed control's **average** LOCK voltage
+from `tb` to `tstop` with 90% of the 3.63 V rail. A `no` applies only to that
+window. The flag can still assert later. `steady_dphi_win_ns` reports phase
+movement over the preceding `ta` to `tb` interval when available. In #1207's
+12 µs controls the phase moved 0.73–0.83 ns from 6.4 to 9.6 µs and all three
+flags averaged below threshold from 9.6 to 12 µs.
+
+The reducer needs one `steady_ctrl` row matching the process, temperature,
+high rail and detector `trim_code` driven by the point. An absent, ambiguous or
+unreadable control gives `unknown` and an incomplete table. The frozen
+`20260901-155456-46b92f8` grid predates detector trim and cannot supply this
+comparison.
 
 ## Running it
 
@@ -142,9 +156,12 @@ host rules in `CLAUDE.md`). The harness submits one job per composed deck, so
 
 `testbench-dyn/tb.json` is *generated*, not committed: the release voltages come
 from the calibration record, so the batch port starts with
-[`../testbench-vpre/`](../testbench-vpre/). Once PR #1207's calibration record is
-on `main`, skip step 1 and pass its `vctrl_cal.csv` to step 2: that also gives the
-run an exact `xhi` baseline. From the repository root:
+[`../testbench-vpre/`](../testbench-vpre/). Steps 2–4 use PR #1207's calibration
+and corresponding high-rail control. With those two records in your checkout,
+skip step 1. For a fresh calibration, substitute its ID in step 2 and the ID
+of the steady grid generated from it in **both** `--join` paths. The harness
+resolves these paths relative to `sim/` and reads them during reduction, so
+check that the CSV exists before submitting. Run from the repository root.
 
 ```sh
 # 1. the in-loop calibration that solves each cell's release voltage
@@ -154,16 +171,17 @@ python3 sim/run_corners.py supply-sensitivity/testbench-vpre \
 
 # 2. mint this manifest from that record's vctrl_cal.csv (no simulator)
 python3 sim/supply-sensitivity/testbench/op_points.py --emit-dyn --write \
-    --vctrl-cal sim/supply-sensitivity/corners/<vpre-record-id>/vctrl_cal.csv
+    --vctrl-cal sim/supply-sensitivity/corners/20261221-105834-8299026/vctrl_cal.csv
 
 # 3. plan the re-lock grid -- prints 3 jobs, submits nothing
 python3 sim/run_corners.py supply-sensitivity/testbench-dyn \
-    --backend batch --axis prof=rlk --no-write
+    --backend batch --axis prof=rlk --no-write --timeout 21600 \
+    --join steady_ctrl=supply-sensitivity/corners/20261221-111830-3550af2/supply_steady.csv
 
-# 4. THE RUN: the same command with --batch-apply, a hold-sized timeout and the
-#    reason this is an axis subset
+# 4. Submit the three jobs with the same timeout and control as the plan
 python3 sim/run_corners.py supply-sensitivity/testbench-dyn \
     --backend batch --batch-apply --axis prof=rlk -j 3 \
+    --join steady_ctrl=supply-sensitivity/corners/20261221-111830-3550af2/supply_steady.csv \
     --timeout 21600 --batch-collect-timeout 1800 \
     --claim "#395 / DR-011 Decision 4: measure the post-supply-step re-lock time" \
     --subset-reason "The #395 re-lock campaign: relock_campaign.sh's three decided corners on the rlk hold only. The three criterion-3 profiles are the predecessor records' own evidence and are not re-run here."
