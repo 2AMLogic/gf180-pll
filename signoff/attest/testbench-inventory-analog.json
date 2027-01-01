@@ -336,6 +336,33 @@
       ]
     },
     {
+      "cold_start": "python3 sim/run_corners.py reference-input-closed-loop",
+      "disclosed_in": "sim/CHARACTERIZATION.md",
+      "experiment": "reference-input-closed-loop",
+      "testbenches": [
+        {
+          "content_hash": "sha256:d29b72eb338dc79955b9b8b0648f13f5916250e8074f53ec642d939e45463574",
+          "path": "sim/reference-input-closed-loop/testbench/derive.py"
+        },
+        {
+          "content_hash": "sha256:e4b20bb685715c846978824d29e8f498de7201d0f652eab74eaea2eebd419630",
+          "path": "sim/reference-input-closed-loop/testbench/tb.json"
+        },
+        {
+          "content_hash": "sha256:1a217fdd9f2742738d88ee2df96ab27b472324364834349bf30c1fec5ebf5f33",
+          "path": "sim/reference-input-closed-loop/testbench/tb_ref_drive_closed_loop.sp"
+        },
+        {
+          "content_hash": "sha256:75d5544523bac743c9887d8195e8ab2b7f6805b69dba91c96ddce1d7b862de6d",
+          "path": "sim/reference-input-closed-loop/testbench-smoke/derive.py"
+        },
+        {
+          "content_hash": "sha256:91b16dd94e23e5bdd8781c73b503f826faffb021fd8bc6bb9f63d8d2dc10ff98",
+          "path": "sim/reference-input-closed-loop/testbench-smoke/tb.json"
+        }
+      ]
+    },
+    {
       "cold_start": "python3 sim/run_corners.py reference-input-contract",
       "disclosed_in": "sim/CHARACTERIZATION.md",
       "experiment": "reference-input-contract",

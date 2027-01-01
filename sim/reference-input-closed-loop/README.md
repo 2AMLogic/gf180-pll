@@ -28,12 +28,12 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 | `testbench/derive.py` | the reduction: pairing, per-cycle frequency, the first 20-cycle qualifying window, the 100 µs bound, the DN guard, the three tables |
 | `testbench-smoke/` | the 1.5 µs **smoke**: the same deck at one corner, for the fleet path and the cost |
 | `corners/`, `records/`, `netlist-snapshots/` | append-only evidence, as everywhere under `sim/` |
-| `sim/tests/test_reference_input_closed_loop.py` | 52 regression tests off any simulator: 19 vs 20 cycles, interrupted windows, equality at each inclusive limit, a start exactly at 100 µs, wrapping, invalid traces, coverage counts |
+| `sim/tests/test_reference_input_closed_loop.py` | 73 regression tests off any simulator: 19 vs 20 cycles, interrupted windows, equality at each inclusive limit, a start exactly at 100 µs, wrapping, FB at twice REF, a wrong divider ratio, a loop that locks and then leaves, invalid traces, coverage counts |
 
 ## How the criterion is read
 
-Every number is reduced from `wrdata ref_drive_trace.csv v(ref) v(fb)` — the
-two PFD inputs at every internal timestep. `derive.py`:
+Every number is reduced from `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` —
+the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
 
 1. **pairs** each REF rising VDD/2 crossing with the *nearest* FB rising VDD/2
    crossing (a monotone cursor); a pair further apart than half a period is
@@ -43,15 +43,22 @@ two PFD inputs at every internal timestep. `derive.py`:
 2. **differences** consecutive phases into the per-cycle fractional CLK
    frequency error `T / (t_fb,i − t_fb,i−1) − 1` — exact for a divide-by-N
    (N CLK edges between FB edges), so no per-cycle period count (resolution
-   1/N) and no differencing of wrapped `trig`/`targ` delays. The N = 4 premise
-   is checked per point: `clk_per_fb` must read 4;
+   1/N) and no differencing of wrapped `trig`/`targ` delays. The two FB edges
+   must be **consecutive**; with one skipped between them the cycle has no
+   frequency and does not qualify, so FB at 2 × REF is not a lock;
 3. **searches** for the earliest REF edge `j` whose 20 consecutive cycles all
    qualify — every phase sample in the window inside 1 ns **and** every
    cycle's frequency inside 1000 ppm. A missing pair is a non-qualifying
    cycle, never a skip. Lock time is `t_ref,j − t_release` with
-   `t_release` = `t_force + 10·tmax` = 1.8 ns (the clamp fully open;
-   `pll_top` has no enable pin). Row 9 requires it **strictly** below 100 µs;
-4. **grades** with the DN guard on top:
+   `t_release` = `t_force + 10·tmax` = 1.8 ns, the end of the clamp's control
+   ramp (`pll_top` has no enable pin). The switch has no hysteresis and
+   physically opens at the ramp's midpoint, 1.3 ns; windows start only on REF
+   edges (20 ns + k · 40 ns), so no verdict depends on which instant is the
+   origin. Row 9 requires lock time **strictly** below 100 µs;
+4. **checks the divider** over that window: each of its 20 FB periods must hold
+   exactly N = 4 `CLK` rising edges (`div_ok` = 1, `clk_per_fb` = 4). Step 2's
+   frequency is CLK's only if that is so;
+5. **grades** with the DN guard on top:
 
 | `verdict_code` | Verdict | Meaning |
 |---|---|---|
@@ -59,12 +66,14 @@ two PFD inputs at every internal timestep. `derive.py`:
 | 3 | `FAIL` | did not lock inside 100 µs, detector resolved |
 | 2 | `SUSPECT` | did not lock, detector below the floor — attribution withheld |
 | 1 | `REJECTED` | an apparent lock with the detector below the floor |
-| 0 | `ERROR` | invalid trace, stimulus outside the guard, or missing guard data |
+| 0 | `ERROR` | invalid trace, stimulus outside the guard, missing guard data, or an apparent lock without `div_ok` = 1 |
 
 A trace is **invalid** (never a number) when it does not start at 0 or end at
 `tstop`, has a non-numeric or short row, a non-finite value, non-monotone
-time, an internal step above the ceiling, or a hole in the REF edges (the
-source is ideal). A trace that cannot host a full window starting before
+time, an internal step above the ceiling (the only slack is the rounding of
+the two printed timestamps), or a REF edge that is missing or not at
+`tmid + k·T` — first and last included, since the source is ideal. The
+`trace_reason` column of `lock_by_point` says which. A trace that cannot host a full window starting before
 100 µs carries **no** lock verdict in either direction — which is what makes
 the smoke a smoke.
 
@@ -76,6 +85,11 @@ the smoke a smoke.
   460 s wall with three in flight; supersedes the 4-of-6 first attempt
   `records/20270101-223741-6b57f60.md` (one launch refused for fleet
   capacity).
+- **Smoke re-run: owed before the pilot.** That record was taken before the
+  trace carried `v(clk)` and before the divider, settling, REF-placement and
+  strict-ceiling checks existed. A re-run on 2027-01-01 found no fleet
+  capacity for any of its six launches, so no simulator has yet written the
+  trace the grid will use.
 - **Pilot and grid: owed.** Not yet run; neither fits a builder step.
 
 ## Running it — in this order
@@ -83,9 +97,9 @@ the smoke a smoke.
 The cost is stated first because it decides everything else. A locked loop at
 the 100 ps ceiling has measured **~225 s/µs** on the fleet
 (`sim/supply-sensitivity/testbench-dyn`'s 40 µs holds: 8893–9070 s), and the
-cold start is cheaper only while the VCO is slow. Budget **~5 h per point**,
-`--timeout 43200`, and at the layer's 8-instance ceiling the 78-point grid is
-**~2 days of wall clock**. Run from the repository root.
+cold start is cheaper only while the VCO is slow. 225 s/µs × 101 µs is
+**~6.3 h per point** (`--timeout 43200`), and at the layer's 8-instance ceiling
+the 78-point grid is ten rounds of that, **~2.6 days of wall clock**. Run from the repository root.
 
 ```sh
 # 0. the arithmetic, off any simulator
@@ -101,7 +115,8 @@ python3 sim/run_corners.py reference-input-closed-loop/testbench-smoke \
     --backend batch --batch-apply -j 6 --timeout 1800 --batch-wait-for-capacity 600 \
     --subset-reason "the #499 pilot precondition at one corner; not a lock result"
 
-# 3. the six-point pilot (~5 h wall; needs a step budget that spans it)
+# 3. the six-point pilot (~6.3 h wall with the two submissions side by side,
+#    twice that in sequence; needs a step budget that spans it)
 python3 sim/run_corners.py reference-input-closed-loop \
     --backend batch --batch-apply -j 6 --timeout 43200 --batch-wait-for-capacity 600 \
     --corners ff --temps -40 --supply 3.63 --supply-tol 0 --axis op=b6ldt11 \
@@ -115,7 +130,7 @@ python3 sim/run_corners.py reference-input-closed-loop \
 #    ref_drive_trace.csv size per point. A measured electrical miss is a
 #    valid result; an infrastructure or measurement failure is a stop.
 
-# 4. the grid -- 78 jobs, ~2 days at 8 in flight
+# 4. the grid -- 78 jobs, ~2.6 days at 8 in flight
 python3 sim/run_corners.py reference-input-closed-loop \
     --backend batch --batch-apply -j 8 --timeout 43200 --batch-wait-for-capacity 600
 ```
@@ -134,8 +149,9 @@ running the grid locally.
 
 - `lock_by_point` — per point: the verdict, lock time, the first qualifying
   window's mean phase and worst frequency error, the last 20 cycles' mean
-  phase (`phi_late_ns`), its end-to-end drift and frequency error, the late
-  CLK frequency and `clk_per_fb`, `dn_lvl` and `dn_guard`, `Vctrl` at the end
+  phase (`phi_late_ns`), its end-to-end drift and frequency error and whether
+  it is settled (`late_settled`), the late CLK and FB frequencies,
+  `clk_per_fb` and `div_ok`, `dn_lvl` and `dn_guard`, `Vctrl` at the end
   and its extremes, the measured stimulus and the trace statistics. The
   table's verdict is the campaign's: `pass` only when every point is `PASS`,
   `fail` on any `FAIL`/`REJECTED`, `incomplete` on any `SUSPECT`/`ERROR` or a
@@ -147,6 +163,11 @@ running the grid locally.
   `suspect`, `unsettled`, `missing-evidence`). FB is CLK retimed by the
   divider and its output flop, a path whose delay does not depend on how REF
   is driven, so the REF-to-CLK timing change equals this REF-to-FB change.
+  **Settled** is `late_settled` = 1 on *both* points: every one of the last 20
+  REF cycles meets the Lock criterion (1 ns, 1000 ppm, consecutive FB edges,
+  4 CLK edges each) **and** the phase moves no more than **0.1 ns** from the
+  first edge of that window to the last. Row 9 grades the *first* window, so a
+  loop can be `PASS` and have left lock since; that pair reads `unsettled`.
 - `phase_windows` — the per-cycle phase and frequency error of the first
   qualifying window and of the last 20 cycles, per point.
 

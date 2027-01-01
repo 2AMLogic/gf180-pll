@@ -64,9 +64,13 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    own waveforms. Supplies, static pins, bias sources, ring symmetry break,
    clamp release, solver options and the 100 ps ceiling are unchanged. The
    transient runs to 101 µs so every 20-cycle window that could **start**
-   before 100 µs is inside the trace. "Enable-release" is `t_force + 10·tmax`
-   = 1.8 ns, the instant the clamp has fully opened (`pll_top` has no enable
-   pin); lock time is measured from there.
+   before 100 µs is inside the trace. `pll_top` has no enable pin, so
+   "enable-release" is read off the clamp, and two instants are distinguished:
+   the switch has no hysteresis and **physically opens** at the midpoint of its
+   control ramp, 1.3 ns; the **timing origin** is the ramp's end,
+   `t_force + 10·tmax` = 1.8 ns. Lock time is measured from the origin. A
+   window can start only on a REF edge (20 ns + k · 40 ns) and none falls
+   within 0.5 ns of the 100 µs bound, so no verdict depends on the choice.
 
 3. **How row 9 is read**, so that two readers cannot disagree:
    - **Pairing**: each REF rising VDD/2 crossing takes the *nearest* FB rising
@@ -77,8 +81,13 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    - **Frequency**: the fractional CLK frequency error of cycle *i* is
      `T / (t_fb,i − t_fb,i−1) − 1`, exact for a divide-by-N (N CLK edges
      between FB edges). No per-cycle period count (resolution 1/N) and no
-     differencing of wrapped `trig`/`targ` delays. The N = 4 premise is
-     checked per point (`clk_per_fb` must read 4).
+     differencing of wrapped `trig`/`targ` delays. Both premises are enforced
+     on the trace. The two FB edges must be **consecutive**, or the cycle has
+     no frequency and does not qualify: FB at 2 × REF pairs at zero phase and
+     would otherwise read as lock. And every FB period of the qualifying
+     window must hold exactly N = 4 CLK rising edges, counted from the
+     trace's `v(clk)`: an apparent lock where that is missing or untrue is an
+     `ERROR`, never a `PASS`.
    - **Window**: the earliest REF edge *j* whose 20 consecutive cycles all
      qualify — every phase sample inside 1 ns **and** every cycle's frequency
      inside 1000 ppm, both limits inclusive. A missing pair is a
@@ -91,7 +100,9 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
      to acquire below it is `SUSPECT`, a missing guard value is `ERROR`. A
      trace is invalid — never a number — if it does not span the run, has a
      non-numeric or short row, a non-finite value, non-monotone time, an
-     internal step above the ceiling, or a hole in the ideal REF edges. A
+     internal step above the ceiling (allowing only the rounding of the two
+     printed timestamps), or an ideal REF edge missing from, or displaced off,
+     `tmid + k·T` anywhere in the run. A
      trace too short to host a full window starting before 100 µs carries no
      lock verdict in either direction.
 
@@ -102,7 +113,16 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    `drive-miss`, `drive-rejected`, `suspect`, `unsettled`,
    `missing-evidence`). FB is CLK retimed by the divider and its output flop,
    a path whose delay does not depend on how REF is driven, so the REF-to-CLK
-   timing change equals the REF-to-FB change.
+   timing change equals the REF-to-FB change. **Settled** is a condition on
+   *both* points, separate from the verdict, because row 9 grades the first
+   qualifying window and a loop can leave lock after it: every one of the last
+   20 REF cycles meets the Lock criterion as Decision 3 reads it, **and** the
+   phase moves no more than **0.1 ns** from the first edge of that window to
+   the last. 0.1 ns is one internal-timestep ceiling and a tenth of the phase
+   limit; it holds the bias a linear drift puts on the 20-cycle mean to about
+   0.05 ns per point. It is a limit of this reduction, not of the spec, and
+   the per-cycle phases are retained (`phase_windows`) so that a different
+   value can be applied without re-running.
 
 5. **A 1.5 µs smoke precedes every fleet spend**:
    `sim/reference-input-closed-loop/testbench-smoke` runs the same deck at one
@@ -116,9 +136,12 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    `dt_int_max` = 100 ps, `dn_guard` = 2, 15.4k internal steps and a 1.1 MB
    trace per point, 460 s wall with three in flight. It supersedes the 4-of-6
    first attempt (`20270101-223741-6b57f60`), whose fifth launch was refused
-   for fleet capacity (`BATCH_MAX_VCPU=1024` held by other work). The grid and
+   for fleet capacity (`BATCH_MAX_VCPU=1024` held by other work). That record
+   predates Decision 3's divider check and its `v(clk)` trace column, so **the
+   smoke is owed again, on the current manifest, before the pilot**; a re-run
+   on 2027-01-01 found no fleet capacity. The grid and
    the six-point pilot are **owed**, and the pilot requires a step budget that
-   spans its ~5 h. One observation from the smoke, not a result: at 1.5 µs
+   spans its ~6.3 h. One observation from the smoke, not a result: at 1.5 µs
    every drive sits at `Vctrl` ≈ 0.116 V with `UP` asserted 92 % of the time
    while `FB` leads `REF` by 8.6 → 14.1 ns, i.e. the loop is slewing *up*
    with the feedback already ahead of the reference — the low-`Vctrl`
@@ -149,13 +172,16 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
   discharge their closed-loop obligation; until the grid runs, both stay
   exactly as DR-045 left them. Nothing in this record moves a measured number.
 - The cost finding is itself a result: #499's "budget 78 jobs" is right in
-  jobs and ~2 days in wall clock. A builder step cannot run the pilot; the
+  jobs and ~2.6 days in wall clock (225 s/µs × 101 µs = 6.3 h per point, ten
+  rounds at 8 instances). A builder step cannot run the pilot; the
   pilot and grid need a dispatch whose budget spans hours, and the smoke is
   the gate that makes that spend safe.
-- `sim/tests/test_reference_input_closed_loop.py` (52 tests) pins the
+- `sim/tests/test_reference_input_closed_loop.py` (73 tests) pins the
   arithmetic off any simulator, including the cases the issue names: 19 vs 20
   cycles, interrupted windows, equality at each inclusive limit, a start
-  exactly at 100 µs, wrapping, invalid traces, and the 78 / 13 / 65 counts.
+  exactly at 100 µs, wrapping, invalid traces, and the 78 / 13 / 65 counts —
+  and FB at twice REF, a wrong divider ratio, and a loop that locks and then
+  leaves.
 - The three open-loop checks DR-045 retained under #499 (near-pair charge
   convergence, REF-voltage perturbation, the unfloored duty recheck) are not
   touched and remain owed.
