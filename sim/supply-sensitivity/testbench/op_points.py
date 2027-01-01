@@ -28,6 +28,9 @@ grid with ``python3 sim/run_corners.py supply-sensitivity --backend batch``.
 Plan the step/ramp grid with ``python3 sim/run_corners.py
 supply-sensitivity/testbench-dyn --backend batch --subset-reason
 "Replay the predecessor's three step/ramp corners at their nominal starting rail."``.
+The `rlk` hold profile -- the #395/#405 re-lock campaign -- is planned on its own
+with ``--axis prof=rlk``; ``sim/supply-sensitivity/testbench-dyn/README.md``
+carries that command in full, its fleet-job count and why each flag is there.
 
 It reads only committed CSV. No simulator, no PDK, no network.
 
@@ -112,11 +115,29 @@ KVPRE_RETRY_K = 2.4
 #: The step/ramp deck's three corners (run.sh DYN_PICKS and the two settling
 #: escalations of #253/#255), each at the 3.30 V warm start of its cell.
 DYN_CELLS = (("typical", 27), ("ss", -40), ("ff", 125))
+
+#: The step/ramp hold profiles, each spelled exactly as the shell campaign that
+#: introduced it spells it.  `rlk` is `relock_campaign.sh`'s own profile (#395,
+#: DR-011 Decision 4, run by #405): the `xhi` high-plateau WINDOW with the hold
+#: pushed from 41.1 us to 76.8 us, so the post-step phase tail is measured
+#: 71.1 us (7.64 tau) past the end of the step edge instead of 34.4 us
+#: (3.70 tau) -- far enough past `lock` re-assertion that the re-lock time is an
+#: instant the transient reached rather than an extrapolation.  t_rend and tstop
+#: follow t_ramp, preserving that script's 103 mV/us ramp rate and its 8.0 us
+#: post-ramp hold, so the ramp and END-plateau measurements stay comparable.
 PROFILES = {
     "dflt": dict(t_ramp="16.0u", t_rend="22.4u", tstop="30.4u"),
     "xhi": dict(t_ramp="41.1u", t_rend="47.5u", tstop="55.5u"),
     "xend": dict(t_ramp="41.1u", t_rend="47.5u", tstop="84.3e-6"),
+    "rlk": dict(t_ramp="76.8u", t_rend="83.2u", tstop="91.2u"),
 }
+
+#: The high-plateau probe window of every escalated profile (run.sh's
+#: KD_TA_HI_X / KD_TB_HI_X).  `relock_campaign.sh` pins `rlk` to these same
+#: instants deliberately: the profile is then identical to `xhi`/`xend`
+#: everywhere before its own t_ramp, so phi07/phi08/ferr_hi must reproduce their
+#: committed values -- a reproducibility check the campaign gets for free.
+ESCALATED_WINDOW = ("36.9u", "40.1u")
 
 #: How the deck spells the two reference frequencies, as run.sh's KFREF/KFREF2.
 FREF_LITERAL = {FREF: "12.5e6", FREF2: "6.25e6"}
@@ -435,10 +456,15 @@ def profile_params(prof: str) -> dict[str, str]:
     t_ramp_s, t_rend_s, t_stop_s = (_suffix_seconds(prof_params[k]) for k in ("t_ramp", "t_rend", "tstop"))
     if prof == "dflt":
         ta_hi, tb_hi, p11, p12 = 12.8e-6, 14.4e-6, t_rend_s + 1.6e-6, t_stop_s - 1.6e-6
-    elif prof == "xhi":
-        ta_hi, tb_hi, p11, p12 = 36.9e-6, 40.1e-6, t_rend_s + 1.6e-6, t_stop_s - 1.6e-6
+    elif prof in ("xhi", "rlk"):
+        # rlk shares xhi's high-plateau window by construction (ESCALATED_WINDOW)
+        # and takes run.sh's derived post-ramp probes, exactly as
+        # relock_campaign.sh leaves them: it overrides SIM_DYN_TA_HI/_TB_HI but
+        # not SIM_DYN_P11/_P12.
+        ta_hi, tb_hi = (_suffix_seconds(v) for v in ESCALATED_WINDOW)
+        p11, p12 = t_rend_s + 1.6e-6, t_stop_s - 1.6e-6
     else:  # xend: the #255 post-ramp offsets from the escalated profile's own t_rend
-        ta_hi, tb_hi = 36.9e-6, 40.1e-6
+        ta_hi, tb_hi = (_suffix_seconds(v) for v in ESCALATED_WINDOW)
         p11, p12 = t_rend_s + _suffix_seconds(KTA_X), t_rend_s + _suffix_seconds(KTB_X)
     probes = [
         2.4e-6, 4.0e-6,
@@ -479,9 +505,11 @@ def emit_dyn(cal: Calibration) -> dict:
                 "%s / %g C -- one of the three step/ramp corners run.sh names (nominal, the "
                 "slow/cold extreme, the fast/hot extreme), at the 3.30 V rail the profile "
                 "starts from, released at that cell's solved 3.30 V calibration, on all "
-                "three profiles: the default hold, the #253 high-plateau escalation and the "
-                "#255 end-plateau escalation. One block per corner because the band and the "
-                "release are per corner." % (bundle, temp)
+                "four profiles: the default hold, the #253 high-plateau escalation, the "
+                "#255 end-plateau escalation and the #395/#405 re-lock hold. One block per "
+                "corner because the band and the release are per corner. These three cells "
+                "are also exactly the re-lock campaign's scope, so the rlk profile runs at "
+                "no cell the campaign did not decide on before the run." % (bundle, temp)
             ),
             "corners": [bundle],
             "temperatures_c": [temp],
@@ -510,7 +538,14 @@ def emit_dyn(cal: Calibration) -> dict:
                     "t_rend + 31.2 / 34.4 us, hold to t_rend + 36.8 us. The predecessor "
                     "escalated a corner only when the shorter hold missed ACC_FERR; the "
                     "batch port cannot branch, so every corner runs every profile and "
-                    "derive.py selects each corner's best-resolved row by the same rule."
+                    "derive.py selects each corner's best-resolved row by the same rule. "
+                    "rlk -- relock_campaign.sh's re-lock hold (#395 DR-011 Decision 4, run "
+                    "by #405): xhi's high-plateau window with the hold pushed to 76.8 us "
+                    "(71.1 us, 7.64 tau past the end of the step edge), ramp 76.8..83.2 us "
+                    "at the same 103 mV/us, hold to 91.2 us. Its post-ramp window is the "
+                    "default t_rend + 1.6 us .. tstop - 1.6 us, so it measures the POST-STEP "
+                    "re-lock (derive.py's relock_measurement table) and does NOT supersede "
+                    "xend's longer end-plateau reading."
                 ),
                 "points": profiles,
             },
