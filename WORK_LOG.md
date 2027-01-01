@@ -11,6 +11,7 @@ Chronological record of merged pull requests and closed issues. Maintained by th
 
 ### 2026-12-31
 
+- **Issue #680** (closed): sim: complete the 288-point reference-input-contract batch grid after the DR-039 pilot
 - **PR #1205**: sim: record the full reference-input-contract batch grid and DR-045
 
 
