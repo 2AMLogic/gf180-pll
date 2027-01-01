@@ -1227,16 +1227,12 @@ def run_grid(
 
     def _one(index_point):
         index, point = index_point
-        replayed = (replay or {}).get(point.corner_id)
-        if replayed is not None:
-            results[index] = replayed
-            if on_result is not None:
-                on_result(replayed)
-            return replayed
-        result = run_point(
-            tb, pdk, point, workdir, timeout_s=timeout_s, log_dir=log_dir,
-            omp_env=omp_env, backend=backend,
-        )
+        result = (replay or {}).get(point.corner_id)
+        if result is None:
+            result = run_point(
+                tb, pdk, point, workdir, timeout_s=timeout_s, log_dir=log_dir,
+                omp_env=omp_env, backend=backend,
+            )
         results[index] = result
         if on_result is not None:
             on_result(result)
