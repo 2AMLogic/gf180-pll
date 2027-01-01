@@ -197,7 +197,8 @@ class TestOperatingPointTable(unittest.TestCase):
             script = exp / "testbench" / "op_points.py"
             for option, folder, points, legacy in (
                 ("--emit-steady", "testbench", 52, "tb_supply_lock.sp"),
-                ("--emit-dyn", "testbench-dyn", 9, "tb_supply_dyn.sp"),
+                # 3 step/ramp cells x 4 hold profiles (dflt, xhi, xend, rlk)
+                ("--emit-dyn", "testbench-dyn", 12, "tb_supply_dyn.sp"),
             ):
                 with self.subTest(folder=folder):
                     target = exp / folder

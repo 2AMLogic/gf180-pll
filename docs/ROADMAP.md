@@ -122,8 +122,10 @@ This page says what comes next and why. It does not restate status: the machine 
 - **Supply-sensitivity movements under the new pin (#1206)** — two 3.63 V cells cross the
   static-phase bound and the lock flag moves at six cells; no limit is changed. Needs a
   disposition once PR #1207 lands.
-- **Post-supply-step re-lock campaign (#405, #395)** — instrumentation is on `main`; the campaign
-  and DR-011 Decision 4's replacement record are owed.
+- **Post-supply-step re-lock campaign (#405, #395)** — instrumentation is on `main` and the batch
+  profile that lets it run on the fleet is too (`prof=rlk` of
+  `sim/supply-sensitivity/testbench-dyn`, #1265); the attended run and DR-011 Decision 4's
+  replacement record are owed.
 
 ## Later
 
