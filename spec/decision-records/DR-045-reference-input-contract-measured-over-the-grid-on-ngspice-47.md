@@ -11,8 +11,7 @@
   (Decisions 2, 4 and 6: all 288 points were executed and the record reports
   `Overall: ERROR` with 286 completed points), DR-039 (Decision 3's relaxation, re-established for the six pilot delays only
   on a newer executor build; Decisions 4 and 5, advanced by this record).
-  #680 remains open for the unmet 288-point measurement criterion. Each earlier
-  decision record gains a pointer here.
+  Decision 7 records the 2026-12-31 disposition of the two missing delays (#1260).
 
 ## Context
 
@@ -199,9 +198,9 @@ the DC solution picks.
 The circuit, measurement statements, manifest settings and guards are
 unchanged. The live deck and manifest wording now reflect the evidence limits.
 The frozen snapshot retains the original stimulus and its recorded digest.
-The record's counts and `Overall: ERROR` stand. Turning these two points into record evidence means
-changing the deck that way and re-running all 288 points, since a two-point run
-is not a record of this campaign; #680 holds that.
+A superseding measurement record would require a startup-independent trigger
+and a rerun of all 288 points. Decision 7 gives the disposition of the
+existing record.
 
 The earlier local capture retains the first sample of each 1 ns bin, both
 samples bracketing each mid-rail crossing of either signal, and the final
@@ -383,8 +382,51 @@ limit is the GF180 range advantage at 1 MHz, compared with 8 MHz for the CDCE913
 interface comparisons leave the closed-loop question and the contract's
 disposition with #499 and the operator. [Market review and datasheet references](https://github.com/2AMLogic/gf180-pll/pull/1205#issuecomment-7905910708)
 
+### 7. Startup state and the missing crossings
+
+Classify the absent third UP rises as startup behavior of the simulated PFD
+and retain the two missing delays as a coverage miss (#1260). The operator
+accepted the 286/288 record on 2026-12-31. [Ruling on #680](https://github.com/2AMLogic/gf180-pll/issues/680#issuecomment-8262821526)
+
+Grouping the 288 committed batch logs by the initial `UP` voltage relative to
+each point's own mid-rail gives the following counts. `DN` starts low in
+both groups. At the same `fs`/125 °C/3.30 V corner, the ideal pulse is a
+low-start control. Its third REF rise at 100.1 ns gives a measured
+`d_ref` of 382.126 ps. [Ideal log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wideal_p0.log) · [Levels log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wlevel_p0.log) · [Combined-limit log](../../sim/reference-input-contract/corners/20261221-053627-de47ed5/fs_125c_3.30v_wworst_p0.log)
+
+| Initial UP | Batch points | With `d_ref` | With `width_up` |
+|---|---:|---:|---:|
+| Low | 286 | 286 | 286 |
+| High | 2 | 0 | 0 |
+
+For both high-start points, UP is already asserted when the first REF
+edge arrives. The first FB edge sets DN and the shared reset clears the
+latches. In the local traces UP first **falls** through mid-rail at 22.32 ns. It rises on
+each of the next two cycles. The third REF edge therefore has a response
+even though the 140 ns transient contains only two UP rises. Timing that
+response gives +388.3 ps for `wlevel` and +4.5 ps for `wworst`. The
+low-start diagnostic at the same two points times the third UP rise and
+agrees within 2 fs. [Startup traces](../../sim/reference-input-contract/diagnostics/20261221-fs-startup.csv) · [Low-start comparison](../../sim/reference-input-contract/diagnostics/20261225-fs-ic-pinned.csv)
+
+For the Reference input row, a rising REF edge can arrive while UP is
+already high, so a fresh UP transition on the first edge cannot be assumed.
+The batch record supports the levels and combined-limit delay shifts at
+44 of 45 corners. It reports `Overall: ERROR` and six failed coverage
+checks. Closed-loop acquisition and phase under these drives still require
+the separate measurements in #499.
+
+Replay the log counts and the diagnostic crossings from the repository root.
+
+```sh
+python3 -m unittest spec/tests/test_dr045_evidence.py -k startup
+```
+
 ## Alternatives considered
 
+- **Extend the transient while retaining `rise=3`.** For a latch that
+  starts high and then pulses once per cycle, the third UP rise belongs to
+  the fourth REF edge. Pairing it with the third REF edge would add a 40 ns
+  period to the reported delay.
 - **Wait for a single-attempt run before landing anything.** Rejected: the
   harness re-admits completed points through the same parser and qualification
   gate, discloses each one on the record, and the alternative is re-paying for
@@ -407,8 +449,7 @@ disposition with #499 and the operator. [Market review and datasheet references]
   unchanged.
 - `sim/lib/check-ref-drive-claims.sh` names this record in its `REARGUED`
   table for `reference-input-contract` (rule 5).
-- #680 retains its 288-point measurement acceptance criterion (286 completed,
-  six coverage checks failed) pending operator disposition. #499 owns the
+- The operator accepted the incomplete grid under #680. #499 owns the
   closed-loop contract decision, and #549 owns the separate overlap question.
 - Bad consequence, stated plainly: the Levels line is measured at 44 of 45 corners and **unmeasured in the record at one** (`fs_125c_3.30v`), because the third UP rise required by the `rise=3` measure is absent (measured only as a local diagnostic); the store manifests are lost; the missing measurements give the record its `Overall: ERROR` verdict. Six minimum-coverage checks fail, seven measured delays fail the `d_ref ≥ 0` guard, and three of six zero-offset charge-secant checks are recorded as failing at an unestablished charge resolution. The contract remains open. The minting host reported the 2026-12-07 ngspice-47 build for all grid jobs (Decision 4). Of 31 replayed points, 15 were collected before the pilot passed. The campaign bounds the *shift of the sampling instant* in open loop at 25 MHz.
 - The campaign adds a new [run record](../../sim/reference-input-contract/records/20261221-053627-de47ed5.md)

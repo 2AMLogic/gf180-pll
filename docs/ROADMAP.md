@@ -95,13 +95,13 @@ This page says what comes next and why. It does not restate status: the machine 
    with its verdict movements filed as #1206) and the 270-point `lock-time` grid. *Done when*
    every cited record has a successor record naming what it supersedes, with an old-versus-new
    delta table.
-3. **Reference input contract (#680, then #499).** The full 288-point batch grid ran: 286
-   points measured, 44 of 45 corners inside both shift bounds (seven of those fail the `d_ref ≥ 0` guard) (PR #1205, open as of `82990262`, with
-   a draft DR-045). As recorded on #680 on 2026-12-21, two of its criteria are unmet as run:
-   all 288 points measured (two points lack a delay measurement), and the six-point pilot
-   ahead of the grid (18 grid jobs were launched before the pilot, and 15 of those points were
-   reused in the record). *Done when* the record lands and the operator has disposed of both
-   the 286/288 measurement result and the pilot ordering. #499 may proceed only after both.
+3. **Reference input contract (#499).** PR #1205 merged as `8d0b3690` with 286 of 288
+   delays measured. Of the 44 corners that pass the shift reduction, seven miss the
+   `d_ref ≥ 0` guard. The operator accepted the two missing delays as a disclosed miss
+   and closed #680 on 2026-12-31. The first grid submission launched 18 jobs before the
+   pilot and 15 of those points were reused. The ruling calls for the pilot first on future
+   runs. DR-045 Decision 7 explains the startup behavior at the two missing points (#1260).
+   #499 owns the closed-loop lock and phase decision under legal reference drives.
 4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
