@@ -144,22 +144,24 @@ def reduce_trace(path: Path, vth: float, half_period: float, tstop: float) -> di
         return None
     # phase_trace.awk's pairing: each REF crossing takes the nearest FB crossing,
     # found with a monotone cursor; |phi| >= half a period is dropped.
-    phase: list[tuple] = []
+    # `cycles` keeps that dropped REF edge, with no phase, so a reader that needs
+    # CONSECUTIVE reference cycles can see the hole; `phase` is the paired rows.
+    cycles: list[tuple] = []
     j = 0
     for i, tr in enumerate(ref_t):
         while j + 1 < len(fb_t) and (fb_t[j + 1] - tr) ** 2 < (fb_t[j] - tr) ** 2:
             j += 1
-        if not fb_t:
-            break
-        delta = fb_t[j] - tr
-        if -half_period < delta < half_period:
-            phase.append((tr, delta * 1e9, ref_lock[i], ref_vctrl[i], ref_vdd[i]))
+        paired = bool(fb_t) and -half_period < fb_t[j] - tr < half_period
+        cycles.append((tr, (fb_t[j] - tr) * 1e9 if paired else None,
+                       ref_lock[i], ref_vctrl[i], ref_vdd[i]))
+    phase = [row for row in cycles if row[1] is not None]
     late = [row for row in decimated if row[0] >= tstop - LATE_S]
     late_phi = [row[1] for row in phase if row[0] >= tstop - LATE_S]
     if not late or not late_phi:
         return None
     return {
         "decimated": decimated,
+        "cycles": cycles,
         "phase": phase,
         "lock_last_avg": sum(r[2] for r in late) / len(late),
         "phi_last_ns": sum(late_phi) / len(late_phi),
@@ -229,6 +231,29 @@ def _points(points):
     return sorted(points, key=lambda p: (p.corner, p.temp_c, PROF_RANK[p.axes["prof"]]))
 
 
+#: How `supply_dynamic` describes its profiles and which row criterion 3 reads.
+#: A run with no `rlk` point keeps the wording it had before that profile
+#: existed, so its serialized table is byte-identical to one written then.
+_PROFILE_TEXT = (
+    "prof is dflt (hold to 30.4 us), xhi (the #253 high-plateau escalation, 55.5 us) or "
+    "xend (the #255 end-plateau escalation, 84.3 us). row_verdict grades that row's "
+    "ferr_lo, ferr_hi and ferr_end against ACC_FERR = 1e-3; best_row marks each corner's longest "
+    "hold, at which criterion3_verdict is read -- run.sh's own rule, applied after the "
+    "fact because a manifest cannot branch. "
+)
+_PROFILE_TEXT_RLK = (
+    "prof is dflt (hold to 30.4 us), xhi (the #253 high-plateau escalation, 55.5 us), "
+    "xend (the #255 end-plateau escalation, 84.3 us) or rlk (the #395/#405 re-lock "
+    "hold, 91.2 us, measured in the relock_measurement table beside this one). "
+    "row_verdict grades that row's ferr_lo, ferr_hi and ferr_end against "
+    "ACC_FERR = 1e-3; best_row marks the strongest criterion-3 row each corner ran, "
+    "at which criterion3_verdict is read -- run.sh's own rule, applied after the fact "
+    "because a manifest cannot branch. rlk outranks xhi (same plateau instants, "
+    "longer high-plateau hold) and xend still outranks both (same instants again, "
+    "post-ramp window pushed out), so a record that ran xend reads criterion 3 there. "
+)
+
+
 def supply_dynamic_table(run) -> DerivedTable:
     rows: list[dict] = []
     best: dict[tuple, dict] = {}
@@ -251,6 +276,7 @@ def supply_dynamic_table(run) -> DerivedTable:
     missing = [r["point"].corner_id for r in rows if r["trace"] is None]
     not_locked = sum(row["verdict"] in UNSETTLED_VERDICTS.values() for row in best.values())
     missing_residuals = [r["point"].corner_id for r in rows if r["verdict"] == "incomplete-measurements"]
+    has_rlk = any(row["prof"] == RELOCK_PROF for row in rows)
     out = []
     for row in rows:
         m, p, trace = row["m"], row["p"], row["trace"] or {}
@@ -281,15 +307,7 @@ def supply_dynamic_table(run) -> DerivedTable:
             "the supply step/ramp, one row per (corner, profile): the twelve snapped REF->FB "
             "phase probes, the residual frequency error, output frequency, control voltage, "
             "LOCK flag and per-domain current on each plateau, and the two disturbance windows. "
-            "prof is dflt (hold to 30.4 us), xhi (the #253 high-plateau escalation, 55.5 us), "
-            "xend (the #255 end-plateau escalation, 84.3 us) or rlk (the #395/#405 re-lock "
-            "hold, 91.2 us, measured in the relock_measurement table beside this one). "
-            "row_verdict grades that row's ferr_lo, ferr_hi and ferr_end against "
-            "ACC_FERR = 1e-3; best_row marks the strongest criterion-3 row each corner ran, "
-            "at which criterion3_verdict is read -- run.sh's own rule, applied after the fact "
-            "because a manifest cannot branch. rlk outranks xhi (same plateau instants, "
-            "longer high-plateau hold) and xend still outranks both (same instants again, "
-            "post-ramp window pushed out), so a record that ran xend reads criterion 3 there. "
+            + (_PROFILE_TEXT_RLK if has_rlk else _PROFILE_TEXT) +
             "flag_hi_asserted is lock_hi >= 0.90 of the "
             "high rail at this row, or unknown when lock_hi is unmeasured. lock_last_avg / "
             "phi_last_ns are the flag and the mean phase "
@@ -371,15 +389,19 @@ def sequence_tables(run) -> list[DerivedTable]:
 # hold was pushed past `lock` re-assertion (the `rlk` profile) and reports, for
 # each corner, WHEN the phase got back inside each of three different
 # thresholds and STAYED there, plus a measured decay law.  Everything below is
-# that script, function for function, over the same trace -- the one this
-# module already extracts from `supply_transient_full.csv` for every profile.
+# that script's analysis over the same trace -- the one this module already
+# extracts from `supply_transient_full.csv` for every profile -- with one
+# deliberate difference.  The script reads a CSV that holds only the PAIRED
+# reference cycles, so a reference cycle with no feedback edge is invisible to
+# it and the rows on either side look adjacent.  Here every REF edge is a row,
+# and one without a phase VIOLATES each phase threshold: an interval cannot be
+# continuous lock across a feedback cycle that is missing.
 #
 # Why it is a separate table from `supply_dynamic`: the `rlk` profile's
 # post-ramp window is the DEFAULT t_rend + 1.6 us .. tstop - 1.6 us, not
 # `xend`'s escalated one, so it answers the re-lock question and does not
 # supersede `xend`'s end-plateau reading.  Keeping the re-lock columns out of
-# `supply_dynamic` also keeps every already-committed record's reduction
-# byte-identical.
+# `supply_dynamic` also keeps that table byte-identical for a run without `rlk`.
 #
 # THREE re-lock times, because conflating them is how a settling result turns
 # into a spec claim it cannot support:
@@ -392,7 +414,9 @@ def sequence_tables(run) -> list[DerivedTable]:
 #                        |df_out/f_target| <= ACC_FERR, reported at the START
 #                        of the window, which is how spec/pll.md defines it.
 # and one that is not a threshold question:
-#   t_lockflag_us        when v(lock) itself comes up and stays up.
+#   t_lockflag_us        when v(lock) itself comes up and stays up, sampled at
+#                        every REF edge whether or not a feedback edge pairs
+#                        with it.
 #
 # Every one means "...and STAYS satisfied to the end of the hold", scanned
 # BACKWARD from the hold's end: a forward scan would report the first momentary
@@ -437,19 +461,30 @@ LD_WINDOW_JOIN = "ld_window"
 STEADY_CTRL_JOIN = "steady_ctrl"
 
 
-def _stays_within(times: list[float], values: list[float], limit: float,
+def _covers_hold(times: list[float], edge_end: float, hold_end: float, tref: float) -> bool:
+    """Whether every REF edge the hold should contain is there, first to last.
+
+    The reference is an ideal source, so a hole in it is a defect of the trace
+    and not a loop result: no re-lock time may be read across one.
+    """
+    marks = [edge_end, *times, hold_end]
+    return all(b - a <= 1.01 * tref for a, b in zip(marks, marks[1:]))
+
+
+def _stays_within(times: list[float], values: list, limit: float,
                   edge_end: float, lower: bool = False) -> float | None:
     """Seconds after ``edge_end`` from which ``values`` stays within ``limit``.
 
-    ``relock_measurement.sh``'s backward scan verbatim: the answer is the sample
-    AFTER the last one that violates the threshold, ``None`` (reported
-    ``>hold``) when the violation is the hold's last sample, and the hold's
-    first sample when nothing violates it at all.  ``lower`` grades
-    ``value >= limit`` (the LOCK flag) instead of ``|value| <= limit``.
+    ``relock_measurement.sh``'s backward scan: the answer is the sample AFTER
+    the last one that violates the threshold, ``None`` (reported ``>hold``) when
+    the violation is the hold's last sample, and the hold's first sample when
+    nothing violates it at all.  A missing value (an unpaired reference cycle)
+    is a violation.  ``lower`` grades ``value >= limit`` (the LOCK flag) instead
+    of ``|value| <= limit``.
     """
     for index in range(len(values) - 1, -1, -1):
-        bad = values[index] < limit if lower else abs(values[index]) > limit
-        if bad:
+        value = values[index]
+        if value is None or (value < limit if lower else abs(value) > limit):
             return times[index + 1] - edge_end if index < len(values) - 1 else None
     return times[0] - edge_end
 
@@ -460,7 +495,7 @@ def _fractional_frequency_error(times: list[float], phi_ns: list[float]) -> list
     ``f_out = N * f_fb``, so the fractional error of ``f_out`` equals that of
     ``f_fb``, which is ``-d(phi)/dt``.  The window is 20 reference cycles wide
     -- the same hold the ratified criterion names -- so the two parts of that
-    criterion are evaluated over the same span.
+    criterion are evaluated over the same span.  The cycles must be consecutive.
     """
     n = len(times)
     out = []
@@ -471,32 +506,53 @@ def _fractional_frequency_error(times: list[float], phi_ns: list[float]) -> list
     return out
 
 
+def _lock_criterion(hold: list[tuple], edge_end: float) -> float | None:
+    """The ratified Lock criterion in full, in seconds after ``edge_end``.
+
+    Only the unbroken run of paired cycles that ends on the hold's LAST REF edge
+    can qualify.  The answer is the first cycle of that run from which phase and
+    frequency both hold to its end, for at least ``LOCK_CYCLES`` cycles.
+    """
+    tail: list[tuple] = []
+    for row in reversed(hold):
+        if row[1] is None:
+            break
+        tail.append(row)
+    if len(tail) < LOCK_CYCLES:
+        return None
+    tail.reverse()
+    times, phi_ns = [row[0] for row in tail], [row[1] for row in tail]
+    ferr = _fractional_frequency_error(times, phi_ns)
+    start = len(tail)
+    while start and abs(phi_ns[start - 1]) <= _c.ACC_PHI_S * 1e9 and abs(ferr[start - 1]) <= _c.ACC_FERR:
+        start -= 1
+    return times[start] - edge_end if len(tail) - start >= LOCK_CYCLES else None
+
+
 def _decay_fit(times: list[float], error_ns: list[float], edge_end: float) -> tuple:
-    """Log-linear fit of ``|phi - phi_settled|`` over the stated tau window."""
-    sx = sy = sxx = sxy = syy = 0.0
-    count = 0
+    """Log-linear fit of ``|phi - phi_settled|`` over the stated tau window.
+
+    Returns ``(tau_us, r2, n)``.  The sums are taken about the means: a window
+    whose log-amplitude does not vary beyond rounding has no slope and no
+    correlation to report, and both come back ``None``.
+    """
+    points = []
     for t, err in zip(times, error_ns):
         micro = (t - edge_end) * 1e6
-        if micro < FIT_TAU_LO * TAU_LOOP_US or micro > FIT_TAU_HI * TAU_LOOP_US:
-            continue
-        if abs(err) < E_FLOOR_NS:
-            continue
-        y = log(abs(err))
-        sx += micro
-        sy += y
-        sxx += micro * micro
-        sxy += micro * y
-        syy += y * y
-        count += 1
+        if FIT_TAU_LO * TAU_LOOP_US <= micro <= FIT_TAU_HI * TAU_LOOP_US and abs(err) >= E_FLOOR_NS:
+            points.append((micro, log(abs(err))))
+    count = len(points)
     if count < FIT_MIN_N:
         return None, None, count
-    den = count * sxx - sx * sx
-    num = count * sxy - sx * sy
-    if den == 0 or num == 0:
+    mean_x = sum(x for x, _ in points) / count
+    mean_y = sum(y for _, y in points) / count
+    sxx = sum((x - mean_x) ** 2 for x, _ in points)
+    sxy = sum((x - mean_x) * (y - mean_y) for x, y in points)
+    syy = sum((y - mean_y) ** 2 for _, y in points)
+    if sxx == 0 or syy <= count * (1e-12 * max(1.0, abs(mean_y))) ** 2:
         return None, None, count
-    slope = num / den
-    r2 = (num * num) / (den * (count * syy - sy * sy))
-    return (-1.0 / slope if slope < 0 else None), r2, count
+    slope = sxy / sxx
+    return (-1.0 / slope if slope < 0 else None), sxy * sxy / (sxx * syy), count
 
 
 def _sign_changes(error_ns: list[float]) -> int:
@@ -536,60 +592,53 @@ def _decay_rows(times: list[float], error_ns: list[float], edge_end: float) -> l
     return rows
 
 
-def relock_measures(phase, *, t_step: float, edge_end: float, hold_end: float,
-                    v_hi: float, ld_assert_ns: float) -> dict | None:
+def relock_measures(cycles, *, t_step: float, edge_end: float, hold_end: float,
+                    tref: float, v_hi: float, ld_assert_ns: float) -> dict | None:
     """``relock_measurement.sh``'s whole reduction over one phase trace.
 
-    ``phase`` is ``reduce_trace``'s per-REFERENCE-cycle sequence, whole-profile:
-    ``(t_ref_s, phi_ns, lock_v, vctrl_v, vdd_v)``.  The measurement window is
+    ``cycles`` is ``reduce_trace``'s per-REFERENCE-cycle sequence, whole-profile:
+    ``(t_ref_s, phi_ns, lock_v, vctrl_v, vdd_v)``, with ``phi_ns`` ``None`` where
+    no feedback edge pairs with that reference edge.  The measurement window is
     the post-step hold, ``edge_end <= t_ref < hold_end`` (``hold_end`` is the
     profile's ``t_ramp``, where the rail starts moving again).  Returns ``None``
-    when that window holds too few cycles to be a measurement.
+    when that window is missing reference edges, or holds too few paired cycles
+    to be a measurement.
     """
-    pre = [(row[0], row[1]) for row in phase if row[0] < edge_end]
-    hold = [row for row in phase if edge_end <= row[0] < hold_end]
-    if len(hold) < MIN_HOLD_CYCLES:
+    pre = [(row[0], row[1]) for row in cycles if row[0] < edge_end and row[1] is not None]
+    hold = [row for row in cycles if edge_end <= row[0] < hold_end]
+    ref_times = [row[0] for row in hold]
+    paired = [row for row in hold if row[1] is not None]
+    if len(paired) < MIN_HOLD_CYCLES or not _covers_hold(ref_times, edge_end, hold_end, tref):
         return None
-    times = [row[0] for row in hold]
-    phi_ns = [row[1] for row in hold]
-    lock_v = [row[2] for row in hold]
+    times = [row[0] for row in paired]
+    phi_ns = [row[1] for row in paired]
+    ref_phi = [row[1] for row in hold]
 
     # The undisturbed static phase this corner was sitting at before the step.
     settled_pre = [phi for t, phi in reversed(pre) if t < t_step][:SETTLED_CYCLES]
     phi_pre = sum(settled_pre) / len(settled_pre) if settled_pre else 0.0
 
     # The excursion peak, and the MEASURED asymptote -- not solved for, not
-    # assumed: the mean phase over the hold's last SETTLED_CYCLES cycles.
+    # assumed: the mean phase over the hold's last SETTLED_CYCLES paired cycles.
     peak_index = max(range(len(phi_ns)), key=lambda i: abs(phi_ns[i]))
     phi_settled = sum(phi_ns[-SETTLED_CYCLES:]) / SETTLED_CYCLES
     error_ns = [phi - phi_settled for phi in phi_ns]
-    ferr = _fractional_frequency_error(times, phi_ns)
-
-    # The ratified criterion in full: the first cycle from which BOTH parts hold
-    # continuously to the hold's end, for at least LOCK_CYCLES cycles.
-    start = None
-    for index in range(len(hold) - 1, -1, -1):
-        if abs(phi_ns[index]) > _c.ACC_PHI_S * 1e9 or abs(ferr[index]) > _c.ACC_FERR:
-            break
-        start = index
-    lockcrit = (times[start] - edge_end
-                if start is not None and (len(hold) - start) >= LOCK_CYCLES else None)
-
     tau_meas, fit_r2, fit_n = _decay_fit(times, error_ns, edge_end)
     return {
-        "n_cycles": len(hold),
-        "hold_us": (times[-1] - edge_end) * 1e6,
-        "hold_tau": (times[-1] - edge_end) * 1e6 / TAU_LOOP_US,
+        "n_cycles": len(paired),
+        "n_unpaired": len(hold) - len(paired),
+        "hold_us": (ref_times[-1] - edge_end) * 1e6,
+        "hold_tau": (ref_times[-1] - edge_end) * 1e6 / TAU_LOOP_US,
         "phi_pre_ns": phi_pre,
         "phi_peak_ns": phi_ns[peak_index],
         "t_phipeak_us": (times[peak_index] - edge_end) * 1e6,
         "phi_settled_ns": phi_settled,
         "ld_assert_ns": ld_assert_ns,
-        "t_relock_assert_s": _stays_within(times, phi_ns, ld_assert_ns, edge_end),
-        "t_relock_1ns_s": _stays_within(times, phi_ns, _c.ACC_PHI_S * 1e9, edge_end),
-        "t_lockcrit_s": lockcrit,
-        "t_lockflag_s": _stays_within(times, lock_v, _c.ACC_LOCK_FRAC * v_hi, edge_end,
-                                      lower=True),
+        "t_relock_assert_s": _stays_within(ref_times, ref_phi, ld_assert_ns, edge_end),
+        "t_relock_1ns_s": _stays_within(ref_times, ref_phi, _c.ACC_PHI_S * 1e9, edge_end),
+        "t_lockcrit_s": _lock_criterion(hold, edge_end),
+        "t_lockflag_s": _stays_within(ref_times, [row[2] for row in hold],
+                                      _c.ACC_LOCK_FRAC * v_hi, edge_end, lower=True),
         "tau_loop_us": TAU_LOOP_US,
         "tau_meas_us": tau_meas,
         "tau_ratio": tau_meas / TAU_LOOP_US if tau_meas else None,
@@ -614,6 +663,9 @@ def _relock_inputs(run, point) -> tuple:
     undisturbed steady state at the SAME high rail is the control condition --
     where it does not assert, the corner is structural (spec row 16 / #393) and
     no amount of settling time changes its flag.
+
+    The assert edge is ``None`` unless it is a phase error the trace could
+    actually show: positive, and under half a reference period.
     """
     edge = _join_row(run, LD_WINDOW_JOIN,
                      lambda row: row.get("process") == point.corner
@@ -624,7 +676,9 @@ def _relock_inputs(run, point) -> tuple:
                        and _num(row.get("temp_c")) == point.temp_c
                        and _num(row.get("vdd_v")) == v_hi)
     assert_ns = _num(edge.get("asserted_up_to_s")) if edge else None
-    assert_ns = assert_ns * 1e9 if assert_ns is not None else None
+    if assert_ns is not None:
+        in_range = 0.0 < assert_ns < 0.5 / float(point.params["fref"])
+        assert_ns = assert_ns * 1e9 if in_range else None
     level = _num(steady.get("lock_lvl_v")) if steady else None
     if level is None:
         steady_ok = "unknown"
@@ -634,10 +688,12 @@ def _relock_inputs(run, point) -> tuple:
 
 
 def _num(text) -> float | None:
+    """A FINITE number, or ``None``: a ``nan`` cell is missing evidence."""
     try:
-        return float(text)
+        value = float(text)
     except (TypeError, ValueError):
         return None
+    return value if isfinite(value) else None
 
 
 def _hold(value, pattern: str = "%.4g") -> str:
@@ -651,7 +707,7 @@ def _na(value, pattern: str = "%.4f") -> str:
 
 RELOCK_COLUMNS = (
     "corner_id", "bundle", "temp_c", "prof", "t_edge_end_s", "t_hold_end_s",
-    "hold_us_from_edge", "hold_tau", "n_cycles", "phi_pre_ns", "phi_peak_ns",
+    "hold_us_from_edge", "hold_tau", "n_cycles", "n_unpaired", "phi_pre_ns", "phi_peak_ns",
     "t_phipeak_us", "phi_settled_ns", "ld_assert_ns", "steady_lock_ok",
     "t_relock_assert_us", "t_relock_1ns_us", "t_lockcrit_us", "t_lockflag_us",
     "tau_loop_us", "tau_meas_us", "tau_ratio", "fit_r2", "fit_n", "e_sign_changes",
@@ -661,13 +717,15 @@ DECAY_COLUMNS = ("corner_id", "bundle", "temp_c", "k", "t_start_us", "t_end_us",
                  "e_start_ns", "e_end_ns", "shrink", "k_singlepole")
 
 
-def _nearest_phi(phase, instant: float) -> float | None:
-    """The trace sample nearest a ``.measure`` TRIG instant -- the free
-    SELF-CHECK on the extraction: the deck's own phi07/phi08 sit at instants the
-    trace also covers, so the two must agree."""
-    if not phase:
-        return None
-    return min(phase, key=lambda row: abs(row[0] - instant))[1]
+def _triggered_phi(cycles, delay: float) -> float | None:
+    """The trace's phase at the cycle a ``.measure ... rise=1 td=delay`` reads.
+
+    That is the first REF rise AFTER the delay, not the nearest one: the probes
+    sit on a reference half-period, so the edge before is about as close.  The
+    free SELF-CHECK on the extraction -- the deck's own phi07/phi08 read the same
+    two cycles, so the two must agree.
+    """
+    return next((row[1] for row in cycles if row[0] >= delay), None)
 
 
 def relock_tables(run) -> list[DerivedTable]:
@@ -675,6 +733,7 @@ def relock_tables(run) -> list[DerivedTable]:
     rows: list[tuple] = []
     decay: list[tuple] = []
     incomplete: list[str] = []
+    no_control: list[str] = []
     planned = [p for p in (*run.points, *run.failed_points)
                if p.axes.get("prof") == RELOCK_PROF]
     failed = {p.corner_id for p in run.failed_points}
@@ -686,19 +745,22 @@ def relock_tables(run) -> list[DerivedTable]:
         measures = None
         if trace is not None and assert_ns is not None:
             measures = relock_measures(
-                trace["phase"], t_step=seconds(p["t_step"]),
+                trace["cycles"], t_step=seconds(p["t_step"]),
                 edge_end=seconds(p["t_step"]) + seconds(p["t_edge"]),
-                hold_end=seconds(p["t_ramp"]), v_hi=v_hi, ld_assert_ns=assert_ns)
+                hold_end=seconds(p["t_ramp"]), tref=1.0 / float(p["fref"]),
+                v_hi=v_hi, ld_assert_ns=assert_ns)
         if measures is None:
             incomplete.append(point.corner_id)
             continue
+        if steady_ok == "unknown":
+            no_control.append(point.corner_id)
         m = point.measurements
         rows.append((
             point.corner_id, point.corner, "%g" % point.temp_c, point.axes["prof"],
             "%.6g" % (seconds(p["t_step"]) + seconds(p["t_edge"])),
             "%.6g" % seconds(p["t_ramp"]),
             "%.4f" % measures["hold_us"], "%.4f" % measures["hold_tau"],
-            measures["n_cycles"],
+            measures["n_cycles"], measures["n_unpaired"],
             "%.4f" % measures["phi_pre_ns"], "%.4f" % measures["phi_peak_ns"],
             "%.4f" % measures["t_phipeak_us"], "%.4f" % measures["phi_settled_ns"],
             "%.4g" % assert_ns, steady_ok,
@@ -708,9 +770,9 @@ def relock_tables(run) -> list[DerivedTable]:
             _na(measures["tau_ratio"]), _na(measures["fit_r2"]),
             measures["fit_n"], measures["e_sign_changes"],
             _f(m.get("phi07") * 1e9 if m.get("phi07") is not None else None, "%.4f"),
-            _f(_nearest_phi(trace["phase"], float(p["p7"])), "%.4f"),
+            _f(_triggered_phi(trace["cycles"], float(p["p7"])), "%.4f"),
             _f(m.get("phi08") * 1e9 if m.get("phi08") is not None else None, "%.4f"),
-            _f(_nearest_phi(trace["phase"], float(p["p8"])), "%.4f"),
+            _f(_triggered_phi(trace["cycles"], float(p["p8"])), "%.4f"),
         ))
         for k, start_us, end_us, e_start, e_end, shrink in measures["decay"]:
             decay.append((point.corner_id, point.corner, "%g" % point.temp_c, k,
@@ -718,10 +780,9 @@ def relock_tables(run) -> list[DerivedTable]:
                           "%.4f" % e_start, "%.4f" % e_end,
                           _na(shrink),
                           "%.6f" % exp(-1.0)))
-    if incomplete:
-        note = (f"no re-lock measurement for {', '.join(incomplete)}",)
-    elif planned:
-        note = ()
+    if planned:
+        note = ((f"no re-lock measurement for {', '.join(incomplete)}",) if incomplete else ()) + (
+            (f"no steady-state LOCK control for {', '.join(no_control)}",) if no_control else ())
     else:
         note = ("no point on the rlk profile in this run: the re-lock measurement is "
                 "empty by construction, not missing",)
@@ -736,28 +797,31 @@ def relock_tables(run) -> list[DerivedTable]:
                 "the hold', scanned backward from the hold's end so a momentary excursion "
                 "during a ringing tail cannot be reported as the answer. '>hold' means the "
                 "threshold was still not satisfied at the hold's end: a LOWER BOUND, not a "
-                "number. t_relock_assert_us grades |phi| against ld_assert_ns, this corner's "
+                "number. n_unpaired counts the hold's reference cycles with no feedback edge "
+                "within half a period; each one violates every phase threshold, so no phase "
+                "time is read across it. t_relock_assert_us grades |phi| against ld_assert_ns, this corner's "
                 "own detector assert edge (join ld_window); t_relock_1ns_us against the "
                 "ratified Lock criterion's phase bound; t_lockcrit_us against that criterion "
                 f"in full (|phi| and |df_out/f_target| together, {LOCK_CYCLES} consecutive "
                 "reference cycles, reported at the START of the window); t_lockflag_us is "
-                "when v(lock) itself comes up and stays up. steady_lock_ok is whether this "
+                "when v(lock) itself comes up and stays up, sampled at every reference edge. steady_lock_ok is whether this "
                 "corner's UNDISTURBED steady state at the same high rail asserts LOCK (join "
                 "steady_ctrl) -- 'no' means structural (spec row 16 / #393), and no amount of "
                 "settling time changes its flag. phi_settled_ns is the MEASURED asymptote, "
-                f"the mean phase over the hold's last {SETTLED_CYCLES} cycles. tau_meas_us / "
+                f"the mean phase over the hold's last {SETTLED_CYCLES} paired cycles. tau_meas_us / "
                 f"fit_r2 are a log-linear fit of |phi - phi_settled| over {FIT_TAU_LO:g} tau "
                 f".. {FIT_TAU_HI:g} tau after the edge, excluding |e| < {E_FLOOR_NS} ns (the "
                 "interpolation floor): tau_ratio > 1 is SLOWER than the loop's own dominant "
                 "pole, and a low fit_r2 means the tail is not one exponential at all whatever "
-                "tau_meas says. e_sign_changes is model-free -- a first-order decay crosses "
+                "tau_meas says; both are n/a where the window has no slope to fit. e_sign_changes is model-free -- a first-order decay crosses "
                 "its asymptote 0 times, an under-damped second-order response rings through. "
                 "phi0{7,8}_meas_ns vs phi0{7,8}_trace_ns is the free self-check on the trace "
-                "extraction: the deck's own .measure at two instants the trace also covers."
+                "extraction: the deck's own .measure against the trace at the same cycle, the "
+                "first reference rise after each probe delay."
             ),
             columns=RELOCK_COLUMNS,
             rows=tuple(rows),
-            verdict="incomplete" if incomplete else None,
+            verdict="incomplete" if incomplete or no_control else None,
             notes=note,
         ),
         DerivedTable(

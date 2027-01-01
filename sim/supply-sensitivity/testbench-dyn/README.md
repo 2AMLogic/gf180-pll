@@ -37,9 +37,10 @@ script's own header is the decision record for every value in it:
   8.0 µs post-ramp hold, so the ramp and END-plateau measurements stay valid
   and comparable rather than being truncated.
 - **p7/p8 are pinned to `xhi`/`xend`'s own instants** (36.9 / 40.1 µs). The
-  profile is therefore identical to those runs everywhere before its `t_ramp`,
-  so `phi07`/`phi08`/`ferr_hi` must reproduce their committed values — a
-  reproducibility check the campaign gets for free.
+  profile is therefore identical to those profiles everywhere before its
+  `t_ramp`, so `phi07`/`phi08`/`ferr_hi` must reproduce an `xhi`/`xend` row
+  **released from the same warm start, netlist and PDK** — see
+  [Which `xhi` row to compare with](#which-xhi-row-to-compare-with).
 - **Excursion, corners and configuration are unchanged**: 3.30 → 3.63 V with a
   100 ns edge, `f_ref` = 12.5 MHz, N = 8, Icp trim code 2, at `typical`/27 °C,
   `ss`/−40 °C and `ff`/125 °C — exactly the three cells
@@ -51,6 +52,24 @@ not `xend`'s escalated one. So it does **not** supersede `xend`'s end-plateau
 criterion-3 reading: `derive.py`'s `CRIT3_RANK` puts `rlk` above `xhi` (same
 plateau instants, longer high-plateau hold) and `xend` above both, and a record
 that ran `xend` still reads criterion 3 there.
+
+### Which `xhi` row to compare with
+
+The warm start `vctrl0` comes from the calibration record passed to
+`--vctrl-cal`, so the baseline is the step/ramp record minted from that **same**
+calibration. Check `vctrl0_v` in the two `supply_dynamic.csv` files before
+comparing anything else:
+
+| source of `vctrl0` | `typical`/27 °C | `ss`/−40 °C | `ff`/125 °C | its `xhi` rows |
+|---|---|---|---|---|
+| calibration `20261221-105834-8299026` (PR #1207) | **2.1619 V** | 2.2266 V | 2.0230 V | `20261221-115030-2798f8d` (PR #1207) |
+| frozen in `relock_campaign.sh` | **2.1618 V** | 2.2266 V | 2.0230 V | `20260901-155456-46b92f8` |
+
+A run minted from #1207's calibration is therefore checked against
+`20261221-115030-2798f8d`. `20260901-155456-46b92f8` is not an exact baseline for
+any batch run: `typical` starts 0.1 mV away, and its deck predates the
+lock-detector trim inputs and ran on the earlier PDK. A difference from it is
+expected, and is not a reproducibility failure.
 
 ## What the re-lock measurement reports
 
@@ -83,6 +102,24 @@ through the threshold during a ringing tail as the answer, which is exactly what
 an under-damped response produces. A threshold never satisfied by the hold's end
 is reported as **`>hold`**: a lower bound, explicitly not a number.
 
+The three phase times need every reference cycle to have a feedback edge. One
+with none within half a period (`n_unpaired` counts them) violates each phase
+threshold, so a time is only ever read after the last such cycle, and a hold
+whose final cycle is unpaired reports `>hold`. Cycle slips soon after the step do
+this normally and do not prevent a later re-lock. `t_lockflag_us` is sampled at
+every reference edge, paired or not. `relock_measurement.sh` reads a CSV of
+paired cycles only and cannot see such a gap; this is the one place the port
+differs from it.
+
+`phi07_trace_ns`/`phi08_trace_ns` are the trace's phase at the cycle the deck's
+`.measure` triggers on — the first reference rise after each probe delay — and
+must agree with `phi07_meas_ns`/`phi08_meas_ns`.
+
+The table is marked incomplete, never filled in, when a corner's detector assert
+edge is absent or is not a positive phase error under half a reference period,
+when its steady-state control is unreadable, or when the trace is missing
+reference edges.
+
 The decay law is reported two ways, and the second is the one that adjudicates
 DR-011's stated contradiction: `tau_meas_us`/`fit_r2` (a log-linear fit of
 |φ − φ_settled| over a fixed 1 τ … 5 τ window after the step edge) and
@@ -105,7 +142,9 @@ host rules in `CLAUDE.md`). The harness submits one job per composed deck, so
 
 `testbench-dyn/tb.json` is *generated*, not committed: the release voltages come
 from the calibration record, so the batch port starts with
-[`../testbench-vpre/`](../testbench-vpre/). From the repository root:
+[`../testbench-vpre/`](../testbench-vpre/). Once PR #1207's calibration record is
+on `main`, skip step 1 and pass its `vctrl_cal.csv` to step 2: that also gives the
+run an exact `xhi` baseline. From the repository root:
 
 ```sh
 # 1. the in-loop calibration that solves each cell's release voltage

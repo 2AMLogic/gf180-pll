@@ -27,6 +27,7 @@ No PDK, no ngspice, no network.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import sys
@@ -177,9 +178,18 @@ def build_phase(phi, *, lock_from: float | None = EDGE_END, pre_phi: float = PHI
     return rows
 
 
-def measure(phase, **kwargs):
-    return dyn.relock_measures(phase, t_step=T_STEP, edge_end=EDGE_END, hold_end=HOLD_END,
-                               v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS, **kwargs)
+def measure(cycles):
+    return dyn.relock_measures(cycles, t_step=T_STEP, edge_end=EDGE_END, hold_end=HOLD_END,
+                               tref=TREF, v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS)
+
+
+def unpair(cycles, start_us: float, stop_us: float):
+    """Take the feedback edge away from every cycle in a span after the edge."""
+    return [(row[0], None, *row[2:]) if start_us <= (row[0] - EDGE_END) * 1e6 < stop_us else row
+            for row in cycles]
+
+
+PHASE_TIMES = ("t_relock_assert_s", "t_relock_1ns_s", "t_lockcrit_s")
 
 
 class TestRelockMeasuresOnASettlingCurve(unittest.TestCase):
@@ -280,7 +290,7 @@ class TestRelockMeasuresWhenItDoesNotSettle(unittest.TestCase):
         self.assertLess(len([r for r in short if r[0] >= EDGE_END]), dyn.MIN_HOLD_CYCLES)
         self.assertIsNone(dyn.relock_measures(
             short, t_step=T_STEP, edge_end=EDGE_END, hold_end=EDGE_END + 40 * TREF,
-            v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS))
+            tref=TREF, v_hi=V_HI, ld_assert_ns=LD_ASSERT_NS))
 
     def test_a_frequency_error_alone_withholds_the_full_lock_criterion(self):
         """|phi| inside 1 ns the whole hold, but drifting: phase alone is not lock."""
@@ -294,40 +304,116 @@ class TestRelockMeasuresWhenItDoesNotSettle(unittest.TestCase):
         self.assertIsNone(measure(build_phase(fast, pre_phi=0.5))["t_lockcrit_s"])
 
 
+class TestRelockMeasuresAcrossMissingCycles(unittest.TestCase):
+    """A reference cycle with no feedback edge is not a locked cycle."""
+
+    def setUp(self):
+        self.cycles = build_phase(decaying_phi)
+        self.base = measure(self.cycles)
+
+    def test_a_missing_cycle_restarts_every_phase_time_after_it(self):
+        out = measure(unpair(self.cycles, 50.0, 50.0 + TREF * 1e6))
+        self.assertEqual((out["n_unpaired"], out["n_cycles"]), (1, self.base["n_cycles"] - 1))
+        for key in PHASE_TIMES:
+            with self.subTest(key=key):
+                self.assertGreater(out[key] * 1e6, 50.0)
+                self.assertLess(out[key] * 1e6, 50.0 + 2.01 * TREF * 1e6)
+        # The flag is its own observable: no feedback edge is needed to read it.
+        self.assertEqual(out["t_lockflag_s"], self.base["t_lockflag_s"])
+
+    def test_fewer_than_twenty_cycles_after_the_gap_is_not_the_lock_criterion(self):
+        last = self.cycles[-1][0]
+        for after, qualifies in ((dyn.LOCK_CYCLES - 1, False), (dyn.LOCK_CYCLES, True)):
+            with self.subTest(after=after):
+                gap_us = (last - after * TREF - EDGE_END) * 1e6
+                out = measure(unpair(self.cycles, gap_us - 0.01, gap_us + 0.01))
+                self.assertEqual(out["n_unpaired"], 1)
+                self.assertEqual(out["t_lockcrit_s"] is not None, qualifies)
+                self.assertIsNotNone(out["t_relock_1ns_s"])
+
+    def test_the_holds_last_reference_edge_must_be_paired(self):
+        out = measure(unpair(self.cycles, self.base["hold_us"] - 0.01, 71.1))
+        self.assertEqual(out["n_unpaired"], 1)
+        for key in PHASE_TIMES:
+            self.assertIsNone(out[key], key)
+        self.assertEqual(out["t_lockflag_s"], self.base["t_lockflag_s"])
+        self.assertEqual(out["hold_us"], self.base["hold_us"])
+
+    def test_an_early_gap_before_a_settled_tail_still_allows_the_later_re_lock(self):
+        out = measure(unpair(self.cycles, 1.0, 3.0))
+        self.assertEqual(out["n_unpaired"], 25)
+        for key in (*PHASE_TIMES, "t_lockflag_s"):
+            self.assertEqual(out[key], self.base[key], key)
+
+    def test_a_trace_without_all_its_reference_edges_is_not_a_measurement(self):
+        middle = len(self.cycles) // 2
+        for name, cycles in (("last", self.cycles[:-1]),
+                             ("middle", self.cycles[:middle] + self.cycles[middle + 1:])):
+            with self.subTest(missing=name):
+                self.assertIsNone(measure(cycles))
+
+
+class TestDecayFitOnADegenerateWindow(unittest.TestCase):
+    def test_a_flat_window_has_no_fit_and_keeps_its_threshold_times(self):
+        for level in (9.09, 3.0, 0.1):
+            with self.subTest(level=level):
+                out = measure(build_phase(lambda t: level if t < 60e-6 else 0.0))
+                self.assertEqual((out["tau_meas_us"], out["tau_ratio"], out["fit_r2"]), (None,) * 3)
+                self.assertGreater(out["fit_n"], dyn.FIT_MIN_N)
+                expected = 54.3 if level > campaign.ACC_PHI_S * 1e9 else 0.0
+                self.assertAlmostEqual(out["t_relock_1ns_s"] * 1e6, expected, delta=TREF * 1e6)
+
+
 # --------------------------------------------------------------------------
 # end to end: the real profile, a synthetic waveform, the declared joins
 # --------------------------------------------------------------------------
 
-def _trapezoid(u: float, high: float) -> float:
-    """One 80 ns reference cycle: a 15 ns rise crossing mid-level at u = 20 ns.
+T_RISE = 200e-12                     # the deck's vref rise and fall
 
-    Linear segments, so the extraction's linear interpolation between the two
-    straddling samples recovers the crossing instant exactly.
-    """
-    u = u % TREF
-    if u < 12.5e-9:
-        return 0.0
-    if u < 27.5e-9:
-        return high * (u - 12.5e-9) / 15e-9
-    if u < 52.5e-9:
+
+def _pulse(u: float, high: float) -> float:
+    """The deck's `pulse(0 v_lo 0.5*tref 200p 200p 0.5*tref tref)`, at time u."""
+    u = (u - 0.5 * TREF) % TREF
+    if u < T_RISE:
+        return high * u / T_RISE
+    if u < T_RISE + 0.5 * TREF:
         return high
-    if u < 67.5e-9:
-        return high * (67.5e-9 - u) / 15e-9
+    if u < 2 * T_RISE + 0.5 * TREF:
+        return high * (2 * T_RISE + 0.5 * TREF - u) / T_RISE
     return 0.0
 
 
-def write_trace(path: Path, params: dict, phi, *, dt: float = 5e-12, lock_from: float) -> None:
-    """A synthetic `supply_transient_full.csv` for one profile, sampled at `dt`."""
+def _sample_times(tstop: float, phi, dt: float) -> list[float]:
+    """A `dt` grid plus both corners of every REF and FB rise.
+
+    With the corners sampled, linear interpolation recovers each mid-level
+    crossing exactly, as the deck's own 100 ps timestep ceiling does.
+    """
+    times = {k * dt for k in range(int(round(tstop / dt)) + 1)}
+    for k in range(int(tstop / TREF)):
+        for corner in ((k + 0.5) * TREF, (k + 0.5) * TREF + T_RISE):
+            fb = corner
+            for _ in range(4):
+                fb = corner + phi(fb) * 1e-9
+            times |= {t for t in (corner, fb) if 0 <= t <= tstop}
+    return sorted(times)
+
+
+def write_trace(path: Path, params: dict, phi, *, dt: float = 5e-9, lock_from: float,
+                dead_fb=(0.0, 0.0), dead_lock=(0.0, 0.0)) -> None:
+    """A synthetic `supply_transient_full.csv` for one profile.
+
+    `dead_fb` / `dead_lock` hold that node at zero over a span, keeping every
+    timestamp: a missing feedback cycle, a dropped flag.
+    """
     t_step = op._suffix_seconds(params["t_step"])
     t_edge = op._suffix_seconds(params["t_edge"])
     t_ramp = op._suffix_seconds(params["t_ramp"])
     t_rend = op._suffix_seconds(params["t_rend"])
     tstop = op._suffix_seconds(params["tstop"])
     v_lo, v_hi, v_end = (float(params[k]) for k in ("v_lo", "v_hi", "v_end"))
-    steps = int(round(tstop / dt))
     out = []
-    for k in range(steps + 1):
-        t = k * dt
+    for t in _sample_times(tstop, phi, dt):
         if t <= t_step:
             vdd = v_lo
         elif t < t_step + t_edge:
@@ -338,10 +424,10 @@ def write_trace(path: Path, params: dict, phi, *, dt: float = 5e-12, lock_from: 
             vdd = v_hi + (v_end - v_hi) * (t - t_ramp) / (t_rend - t_ramp)
         else:
             vdd = v_end
-        ref = _trapezoid(t - 20e-9, v_lo)
-        fb = _trapezoid(t - 20e-9 - phi(t) * 1e-9, v_lo)
-        lock = v_hi if t >= lock_from else 0.0
-        out.append("%.9e %.6e %.9e %.6e %.9e %.6e %.9e %.6e %.9e %.6e\n"
+        ref = _pulse(t, v_lo)
+        fb = 0.0 if dead_fb[0] <= t < dead_fb[1] else _pulse(t - phi(t) * 1e-9, v_lo)
+        lock = v_hi if t >= lock_from and not dead_lock[0] <= t < dead_lock[1] else 0.0
+        out.append("%.12e %.6e %.12e %.6e %.12e %.6e %.12e %.6e %.12e %.6e\n"
                    % (t, 2.16, t, lock, t, vdd, t, fb, t, ref))
     path.write_text("".join(out))
 
@@ -365,23 +451,35 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
             **op.static_params(5, "typical"),
         }
         cls.path = Path(cls.tmp.name) / "supply_transient_full.csv"
-        write_trace(cls.path, cls.params, decaying_phi, dt=5e-9,
-                    lock_from=EDGE_END + 30e-6)
+        write_trace(cls.path, cls.params, decaying_phi, lock_from=EDGE_END + 30e-6)
+        # What the deck's own .measure reads: the first REF rise after p7 / p8,
+        # which is the trig= instant the committed xhi logs print.
+        cls.trigger = {"phi07": 36.9201e-6, "phi08": 40.1201e-6}
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def _point(self, prof: str = "rlk", corner: str = "typical", temp: float = 27):
+    def _point(self, prof: str = "rlk", corner: str = "typical", temp: float = 27, path=None):
+        path = path or self.path
         return SimpleNamespace(
             corner=corner, corner_id=f"f100b5vc2p1618{corner}_{prof}", temp_c=temp, vdd=V_LO,
             axes={"cell": f"f100b5vc2p1618{corner}", "prof": prof},
             params=dict(self.params), measurements=dict(DYN_MEASUREMENTS),
-            raw=lambda name: SimpleNamespace(exists=self.path.is_file, path=self.path))
+            raw=lambda name: SimpleNamespace(exists=path.is_file, path=path))
 
-    def _run(self, points):
+    def _relock_row(self, **dead) -> dict:
+        """The re-lock row of the baseline waveform with one node held dead."""
+        path = Path(self.tmp.name) / f"{self.id()}.csv"
+        write_trace(path, self.params, decaying_phi, lock_from=EDGE_END + 30e-6, **dead)
+        table = _table(dyn.derive_tables(self._run([self._point(path=path)])), "relock_measurement")
+        self.assertIsNone(table.verdict)
+        return _rows(table)[0]
+
+    def _run(self, points, **joined):
         joins = {dyn.LD_WINDOW_JOIN: derived_mod.read_join_csv(dyn.LD_WINDOW_JOIN, LD_WINDOW),
                  dyn.STEADY_CTRL_JOIN: derived_mod.read_join_csv(dyn.STEADY_CTRL_JOIN, STEADY_CTRL)}
+        joins.update(joined)
         return SimpleNamespace(points=tuple(points), failed_points=(), joins=joins,
                                join=joins.__getitem__)
 
@@ -414,14 +512,47 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
         self.assertAlmostEqual(float(row["t_lockflag_us"]), 30.0, delta=0.1)
         self.assertAlmostEqual(float(row["tau_ratio"]), 1.0, delta=0.05)
         self.assertEqual(int(row["e_sign_changes"]), 0)
-        # the free self-check: the deck's own .measure against the trace
-        self.assertAlmostEqual(float(row["phi07_trace_ns"]), decaying_phi(float(self.params["p7"])),
-                               delta=0.05)
+        self.assertEqual(int(row["n_unpaired"]), 0)
         self.assertAlmostEqual(float(row["phi08_meas_ns"]), 1.02, places=4)
         decay = _rows(_table(tables, "relock_decay_law"))
         self.assertGreaterEqual(len(decay), 5)
         self.assertAlmostEqual(float(decay[1]["shrink"]), math.exp(-1.0), delta=0.02)
         self.assertEqual({r["bundle"] for r in decay}, {"typical"})
+
+    def test_the_phase_self_check_reads_the_cycle_the_deck_triggers_on(self):
+        """p7/p8 sit midway between two REF rises; the deck reads the later one."""
+        row = _rows(_table(dyn.derive_tables(self._run([self._point()])), "relock_measurement"))[0]
+        for probe, name in (("p7", "phi07"), ("p8", "phi08")):
+            with self.subTest(probe=probe):
+                trigger = self.trigger[name]
+                log = (EXP / "corners" / "20260901-155456-46b92f8" / "dynx_typical_27c_3.30v.log").read_text()
+                self.assertIn(f"{trigger:.5e}", re.search(rf"^{name} .*$", log, re.MULTILINE).group())
+                before, at = decaying_phi(trigger - TREF), decaying_phi(trigger)
+                self.assertGreater(before - at, 1e-3, "the two cycles are distinguishable")
+                self.assertAlmostEqual(float(row[f"{name}_trace_ns"]), at, delta=3e-4)
+
+    def test_a_feedback_cycle_lost_late_in_the_hold_ends_the_lock_before_it(self):
+        """One FB edge gone at 75.96 us: ten cycles are left before the ramp."""
+        row = self._relock_row(dead_fb=(75.91e-6, 76.02e-6), dead_lock=(75.91e-6, 76.02e-6))
+        self.assertEqual(int(row["n_unpaired"]), 1)
+        self.assertEqual(row["t_lockcrit_us"], ">hold")
+        for column in ("t_relock_assert_us", "t_relock_1ns_us", "t_lockflag_us"):
+            self.assertAlmostEqual(float(row[column]), 76.0401 - 5.7, delta=0.006, msg=column)
+
+    def test_the_last_feedback_cycle_of_the_hold_is_required(self):
+        row = self._relock_row(dead_fb=(76.70e-6, 76.81e-6))
+        self.assertEqual(int(row["n_unpaired"]), 1)
+        for column in ("t_relock_assert_us", "t_relock_1ns_us", "t_lockcrit_us"):
+            self.assertEqual(row[column], ">hold", column)
+        self.assertAlmostEqual(float(row["t_lockflag_us"]), 30.0, delta=0.1)
+
+    def test_a_flag_drop_in_an_unpaired_cycle_is_still_seen(self):
+        gap = (59.91e-6, 60.02e-6)
+        up = self._relock_row(dead_fb=gap)
+        down = self._relock_row(dead_fb=gap, dead_lock=gap)
+        self.assertAlmostEqual(float(up["t_lockflag_us"]), 30.0, delta=0.1)
+        self.assertAlmostEqual(float(down["t_lockflag_us"]), 60.0401 - 5.7, delta=0.006)
+        self.assertEqual(up["t_lockcrit_us"], down["t_lockcrit_us"])
 
     def test_the_criterion_3_row_still_grades_and_rlk_does_not_break_it(self):
         tables = dyn.derive_tables(self._run([self._point()]))
@@ -442,12 +573,71 @@ class TestRelockTablesEndToEnd(unittest.TestCase):
             self.assertIsNone(table.verdict, name)
             self.assertIn("empty by construction", table.notes[0])
 
+    def _edited_join(self, alias: str, path: Path, match: dict, column: str, value: str):
+        join = derived_mod.read_join_csv(alias, path)
+        rows = tuple({**row, column: value} if all(row[k] == v for k, v in match.items()) else row
+                     for row in join.rows)
+        self.assertNotEqual(rows, join.rows)
+        return derived_mod.JoinTable(alias=alias, path=path, columns=join.columns, rows=rows)
+
+    def test_an_assert_edge_that_is_not_a_phase_error_is_missing_evidence(self):
+        for value in ("nan", "inf", "", "0", "-1.2e-09", "4e-08"):
+            with self.subTest(asserted_up_to_s=value):
+                join = self._edited_join(dyn.LD_WINDOW_JOIN, LD_WINDOW, {"process": "typical"},
+                                         "asserted_up_to_s", value)
+                tables = dyn.derive_tables(self._run([self._point()], **{dyn.LD_WINDOW_JOIN: join}))
+                table = _table(tables, "relock_measurement")
+                self.assertEqual((table.rows, table.verdict), ((), "incomplete"))
+
+    def test_an_unreadable_steady_state_control_keeps_the_row_and_marks_it_incomplete(self):
+        join = self._edited_join(dyn.STEADY_CTRL_JOIN, STEADY_CTRL, {"bundle": "typical"},
+                                 "lock_lvl_v", "nan")
+        tables = dyn.derive_tables(self._run([self._point()], **{dyn.STEADY_CTRL_JOIN: join}))
+        table = _table(tables, "relock_measurement")
+        self.assertEqual(_rows(table)[0]["steady_lock_ok"], "unknown")
+        self.assertEqual(table.verdict, "incomplete")
+        self.assertIn("steady-state LOCK control", table.notes[0])
+
     def test_a_missing_detector_row_leaves_the_measurement_incomplete(self):
         point = self._point(corner="fs", temp=27)
         tables = dyn.derive_tables(self._run([point]))
         table = _table(tables, "relock_measurement")
         self.assertEqual((table.rows, table.verdict), ((), "incomplete"))
         self.assertIn(point.corner_id, table.notes[0])
+
+
+class TestTablesWithoutRlkAreByteIdentical(unittest.TestCase):
+    """#1265: the profiles that came before `rlk` serialize exactly as before it.
+
+    The digests are of the files `derive.py` as of commit f43d5903 -- the last
+    one without `rlk` -- writes for this same input.
+    """
+
+    BEFORE_RLK = {
+        "supply_dynamic.csv": "883174bc6020e20b9972ccad6f61ffcc729d4f30a14833d6ed45a804694d34bb",
+        "supply_transient.csv": "720c7762f060587592e2be4a9f35886f85bef94ed730d5d855212ee2ed60d391",
+        "phase_trace.csv": "78a8165978752d96869b45af26e9d600e9226e867dc98fa3b2aa4f74b6854693",
+    }
+
+    @staticmethod
+    def write_tables(module, out_dir: Path) -> dict[str, str]:
+        """Digests of what `module` writes for one xend point at a 0.25 ns lag."""
+        params = {**op.profile_params("xend"), "fref": "12.5e6", "nratio": "8",
+                  "vctrl0": "2.1618", **op.static_params(5, "typical")}
+        trace = out_dir / "supply_transient_full.csv"
+        write_trace(trace, params, lambda t: 0.25, lock_from=EDGE_END + 30e-6)
+        point = SimpleNamespace(
+            corner="typical", corner_id="typical_xend", temp_c=27, vdd=V_LO,
+            axes={"prof": "xend"}, params=params, measurements=dict(DYN_MEASUREMENTS),
+            raw=lambda name: SimpleNamespace(exists=trace.is_file, path=trace))
+        run = SimpleNamespace(points=(point,), failed_points=())
+        paths = derived_mod.write_derived_tables(module.derive_tables(run), out_dir / "tables")
+        return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+
+    def test_an_xend_only_run_writes_the_bytes_it_wrote_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            got = self.write_tables(dyn, Path(tmp))
+        self.assertEqual({name: got[name] for name in self.BEFORE_RLK}, self.BEFORE_RLK)
 
 
 if __name__ == "__main__":

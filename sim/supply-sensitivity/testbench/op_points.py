@@ -135,8 +135,9 @@ PROFILES = {
 #: The high-plateau probe window of every escalated profile (run.sh's
 #: KD_TA_HI_X / KD_TB_HI_X).  `relock_campaign.sh` pins `rlk` to these same
 #: instants deliberately: the profile is then identical to `xhi`/`xend`
-#: everywhere before its own t_ramp, so phi07/phi08/ferr_hi must reproduce their
-#: committed values -- a reproducibility check the campaign gets for free.
+#: everywhere before its own t_ramp, so phi07/phi08/ferr_hi must reproduce those
+#: of an `xhi`/`xend` row released at the same vctrl0 from the same netlist and
+#: PDK -- a reproducibility check the campaign gets for free.
 ESCALATED_WINDOW = ("36.9u", "40.1u")
 
 #: How the deck spells the two reference frequencies, as run.sh's KFREF/KFREF2.
