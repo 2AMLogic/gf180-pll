@@ -1214,6 +1214,197 @@ class CheckEnvTests(unittest.TestCase):
         self.assertIn("#259", out)
 
 
+class RunGridResultPathTests(unittest.TestCase):
+    """``run_grid`` treats a point taken from ``replay`` (#973) and a point it
+    ran the same way once the result exists: stored by grid index, reported
+    through ``on_result`` from the worker that produced it, and returned.
+
+    ``run_point`` is replaced, so nothing here needs a deck, a PDK or ngspice:
+    the subject is the dispatch around it, for every mix of the two sources.
+    """
+
+    WORKERS = (1, 3)
+
+    def setUp(self):
+        self.points = corners.build_grid(
+            corners.resolve_corners(["typical"]), (-40.0, 27.0, 125.0), [3.3]
+        )
+        self.assertEqual(len(self.points), 3)
+        self.ids = [point.corner_id for point in self.points]
+        self.tb, self.pdk, self.backend = object(), object(), mock.Mock()
+        self.backend.name = "local"
+        self.workdir, self.log_dir = Path("work"), Path("logs")
+        self.omp_env = {"OMP_NUM_THREADS": "1"}
+
+    def _replayed(self, *indexes):
+        return {
+            self.ids[i]: runner.PointResult(
+                point=self.points[i], status="ok", replayed=True
+            )
+            for i in indexes
+        }
+
+    def _grid(self, jobs, replay, on_result=None, run_point=None):
+        """Run the grid over a stand-in ``run_point``; returns what
+        ``run_grid`` returned and the stand-in's own call record."""
+
+        def fresh(tb, pdk, point, workdir, **kwargs):
+            return runner.PointResult(point=point, status="ok")
+
+        with mock.patch.object(
+            runner, "run_point", side_effect=run_point or fresh
+        ) as ran, mock.patch.object(
+            runner, "omp_env_overrides", return_value=self.omp_env
+        ):
+            results = runner.run_grid(
+                self.tb, self.pdk, self.points, self.workdir, jobs=jobs,
+                timeout_s=7, on_result=on_result, log_dir=self.log_dir,
+                backend=self.backend, replay=replay,
+            )
+        return results, ran
+
+    def test_every_point_is_reported_once_and_only_missing_points_run(self):
+        shapes = {
+            "absent": (None, ()),
+            "empty": ({}, ()),
+            "partial": (None, (1,)),
+            "full": (None, (0, 1, 2)),
+        }
+        for jobs in self.WORKERS:
+            for shape, (replay, indexes) in shapes.items():
+                with self.subTest(jobs=jobs, replay=shape):
+                    if indexes:
+                        replay = self._replayed(*indexes)
+                    reported = []
+                    results, ran = self._grid(jobs, replay, reported.append)
+
+                    self.assertEqual(
+                        [r.point.corner_id for r in results], self.ids,
+                        "results come back in grid order",
+                    )
+                    self.assertCountEqual(
+                        [id(r) for r in reported], [id(r) for r in results],
+                        "each returned result reached the callback exactly once",
+                    )
+                    for i, result in enumerate(results):
+                        self.assertEqual(result.replayed, i in indexes)
+                        if i in indexes:
+                            self.assertIs(result, replay[self.ids[i]])
+                    fresh = [p for i, p in enumerate(self.points) if i not in indexes]
+                    self.assertCountEqual(
+                        ran.call_args_list,
+                        [
+                            mock.call(
+                                self.tb, self.pdk, point, self.workdir,
+                                timeout_s=7, log_dir=self.log_dir,
+                                omp_env=self.omp_env, backend=self.backend,
+                            )
+                            for point in fresh
+                        ],
+                        "a replayed point makes no run_point call; every "
+                        "other point makes one, with the grid's arguments",
+                    )
+
+    def test_a_grid_without_a_callback_returns_both_sources_in_grid_order(self):
+        for jobs in self.WORKERS:
+            with self.subTest(jobs=jobs):
+                replay = self._replayed(0, 2)
+                results, ran = self._grid(jobs, replay)
+                self.assertEqual([r.point.corner_id for r in results], self.ids)
+                self.assertEqual([r.replayed for r in results], [True, False, True])
+                self.assertEqual(ran.call_count, 1)
+
+    def test_a_serial_grid_reports_each_point_before_the_next_one_starts(self):
+        """Progress -- and the per-point evidence upload that rides on it --
+        must not wait for the rest of the grid, whichever source the point
+        came from."""
+        events = []
+
+        def fresh(tb, pdk, point, workdir, **kwargs):
+            events.append(("run", point.corner_id))
+            return runner.PointResult(point=point, status="ok")
+
+        self._grid(
+            1, self._replayed(1),
+            on_result=lambda r: events.append(("reported", r.point.corner_id)),
+            run_point=fresh,
+        )
+        first, second, third = self.ids
+        self.assertEqual(
+            events,
+            [
+                ("run", first), ("reported", first),
+                ("reported", second),
+                ("run", third), ("reported", third),
+            ],
+        )
+
+    def test_a_parallel_grid_reports_from_the_worker_that_produced_the_point(self):
+        caller = threading.get_ident()
+        ran_on, reported_on = {}, {}
+
+        def fresh(tb, pdk, point, workdir, **kwargs):
+            ran_on[point.corner_id] = threading.get_ident()
+            return runner.PointResult(point=point, status="ok")
+
+        def report_thread(result):
+            reported_on[result.point.corner_id] = threading.get_ident()
+
+        self._grid(3, self._replayed(1), on_result=report_thread, run_point=fresh)
+
+        self.assertEqual(sorted(reported_on), sorted(self.ids))
+        self.assertEqual(sorted(ran_on), sorted([self.ids[0], self.ids[2]]))
+        for corner_id, thread in reported_on.items():
+            with self.subTest(corner_id=corner_id):
+                self.assertNotEqual(
+                    thread, caller, "reported from the calling thread, not a worker"
+                )
+                if corner_id in ran_on:
+                    self.assertEqual(thread, ran_on[corner_id])
+
+    def test_an_exception_from_the_callback_propagates_for_either_source(self):
+        """The CLI's fail-closed upload (#1048) raises out of the callback and
+        relies on ``run_grid`` letting it through."""
+
+        class Refused(Exception):
+            pass
+
+        for jobs in self.WORKERS:
+            for source, failing in (("replayed", 1), ("fresh", 2)):
+                with self.subTest(jobs=jobs, source=source):
+                    reported = []
+
+                    def report_or_refuse(result):
+                        if result.point.corner_id == self.ids[failing]:
+                            raise Refused(result.point.corner_id)
+                        reported.append(result.point.corner_id)
+
+                    with self.assertRaises(Refused) as caught:
+                        self._grid(jobs, self._replayed(1), report_or_refuse)
+                    self.assertEqual(str(caught.exception), self.ids[failing])
+                    if jobs == 1:
+                        self.assertEqual(
+                            reported, self.ids[:failing],
+                            "a serial grid stops at the point whose report raised",
+                        )
+
+    def test_an_exception_from_run_point_propagates(self):
+        def broken(tb, pdk, point, workdir, **kwargs):
+            raise runner.NgspiceMissing("ngspice not found on PATH")
+
+        for jobs in self.WORKERS:
+            with self.subTest(jobs=jobs):
+                reported = []
+                with self.assertRaises(runner.NgspiceMissing):
+                    self._grid(
+                        jobs, self._replayed(0),
+                        on_result=lambda r: reported.append(r.point.corner_id),
+                        run_point=broken,
+                    )
+                if jobs == 1:
+                    self.assertEqual(reported, [self.ids[0]])
+
+
 class CliPartialGridRecoveryTests(ManifestFixture):
     """#271: an unexpected exception escaping ``runner.run_grid`` inside
     ``cli.run()`` must still mint a record from whatever points completed,
