@@ -43,7 +43,6 @@ directory's README states, not a modelling choice hidden here.
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 

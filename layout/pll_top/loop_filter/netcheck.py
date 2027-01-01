@@ -484,7 +484,6 @@ def check_topology(gds: Path, *, plate_aware: bool = True) -> Report:
         )
         return rep
 
-    names: dict = {}
     vss = set(body_nets) | set(tap_nets) | set(mim_top)
     if len(vss) != 1:
         rep.opens["VSS"] = len(vss)
