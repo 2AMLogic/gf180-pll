@@ -1,20 +1,19 @@
-"""The worker and completion rules shared by the fleet collectors (#1240).
+"""Request identity, launch recovery and receipt checks for both fleet collectors.
 
-`sim/mc-cp-mismatch/testbench/fleet_batch.py` and
-`sim/vco-tuning-range/testbench/fleet_batch.py` each compose, submit, attach
-and cache klt deck-list units for their campaign. What makes an executing
-worker's environment acceptable, and what makes one unit's completion record
-acceptable, is the same rule in both, so it is written once here. The
-collectors pass their pins in -- the PDK description read from `sim/pdk.json`
-and the ngspice version -- rather than this module reading them, so the rule
-does not depend on where it is loaded from.
+The mc-cp-mismatch and vco-tuning-range collectors bind each request to its
+ordered unit keys. On restart, the accepted job ledger takes precedence over
+klt's launch receipt. Either record prevents a duplicate submission.
 
-This module is loaded by path (its directory is not a package) and imports
-nothing beyond the standard library.
+The collectors supply the PDK and ngspice pins for worker validation.
+This module is loaded by path and uses only the standard library.
 """
 
 import hashlib
+import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 
 def require(condition, message):
@@ -24,6 +23,54 @@ def require(condition, message):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def save(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, sort_keys=True, indent=1) + "\n")
+    tmp.replace(path)
+
+
+def request_name(request, units):
+    keys = [units[d["id"]]["key"] for d in request["decks"]]
+    fingerprint = sha(json.dumps([request, keys], sort_keys=True).encode())
+    return f"request-{fingerprint}.json"
+
+
+def checkpoint_job(batch, name, jobs, result):
+    job_id = result["job_id"]
+    require(isinstance(job_id, str) and re.fullmatch(r"[\w.-]+", job_id), "missing job ID")
+    jobs[name] = job_id
+    save(batch / "accepted.json", jobs)
+    return job_id
+
+
+def accepted_job(batch, name, jobs):
+    if name in jobs:
+        return jobs[name]
+    # klt checkpoints the launch before returning control to submit.
+    receipt = batch / Path(name).stem / "batch-receipt.json"
+    if receipt.exists():
+        return checkpoint_job(batch, name, jobs, load(receipt))
+    return None
+
+
+def submit(batch, name, jobs):
+    if accepted_job(batch, name, jobs) is not None:
+        return
+    out = batch / Path(name).stem
+    cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
+           "-o", str(out), "--format", "json"]
+    print(f"Submitting {name}", flush=True)
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
+    if proc.returncode:
+        sys.stderr.write(proc.stdout)
+        raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
+    checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
 def check_worker(worker, pdk, engine):
