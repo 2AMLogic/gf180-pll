@@ -382,3 +382,23 @@ budgets could rest on either way. The surviving claim is unchanged from A3: no
 record that reports a jitter or spur number was measured against a varied
 reference. `sim/lib/check-ref-drive-claims.sh`'s `REARGUED` table now names
 both campaigns against their respective decision records.
+
+## Amendment A5 — the closed-loop deck that answers this record's own open question fired rule 5, and it is re-argued the same way (issue #499, DR-046)
+
+**Date**: 2027-01-01. **No decision, target, budget or verdict of this record
+moves.** `sim/reference-input-closed-loop` is the campaign this record's
+Decision assigned the closed-loop question to: `sim/lock-time`'s batch deck
+with the cold-start clamp at `Vctrl` = 0 and the REF source carrying
+`sim/reference-input-contract`'s own (`vlo`, `vhi`, `trf`, `duty`) drive, so
+the six legal waveforms are the open-loop record's and the loop, not a clamped
+node, decides where the phase settles. Its 1.5 µs fleet smoke carries a
+committed record, so rule 5 has fired for it; the 78-point grid is declared
+and owed (DR-046).
+
+The premise is re-argued as A3 and A4 re-argued it, and survives for the same
+reason: the campaign reports lock time against row 9's Lock criterion, the
+settled REF-to-FB phase per drive and the 65 drive/control shifts — no jitter
+number and no spur number. The surviving claim is unchanged: no record that
+reports a jitter or spur number was measured against a varied reference.
+`sim/lib/check-ref-drive-claims.sh`'s `REARGUED` table names the campaign
+against DR-046.

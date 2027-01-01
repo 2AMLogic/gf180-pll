@@ -1,0 +1,285 @@
+{
+  "name": "reference-input-closed-loop-smoke",
+  "description": "the 1.5 us cold-start SMOKE of sim/reference-input-closed-loop: the same deck, the same six REF drives at one corner, with the transient window cut from 101 us to 1.5 us so that convergence from Vctrl = 0, the written trace, the applied stimulus and the per-point cost can be checked for the price of minutes rather than the ~6 h a full point costs",
+  "claim": "#499 pilot precondition -- not a lock result: every lock-time measure is None by construction at this window, because grade() refuses to read a lock verdict off a trace too short to host a window starting before 100 us",
+  "methodology": [
+    "WHAT THIS IS. sim/reference-input-closed-loop's deck (../testbench/tb_ref_drive_closed_loop.sp, referenced not copied) at typical/27 C/3.30 V on band 5 with detector trim 7, with tstop = 1.5 us instead of 101 us. The six REF drives run so the wworst and wlevel reduced-level starts and the 6.25 ns edges are exercised from Vctrl = 0, which is where a DC or release convergence problem would show.",
+    "WHAT IT ESTABLISHES. That the deck converges from the Vctrl = 0 clamp on the batch image's ngspice; that the trace the deck writes is VALID (starts at 0, ends at tstop, every internal step under the 100 ps ceiling, every REF edge present and on period); that the applied stimulus measures inside the guards (slew, mid-rail duty, levels); and the per-point wall clock and data volume, from which the full window's cost follows by the ratio of the windows. The per-point seconds and the raw file size are the numbers to read before committing 78 jobs of ~6 h each.",
+    "WHAT IT DOES NOT. No lock verdict can come from a 1.5 us trace: derive.py's grade() returns lock_pass None unless the trace covers a full 20-cycle window starting before 100 us, so every point here reads verdict ERROR with lock_pass absent -- that is the smoke reading correctly, not a failure. The settled phase, the lock time and the 65 drive comparisons are sim/reference-input-closed-loop's to measure."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "netlist": "../testbench/tb_ref_drive_closed_loop.sp",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0,
+  "temperatures_c": [
+    27
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "iunit": "8u",
+    "fref": "25e6",
+    "nratio": "4",
+    "period": "40n",
+    "tmid": "20n",
+    "vctrl_ic": "0",
+    "t_force": "0.8n",
+    "tstep": "200p",
+    "tmax": "100p",
+    "tstop": "1.5u",
+    "ta": "1.0u",
+    "tb": "1.4u",
+    "tstim": "1.0u",
+    "sel0_code": "0",
+    "sel1_code": "1",
+    "sel2_code": "0",
+    "sel3_code": "0",
+    "sel4_code": "0",
+    "sel5_code": "0",
+    "p0_code": "0",
+    "p1_code": "0",
+    "p2_code": "0",
+    "p3_code": "0",
+    "p4_code": "0",
+    "p5_code": "0",
+    "cpb0_code": "0",
+    "cpb1_code": "0"
+  },
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-9",
+    "vntol=1e-4",
+    "chgtol=1e-13"
+  ],
+  "analyses": [
+    "save v(ref) v(fb) v(clk) v(vctrl) v(lock) v(xdut.up) v(xdut.dn) v(xdut.vwin)",
+    "tran {tstep} {tstop} 0 {tmax}",
+    "wrdata ref_drive_trace.csv v(ref) v(fb)"
+  ],
+  "raw_files": {
+    "ref_drive_trace.csv": {
+      "description": "the two PFD inputs v(ref) and v(fb) at every internal timestep, for the whole 101 us; wrdata emits one (time, value) pair per vector",
+      "columns": [
+        "t_ref",
+        "ref",
+        "t_fb",
+        "fb"
+      ],
+      "retain": false
+    }
+  },
+  "raw_measures": {
+    "slew_ref": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vlo+0.1*(vhi-vlo)' rise=20 targ v(ref) val='vlo+0.9*(vhi-vlo)' rise=20"
+    },
+    "thigh_ref": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=20 targ v(ref) val='vdd_val/2' fall=20"
+    },
+    "vhi_meas": {
+      "analysis": "tran",
+      "expr": "max v(ref) from='tstim' to='tstim+100n'"
+    },
+    "vlo_meas": {
+      "analysis": "tran",
+      "expr": "min v(ref) from='tstim' to='tstim+100n'"
+    },
+    "phi_late_a": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=1 td='ta'",
+      "optional": true
+    },
+    "phi_late_b": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tclk200_a": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='vdd_val/2' rise=1 td='ta' targ v(clk) val='vdd_val/2' rise=201 td='ta'",
+      "optional": true
+    },
+    "tfb20_a": {
+      "analysis": "tran",
+      "expr": "trig v(fb) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=21 td='ta'",
+      "optional": true
+    },
+    "t_lock_last_rise": {
+      "analysis": "tran",
+      "expr": "when v(lock)='vdd_val/2' rise=last",
+      "optional": true
+    },
+    "lock_at_end": {
+      "analysis": "tran",
+      "expr": "find v(lock) at='tstop-1p'"
+    },
+    "vctrl_final": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='tstop-1p'"
+    },
+    "vctrl_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='0' to='tstop'"
+    },
+    "vctrl_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='10*tmax' to='tstop'"
+    },
+    "up_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(xdut.up) from='0.9*tstop' to='tstop-1p'"
+    },
+    "dn_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(xdut.dn) from='0.9*tstop' to='tstop-1p'"
+    }
+  },
+  "checks": {
+    "stim_ok": {
+      "min": 1
+    },
+    "trace_valid": {
+      "min": 1
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "stim_ok",
+      "trace_valid",
+      "n_ref_cycles",
+      "dt_int_mean",
+      "dt_int_max",
+      "lock_pass",
+      "lock_time_s",
+      "phi_win_mean_ns",
+      "ferr_win_max_ppm",
+      "phi_late_ns",
+      "phi_late_drift_ns",
+      "ferr_late_ppm",
+      "clk_late_mhz",
+      "fb_late_mhz",
+      "clk_per_fb",
+      "dn_guard",
+      "verdict_code"
+    ],
+    "tables": []
+  },
+  "sweeps": {
+    "w": {
+      "description": "the REF waveform variant -- the same six points as sim/reference-input-contract's `w` axis: the ideal comparison drive, one variant per boundary of the Reference input contract, and the combination of limits",
+      "points": {
+        "wideal": {
+          "description": "the anchor and the control: full-rail 0 -> VDD, 200 ps edges (160 ps 10-90 %), 50 % duty",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wlevel": {
+          "description": "LEVELS at their stated worst: V_IL = 0.2*VDD, V_IH = 0.8*VDD, edges and duty unchanged from the anchor",
+          "params": {
+            "vlo": "0.2*vdd_val",
+            "vhi": "0.8*vdd_val",
+            "trf": "200p",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wedge": {
+          "description": "EDGE RATE at its stated worst: trf = 6.25 ns gives exactly 5.00 ns 10-90 %; full rail, 50 % duty",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "6.25n",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wd30": {
+          "description": "DUTY at the low end of the stated 30-70 % range, everything else at the anchor",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.3",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wd70": {
+          "description": "DUTY at the high end of the stated 30-70 % range, everything else at the anchor",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.7",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wworst": {
+          "description": "the tested combination of limits -- 0.2*VDD - 0.8*VDD levels, 5.00 ns 10-90 % edges, 30 % duty",
+          "params": {
+            "vlo": "0.2*vdd_val",
+            "vhi": "0.8*vdd_val",
+            "trf": "6.25n",
+            "duty": "0.3",
+            "pw": "duty*period-trf"
+          }
+        }
+      }
+    },
+    "op": {
+      "description": "band and detector trim of the smoke corner",
+      "points": {
+        "b5ldt7": {
+          "description": "band 5 at typical/27 C/3.30 V and sf/125 C/2.97 V; detector trim code 7 is the trim rule's typical and sf code",
+          "params": {
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0"
+          }
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "description": "the smoke corner: typical/27 C/3.30 V on band 5 with detector trim 7, all six REF drives -- 6 points",
+      "corners": [
+        "typical"
+      ],
+      "temperatures_c": [
+        27
+      ],
+      "supplies": [
+        "nom"
+      ],
+      "axes": {
+        "op": [
+          "b5ldt7"
+        ],
+        "w": [
+          "wideal",
+          "wlevel",
+          "wedge",
+          "wd30",
+          "wd70",
+          "wworst"
+        ]
+      }
+    }
+  ]
+}

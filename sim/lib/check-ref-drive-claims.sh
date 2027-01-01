@@ -362,6 +362,17 @@ REARGUED = {
         "spec/decision-records/"
         "DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md"
     ),
+    # #499: this campaign closes the loop under the open-loop campaign's own
+    # six REF waveforms -- it is the deck that answers the locked-phase
+    # question DR-045 left open, from a Vctrl = 0 cold start. It reports lock
+    # time against row 9's criterion, the settled REF-to-FB phase per drive
+    # and the 65 drive/control shifts: no jitter number and no spur number,
+    # so the ideal-reference premise the jitter and spur rows rest on is
+    # untouched. DR-046 re-argues it in those words and owns the campaign.
+    "reference-input-closed-loop": (
+        "spec/decision-records/"
+        "DR-046-closed-loop-reference-drive-campaign-declared-smoke-passes-grid-owed.md"
+    ),
 }
 
 #: A decision record short enough to be a placeholder is not a re-argument.

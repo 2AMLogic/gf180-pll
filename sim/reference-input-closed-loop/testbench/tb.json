@@ -1,0 +1,389 @@
+{
+  "name": "reference-input-closed-loop",
+  "description": "closed-loop cold-start lock (spec/pll.md Lock criterion, row 9) and settled REF-to-CLK phase at 25 MHz REF / N = 4 / 100 MHz CLK / Icp code 00, under the six legal REF waveforms of the Reference input contract, at 13 corners (78 points)",
+  "claim": "spec/pll.md#lock-time and spec/pll.md#reference-input -- does pll_top acquire lock from Vctrl = 0 within 100 us, and where does CLK settle against REF, when REF is driven by each of the six legal 25 MHz waveforms (issue #499)",
+  "methodology": [
+    "THE QUESTION. sim/reference-input-contract (DR-045, record 20261221-053627-de47ed5) measured the REF-to-UP delay open-loop with Vctrl clamped at 1.65 V and FB driven independently. Seven signed delays were negative, three of six charge-secant ratios fell outside +/-20 %, and the coverage gap at fs/125 C/3.30 V was accepted. None of that establishes lock or output phase. This campaign closes the loop and asks the question the open-loop shift cannot answer: with REF driven by each legal waveform, does the loop lock from cold start inside row 9's 100 us, and how far does the settled CLK move against REF relative to the ideal drive at the same corner?",
+    "PORT, NOT A NEW MEASUREMENT. tb_ref_drive_closed_loop.sp is sim/lock-time's tb_lock_time_batch.sp with two changes: the clamp starts at Vctrl = 0 (the Lock criterion's cold start; sim/lock-time's cold profile clamps at 0.9 V) and the REF source carries the (vlo, vhi, trf, duty) parameterisation of sim/reference-input-contract's deck, so the six variants are the same waveforms the open-loop record drove. Supplies, static pins, bias sources, ring symmetry break, clamp release and solver options are unchanged from that deck.",
+    "OPERATING POINT. 25 MHz REF, N = 4, 100 MHz CLK, Icp trim code 00 (one unit leg -- the code the Icp trim-code rule requires at 25 MHz), nominal skew (sw_stat_mismatch = 0), typical passives (MOS-only corner set). A fresh wideal control runs at every corner, so no number here depends on the 12.5 MHz / N = 8 baseline of #1256 or PR #1207.",
+    "BAND AND DETECTOR TRIM ARE PER CORNER, BY THE NORMATIVE RULES. The VCO band is the lowest 3-bit code whose f(Vctrl) brackets 100 MHz over the 0.9-2.7 V window (band-selection rule, DR-003 Decisions 4-5), read from sim/vco-tuning-range's current-pin table (record 20261118-021803-deb4ec0): B6 at fs/-40 C/3.63 V and at ff/-40 C/3.63 V, B4 at ss/125 C/2.97 V, B5 at every other corner here. The lock-detector window trim is selected once per process bundle at 27 C / 3.30 V (trim rule, DR-014, #411) and held across temperature and supply: ss 3, fs 6, typical and sf 7, ff 11. Both ride the `op` sweep axis; tb.json's `grid` binds each corner to its op point.",
+    "WHY THESE 13 CORNERS. The nine fs points cover the bundle with all seven negative open-loop delays (all on fs with wworst) and the startup gap at fs/125 C/3.30 V. ff/-40 C/3.63 V and ss/125 C/2.97 V are the two open-loop shift extremes (+0.4569 and -0.5198 ns); ss/125 C/2.97 V is also a charge-comparison corner. typical/27 C/3.30 V is the nominal centre and a charge-comparison corner; ff/-40 C/3.63 V is the third. sf/125 C/2.97 V adds the fourth MOS bundle's slow corner. The other 32 MOS corners, passive variation, mismatch and every other (f_ref, N, trim) operating point remain UNVERIFIED for closed-loop operation under legal REF drive.",
+    "PAIRING. Each rising VDD/2 crossing of REF is paired with the NEAREST rising VDD/2 crossing of FB (a monotone cursor, as sim/supply-sensitivity's phase_trace.awk does); a pair further apart than half a reference period is DROPPED rather than folded, and that REF cycle carries no phase. All six REF variants swing symmetrically about VDD/2 (0.2*VDD - 0.8*VDD included), so the mid-rail crossing is well defined for every one of them and is the only timing reference that is; FB is the divider's full-swing CMOS output.",
+    "WRAPPING. The signed phase error phi_i = t_fb,i - t_ref,i lies in (-T/2, +T/2) by construction of the pairing. In a type-II loop the settled static phase sits at the charge-pump balance point (within a few ns of zero), so a locked loop never approaches the wrap; a loop that is cycle-slipping does, and the slip shows as a phase jump of ~T between consecutive cycles, which the frequency half of the criterion rejects (see below). No unwrapping is applied: a wrap is a cycle slip and must fail.",
+    "PER-CYCLE FREQUENCY. The fractional CLK frequency error of REF cycle i (from REF edge i to edge i+1) is ferr_i = T_ref / (t_fb,i+1 - t_fb,i) - 1. The divider retimes FB from CLK, so exactly N CLK rising edges fall between consecutive FB rising edges and f_clk = N / (t_fb,i+1 - t_fb,i); the fractional error of CLK equals that of FB and is this closed form -- no per-cycle period count (whose resolution would be 1/N = 25 %) and no differencing of wrapped trig/targ delays. The N = 4 premise is CHECKED per point: raw_measures tclk200_a / tfb20_a give the late CLK and FB frequencies independently and derive.py reports clk_per_fb = f_clk / f_fb, which must read 4 on a settled point.",
+    "THE LOCK CRITERION, AS spec/pll.md STATES IT. A REF cycle [edge j, edge j+1] qualifies when |phi_j| <= 1 ns, |phi_j+1| <= 1 ns and |ferr_j+1| <= 1000 ppm. The loop is locked at the first j such that the 20 consecutive cycles [j, j+20] all qualify -- every phase sample in the window inside 1 ns AND every cycle's frequency inside 1000 ppm. A missing pair (dropped by the half-period rule) breaks the sequence: it is a non-qualifying cycle, never a skip. Lock time is t_ref,j - t_release with t_release = t_force + 10*tmax = 1.8 ns (the instant the Vctrl clamp has fully opened); row 9 requires lock time < 100 us, strictly. The window is searched over the WHOLE run, so a loop that locks, slips and re-locks reports its first qualifying window and its late-window drift separately.",
+    "WHY 101 us. The last eligible window must START before 100 us and spans 20 cycles = 0.8 us, so the transient runs to 101 us: every window that could start before 100 us is fully inside the trace.",
+    "DN GUARD. sim/README.md's closed-loop internal-timestep bound: .tran's 4th argument is the 100 ps ceiling (SIMENV_CLOSED_LOOP_TMAX). The standing guard is the mean PFD DN level over the last 10 % of the run against 3e-4 * VDD of the point: above -- detector resolved, the row's verdict means what it says; below on a lock PASS -- the apparent pass is REJECTED (FAIL); below on a row that did not lock -- SUSPECT, the failure to acquire cannot be attributed to the design or the window; not measured -- a measurement error. derive.py also reads the internal timestep out of the trace the deck actually wrote (dt_int_max, dt_int_mean) so a run above the ceiling is visible as such.",
+    "STIMULUS CHECKS. slew_ref (10-90 % over the APPLIED swing), thigh_ref / period (mid-rail duty) and vhi_meas / vlo_meas measure the waveform the DUT saw, not the one the manifest asked for. The manifest guards are the open-loop record's (<= 5.1 ns, 29.5-70.5 %) and are deliberately looser than the contract's 5 ns and 30-70 %: a point outside the guard is an infrastructure failure, and the record-level check requires stim_ok on every point.",
+    "COST, STATED BEFORE THE RUN. 101 us of closed-loop transient at the 100 ps ceiling is ~1.0-1.5 M internal timesteps on a DUT that has measured 225 s/us on the fleet (sim/supply-sensitivity/testbench-dyn's 40 us holds took 8893-9070 s): budget ~6 h per point, --timeout 43200, and 78 points at the layer's 8-instance ceiling is ~4 days of wall clock. Plan first (--backend batch without --batch-apply), run the six-point pilot, and only then the grid.",
+    "LIMITATIONS. (1) MOS-only: res_typical / moscap_typical / mimcap_typical at every point. (2) Nominal skew: no device mismatch. (3) One operating point of the ratified space; the Reference input row's duty, level and edge limits are evaluated at 25 MHz only. (4) Schematic level, no layout parasitics, no supply or substrate coupling of REF into the VCO rail. (5) The settled phase is where the loop parks under the ideal 4x-unit-leg bias sources every closed-loop campaign here uses, not under a real bias block."
+  ],
+  "dut": [
+    "design/netlist/pll_top.spice"
+  ],
+  "netlist": "tb_ref_drive_closed_loop.sp",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "iunit": "8u",
+    "fref": "25e6",
+    "nratio": "4",
+    "period": "40n",
+    "tmid": "20n",
+    "vctrl_ic": "0",
+    "t_force": "0.8n",
+    "tstep": "200p",
+    "tmax": "100p",
+    "tstop": "101u",
+    "ta": "90u",
+    "tb": "95u",
+    "tstim": "80u",
+    "sel0_code": "0",
+    "sel1_code": "1",
+    "sel2_code": "0",
+    "sel3_code": "0",
+    "sel4_code": "0",
+    "sel5_code": "0",
+    "p0_code": "0",
+    "p1_code": "0",
+    "p2_code": "0",
+    "p3_code": "0",
+    "p4_code": "0",
+    "p5_code": "0",
+    "cpb0_code": "0",
+    "cpb1_code": "0"
+  },
+  "options": [
+    "rshunt=1e12",
+    "itl4=200",
+    "reltol=1e-3",
+    "abstol=1e-9",
+    "vntol=1e-4",
+    "chgtol=1e-13"
+  ],
+  "analyses": [
+    "save v(ref) v(fb) v(clk) v(vctrl) v(lock) v(xdut.up) v(xdut.dn) v(xdut.vwin)",
+    "tran {tstep} {tstop} 0 {tmax}",
+    "wrdata ref_drive_trace.csv v(ref) v(fb)"
+  ],
+  "raw_files": {
+    "ref_drive_trace.csv": {
+      "description": "the two PFD inputs v(ref) and v(fb) at every internal timestep, for the whole 101 us; wrdata emits one (time, value) pair per vector",
+      "columns": ["t_ref", "ref", "t_fb", "fb"],
+      "retain": false
+    }
+  },
+  "raw_measures": {
+    "slew_ref": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vlo+0.1*(vhi-vlo)' rise=2000 targ v(ref) val='vlo+0.9*(vhi-vlo)' rise=2000"
+    },
+    "thigh_ref": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=2000 targ v(ref) val='vdd_val/2' fall=2000"
+    },
+    "vhi_meas": {
+      "analysis": "tran",
+      "expr": "max v(ref) from='tstim' to='tstim+1u'"
+    },
+    "vlo_meas": {
+      "analysis": "tran",
+      "expr": "min v(ref) from='tstim' to='tstim+1u'"
+    },
+    "phi_late_a": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=1 td='ta'",
+      "optional": true
+    },
+    "phi_late_b": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vdd_val/2' rise=1 td='tb' targ v(fb) val='vdd_val/2' rise=1 td='tb'",
+      "optional": true
+    },
+    "tclk200_a": {
+      "analysis": "tran",
+      "expr": "trig v(clk) val='vdd_val/2' rise=1 td='ta' targ v(clk) val='vdd_val/2' rise=201 td='ta'",
+      "optional": true
+    },
+    "tfb20_a": {
+      "analysis": "tran",
+      "expr": "trig v(fb) val='vdd_val/2' rise=1 td='ta' targ v(fb) val='vdd_val/2' rise=21 td='ta'",
+      "optional": true
+    },
+    "t_lock_last_rise": {
+      "analysis": "tran",
+      "expr": "when v(lock)='vdd_val/2' rise=last",
+      "optional": true
+    },
+    "lock_at_end": {
+      "analysis": "tran",
+      "expr": "find v(lock) at='tstop-1p'"
+    },
+    "vctrl_final": {
+      "analysis": "tran",
+      "expr": "find v(vctrl) at='tstop-1p'"
+    },
+    "vctrl_max": {
+      "analysis": "tran",
+      "expr": "max v(vctrl) from='0' to='tstop'"
+    },
+    "vctrl_min": {
+      "analysis": "tran",
+      "expr": "min v(vctrl) from='10*tmax' to='tstop'"
+    },
+    "up_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(xdut.up) from='0.9*tstop' to='tstop-1p'"
+    },
+    "dn_lvl": {
+      "analysis": "tran",
+      "expr": "avg v(xdut.dn) from='0.9*tstop' to='tstop-1p'"
+    }
+  },
+  "checks": {
+    "stim_ok": {
+      "min": 1
+    },
+    "trace_valid": {
+      "min": 1
+    }
+  },
+  "derived": {
+    "module": "derive.py",
+    "measures": [
+      "stim_ok",
+      "trace_valid",
+      "n_ref_cycles",
+      "dt_int_mean",
+      "dt_int_max",
+      "lock_pass",
+      "lock_time_s",
+      "phi_win_mean_ns",
+      "ferr_win_max_ppm",
+      "phi_late_ns",
+      "phi_late_drift_ns",
+      "ferr_late_ppm",
+      "clk_late_mhz",
+      "fb_late_mhz",
+      "clk_per_fb",
+      "dn_guard",
+      "verdict_code"
+    ],
+    "tables": [
+      "lock_by_point",
+      "drive_shift",
+      "phase_windows"
+    ]
+  },
+  "sweeps": {
+    "w": {
+      "description": "the REF waveform variant -- the same six points as sim/reference-input-contract's `w` axis: the ideal comparison drive, one variant per boundary of the Reference input contract, and the combination of limits",
+      "points": {
+        "wideal": {
+          "description": "the anchor and the control: full-rail 0 -> VDD, 200 ps edges (160 ps 10-90 %), 50 % duty",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wlevel": {
+          "description": "LEVELS at their stated worst: V_IL = 0.2*VDD, V_IH = 0.8*VDD, edges and duty unchanged from the anchor",
+          "params": {
+            "vlo": "0.2*vdd_val",
+            "vhi": "0.8*vdd_val",
+            "trf": "200p",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wedge": {
+          "description": "EDGE RATE at its stated worst: trf = 6.25 ns gives exactly 5.00 ns 10-90 %; full rail, 50 % duty",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "6.25n",
+            "duty": "0.5",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wd30": {
+          "description": "DUTY at the low end of the stated 30-70 % range, everything else at the anchor",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.3",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wd70": {
+          "description": "DUTY at the high end of the stated 30-70 % range, everything else at the anchor",
+          "params": {
+            "vlo": "0",
+            "vhi": "vdd_val",
+            "trf": "200p",
+            "duty": "0.7",
+            "pw": "duty*period-trf"
+          }
+        },
+        "wworst": {
+          "description": "the tested combination of limits -- 0.2*VDD - 0.8*VDD levels, 5.00 ns 10-90 % edges, 30 % duty",
+          "params": {
+            "vlo": "0.2*vdd_val",
+            "vhi": "0.8*vdd_val",
+            "trf": "6.25n",
+            "duty": "0.3",
+            "pw": "duty*period-trf"
+          }
+        }
+      }
+    },
+    "op": {
+      "description": "the VCO band and lock-detector window trim a corner runs at, both selected by the normative rules in spec/pll.md and bound to corners by the `grid` blocks",
+      "points": {
+        "b5ldt6": {
+          "description": "band 5 at the eight fs corners other than -40 C/3.63 V; detector trim code 6 is the trim rule's fs code",
+          "params": {
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0"
+          }
+        },
+        "b6ldt6": {
+          "description": "band 6 at fs/-40 C/3.63 V, where band 5's f(Vctrl) does not reach 100 MHz over 0.9-2.7 V; detector trim code 6",
+          "params": {
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "ldt0_code": "0",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0"
+          }
+        },
+        "b6ldt11": {
+          "description": "band 6 at ff/-40 C/3.63 V; detector trim code 11 is the trim rule's ff code",
+          "params": {
+            "b0_code": "0",
+            "b1_code": "1",
+            "b2_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "1"
+          }
+        },
+        "b5ldt7": {
+          "description": "band 5 at typical/27 C/3.30 V and sf/125 C/2.97 V; detector trim code 7 is the trim rule's typical and sf code",
+          "params": {
+            "b0_code": "1",
+            "b1_code": "0",
+            "b2_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "1",
+            "ldt3_code": "0"
+          }
+        },
+        "b4ldt3": {
+          "description": "band 4 at ss/125 C/2.97 V, the lowest band that reaches 100 MHz there; detector trim code 3 is the trim rule's ss code",
+          "params": {
+            "b0_code": "0",
+            "b1_code": "0",
+            "b2_code": "1",
+            "ldt0_code": "1",
+            "ldt1_code": "1",
+            "ldt2_code": "0",
+            "ldt3_code": "0"
+          }
+        }
+      }
+    }
+  },
+  "grid": [
+    {
+      "description": "fs at -40 C on the low and nominal supplies, where band 5 reaches 100 MHz over 0.9-2.7 V. fs is the bundle with all seven negative open-loop REF-to-UP delays (every one on wworst), so all nine of its (temperature, supply) cells run: 18 points",
+      "corners": ["fs"],
+      "temperatures_c": [-40],
+      "supplies": ["low", "nom"],
+      "axes": {
+        "op": ["b5ldt6"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "fs at -40 C / 3.63 V, where band 5's f(Vctrl) tops out below 100 MHz over the control window and the band-selection rule moves to band 6: 6 points",
+      "corners": ["fs"],
+      "temperatures_c": [-40],
+      "supplies": ["high"],
+      "axes": {
+        "op": ["b6ldt6"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "fs at 27 C and 125 C on every supply, band 5. fs/125 C/3.30 V is the open-loop record's startup gap (wlevel and wworst had no third UP rise) and the reduced-level point that record left unmeasured: 36 points",
+      "corners": ["fs"],
+      "temperatures_c": [27, 125],
+      "axes": {
+        "op": ["b5ldt6"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "ff at -40 C / 3.63 V, the open-loop shift's positive extreme (+0.4569 ns) and a charge-comparison corner; band 6 is the lowest band reaching 100 MHz there: 6 points",
+      "corners": ["ff"],
+      "temperatures_c": [-40],
+      "supplies": ["high"],
+      "axes": {
+        "op": ["b6ldt11"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "typical at 27 C / 3.30 V, the nominal centre and the third charge-comparison corner: 6 points",
+      "corners": ["typical"],
+      "temperatures_c": [27],
+      "supplies": ["nom"],
+      "axes": {
+        "op": ["b5ldt7"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "ss at 125 C / 2.97 V, the open-loop shift's negative extreme (-0.5198 ns); band 4 is the lowest band reaching 100 MHz there: 6 points",
+      "corners": ["ss"],
+      "temperatures_c": [125],
+      "supplies": ["low"],
+      "axes": {
+        "op": ["b4ldt3"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    },
+    {
+      "description": "sf at 125 C / 2.97 V, so the fourth MOS bundle is represented at its slow corner: 6 points",
+      "corners": ["sf"],
+      "temperatures_c": [125],
+      "supplies": ["low"],
+      "axes": {
+        "op": ["b5ldt7"],
+        "w": ["wideal", "wlevel", "wedge", "wd30", "wd70", "wworst"]
+      }
+    }
+  ]
+}

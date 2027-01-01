@@ -102,6 +102,10 @@ This page says what comes next and why. It does not restate status: the machine 
    pilot and 15 of those points were reused. The ruling calls for the pilot first on future
    runs. DR-045 Decision 7 explains the startup behavior at the two missing points (#1260).
    #499 owns the closed-loop lock and phase decision under legal reference drives.
+   `sim/reference-input-closed-loop` (DR-046, proposed) declares the 78-point cold-start
+   grid and its 1.5 µs fleet smoke converged 4 of 6 points (one launch refused for fleet
+   capacity). A full point is ~5 h at the 100 ps ceiling, so the pilot and the grid need a
+   dispatch budget that spans them; neither has run.
 4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
