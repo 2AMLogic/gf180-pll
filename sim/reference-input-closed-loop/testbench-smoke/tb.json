@@ -1,10 +1,10 @@
 {
   "name": "reference-input-closed-loop-smoke",
-  "description": "the 1.5 us cold-start SMOKE of sim/reference-input-closed-loop: the same deck, the same six REF drives at one corner, with the transient window cut from 101 us to 1.5 us so that convergence from Vctrl = 0, the written trace, the applied stimulus and the per-point cost can be checked for the price of minutes rather than the ~6 h a full point costs",
+  "description": "the 1.5 us cold-start SMOKE of sim/reference-input-closed-loop: the same deck, the same six REF drives at one corner, with the transient window cut from 101 us to 1.5 us so that convergence from Vctrl = 0, the written trace, the applied stimulus and the per-point cost can be checked for the price of minutes rather than the ~6.3 h a full point costs",
   "claim": "#499 pilot precondition -- not a lock result: every lock-time measure is None by construction at this window, because grade() refuses to read a lock verdict off a trace too short to host a window starting before 100 us",
   "methodology": [
     "WHAT THIS IS. sim/reference-input-closed-loop's deck (../testbench/tb_ref_drive_closed_loop.sp, referenced not copied) at typical/27 C/3.30 V on band 5 with detector trim 7, with tstop = 1.5 us instead of 101 us. The six REF drives run so the wworst and wlevel reduced-level starts and the 6.25 ns edges are exercised from Vctrl = 0, which is where a DC or release convergence problem would show.",
-    "WHAT IT ESTABLISHES. That the deck converges from the Vctrl = 0 clamp on the batch image's ngspice; that the trace the deck writes is VALID (starts at 0, ends at tstop, every internal step under the 100 ps ceiling, every REF edge present and on period); that the applied stimulus measures inside the guards (slew, mid-rail duty, levels); and the per-point wall clock and data volume, from which the full window's cost follows by the ratio of the windows. The per-point seconds and the raw file size are the numbers to read before committing 78 jobs of ~6 h each.",
+    "WHAT IT ESTABLISHES. That the deck converges from the Vctrl = 0 clamp on the batch image's ngspice; that the trace the deck writes is VALID (starts at 0, ends at tstop, every internal step under the 100 ps ceiling, every REF edge present and at its own tmid + k*T; n_clk_edges over n_fb_periods shows the CLK column the divider check counts); that the applied stimulus measures inside the guards (slew, mid-rail duty, levels); and the per-point wall clock and data volume, from which the full window's cost follows by the ratio of the windows. The per-point seconds and the raw file size are the numbers to read before committing 78 jobs of ~6.3 h each.",
     "WHAT IT DOES NOT. No lock verdict can come from a 1.5 us trace: derive.py's grade() returns lock_pass None unless the trace covers a full 20-cycle window starting before 100 us, so every point here reads verdict ERROR with lock_pass absent -- that is the smoke reading correctly, not a failure. The settled phase, the lock time and the 65 drive comparisons are sim/reference-input-closed-loop's to measure."
   ],
   "dut": [
@@ -59,16 +59,18 @@
   "analyses": [
     "save v(ref) v(fb) v(clk) v(vctrl) v(lock) v(xdut.up) v(xdut.dn) v(xdut.vwin)",
     "tran {tstep} {tstop} 0 {tmax}",
-    "wrdata ref_drive_trace.csv v(ref) v(fb)"
+    "wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)"
   ],
   "raw_files": {
     "ref_drive_trace.csv": {
-      "description": "the two PFD inputs v(ref) and v(fb) at every internal timestep, for the whole 101 us; wrdata emits one (time, value) pair per vector",
+      "description": "the two PFD inputs v(ref) and v(fb), and v(clk), at every internal timestep, for the whole 1.5 us; wrdata emits one (time, value) pair per vector",
       "columns": [
         "t_ref",
         "ref",
         "t_fb",
-        "fb"
+        "fb",
+        "t_clk",
+        "clk"
       ],
       "retain": false
     }
@@ -163,9 +165,13 @@
       "phi_late_ns",
       "phi_late_drift_ns",
       "ferr_late_ppm",
+      "late_settled",
       "clk_late_mhz",
       "fb_late_mhz",
+      "n_fb_periods",
+      "n_clk_edges",
       "clk_per_fb",
+      "div_ok",
       "dn_guard",
       "verdict_code"
     ],

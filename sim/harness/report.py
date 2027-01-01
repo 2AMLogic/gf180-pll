@@ -1927,8 +1927,12 @@ def render_record(record: dict, experiment: str) -> str:
     # a resistor deck, two distinct claims) must not cite the wrong path.
     tb_dir = tb.get("directory") or TESTBENCH_DIR
     phases = tb.get("phases") or []
+
+    def deck_path(deck: dict) -> str:
+        return deck.get("netlist_path") or f"sim/{experiment}/{tb_dir}/{deck['netlist']}"
+
     provenance = (
-        f"schematic (`sim/{experiment}/{tb_dir}/{tb['netlist']}`), "
+        f"schematic (`{deck_path(tb)}`), "
         f"netlist SHA-256 `{tb['netlist_sha256']}`"
     )
     if phases:
@@ -1936,7 +1940,7 @@ def render_record(record: dict, experiment: str) -> str:
         # minted from, with its own sha256, or a reader cannot tell which
         # stimulus produced which half of the result.
         decks = "; ".join(
-            f"`{p['name']}` — `sim/{experiment}/{tb_dir}/{p['netlist']}` "
+            f"`{p['name']}` — `{deck_path(p)}` "
             f"(SHA-256 `{p['netlist_sha256']}`)"
             for p in phases
         )
@@ -1960,7 +1964,7 @@ def render_record(record: dict, experiment: str) -> str:
         provenance = (
             "schematic export(s) "
             + " + ".join(f"`{d['path']}` (SHA-256 `{d['sha256']}`)" for d in tb["dut"])
-            + f" composed with stimulus `sim/{experiment}/{tb_dir}/{tb['netlist']}` "
+            + f" composed with stimulus `{deck_path(tb)}` "
             f"(SHA-256 `{tb['netlist_sha256']}`); composed SHA-256 "
             f"`{tb.get('composed_sha256')}` — this is what the netlist snapshot holds"
         )
@@ -2001,11 +2005,11 @@ def render_record(record: dict, experiment: str) -> str:
            or "N/A (corner-matrix claim, not a distribution claim)")
     )
     lines += _result_lines(record)
-    fragments = [p["netlist"] for p in phases] or [tb["netlist"]]
+    fragments = [deck_path(p) for p in phases] or [deck_path(tb)]
     lines += [
         "- **Links**:",
         "  - Testbench: "
-        + ", ".join(f"`sim/{experiment}/{tb_dir}/{n}`" for n in fragments)
+        + ", ".join(f"`{path}`" for path in fragments)
         + f", `sim/{experiment}/{tb_dir}/tb.json`",
         f"  - Netlist snapshot: `sim/{experiment}/{SNAPSHOT_DIR}/{record_id}.spice`",
         f"  - Raw logs: `sim/{experiment}/{CORNERS_DIR}/{record_id}/`",

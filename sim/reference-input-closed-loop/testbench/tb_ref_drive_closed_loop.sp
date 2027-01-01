@@ -19,9 +19,9 @@
 *      cold profile clamps at 0.9 V; this deck clamps at `vctrl_ic` = 0 and
 *      releases it the same way (a hard switch, Ron = 10 ohm, that opens
 *      after `t_force` over a 10*tmax ramp).  pll_top has no enable pin, so
-*      "enable-release" is the instant the loop is first free to move the
-*      control node: `t_force + 10*tmax`.  The reduction measures lock time
-*      from that instant and reports it beside the deck's t = 0.
+*      "enable-release" is read off the clamp.  The switch opens at the
+*      midpoint of its control ramp (1.3 ns); the reduction measures lock time
+*      from the ramp's END, `t_force + 10*tmax` = 1.8 ns.
 *   2. THE REFERENCE WAVEFORM IS THE SWEPT AXIS.  The REF source carries the
 *      same (vlo, vhi, trf, duty) parameterisation as
 *      sim/reference-input-contract/testbench/tb_reference_input_contract.spice,
@@ -42,9 +42,10 @@
 * 27 C / 3.30 V).  tb.json's `grid` states which op point each of the 13
 * corners runs and why those 13.
 *
-* WHAT IS WRITTEN.  `wrdata ref_drive_trace.csv v(ref) v(fb)` -- the two PFD
-* inputs, at every internal timestep (<= the 100 ps ceiling), for the whole
-* run.  derive.py pairs each REF rising VDD/2 crossing with the nearest FB
+* WHAT IS WRITTEN.  `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` -- the two
+* PFD inputs and CLK, at every internal timestep (<= the 100 ps ceiling), for
+* the whole run.  CLK is there to count: every FB period of a qualifying window
+* must hold exactly N CLK edges.  derive.py pairs each REF rising VDD/2 crossing with the nearest FB
 * rising VDD/2 crossing into a signed per-cycle phase error and differences it
 * into a per-cycle fractional frequency error, then searches for the FIRST 20
 * consecutive cycles that meet both halves of the Lock criterion.  Everything
@@ -136,8 +137,8 @@ xdut ref b0 b1 b2 cpb0 cpb1 ldt0 ldt1 ldt2 ldt3 p0 p1 p2 p3 p4 p5 sel0 sel1 sel2
 * because at the OLD 100 ps ramp (equal to the timestep ceiling) the Ron/Roff
 * discontinuity fit in one ceiling-sized step and ngspice could not resolve it
 * ("Timestep too small", 100 % reproducible at vctrl_ic = 0.9 V).  The
-* release is complete at `t_force + 10*tmax`; the reduction's lock time is
-* measured from that instant.
+* ramp is complete at `t_force + 10*tmax`, which is the reduction's origin for
+* lock time; with Vh = 0 the switch itself opens at the ramp's midpoint.
 vsetv vsetnode 0 dc 'vctrl_ic'
 vsctrl sctrl 0 pulse('vdd_val' 0 't_force' '10*tmax' '10*tmax' '2*tstop' '4*tstop')
 sforce vctrl vsetnode sctrl 0 SWFORCE

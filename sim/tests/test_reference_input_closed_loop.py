@@ -57,15 +57,15 @@ def cycles(n, *, phi=0.0, drift=0.0, t0=T_REF, period=T_REF, holes=(), bad=()):
     out = []
     for k in range(n):
         if k in holes:
-            out.append((t0 + k * period, None))
+            out.append((t0 + k * period, None, None))
         else:
             value = 2e-9 if k in bad else phi + drift * k
-            out.append((t0 + k * period, value))
+            out.append((t0 + k * period, value, k))
     return out
 
 
 def grade(cs, **kw):
-    args = {"t_release": T_RELEASE, "t_end": 101e-6}
+    args = {"t_release": T_RELEASE, "t_end": 101e-6, "clk_counts": [4] * len(cs)}
     args.update(kw)
     return DERIVE.grade(cs, T_REF, **args)
 
@@ -128,12 +128,12 @@ class TestInclusiveLimits(unittest.TestCase):
 
     def test_phase_exactly_one_ns_qualifies_on_both_ends_of_the_window(self):
         drift = self._ferr_for(0.0)
-        cs = [(T_REF + k * T_REF, PHI_1NS + drift * k) for k in range(30)]
+        cs = [(T_REF + k * T_REF, PHI_1NS + drift * k, k) for k in range(30)]
         self.assertEqual(grade(cs)["lock_pass"], 1.0)
 
     def test_phase_one_picosecond_over_fails(self):
         # 1 ns + 1 ps is 1.001 ns; well inside one float ulp of 1e-9 (1e-25).
-        cs = [(T_REF + k * T_REF, PHI_1NS + 1e-12) for k in range(30)]
+        cs = [(T_REF + k * T_REF, PHI_1NS + 1e-12, k) for k in range(30)]
         self.assertEqual(grade(cs)["lock_pass"], 0.0)
 
     def test_frequency_exactly_1000_ppm_qualifies_and_a_trifle_over_fails(self):
@@ -151,7 +151,7 @@ class TestInclusiveLimits(unittest.TestCase):
     def test_frequency_half_ppm_under_the_limit_passes_and_over_fails(self):
         for ppm, passes in ((999.0, True), (-999.0, True), (1001.0, False), (-1001.0, False)):
             drift = self._ferr_for(ppm)
-            cs = [(T_REF + k * T_REF, drift * k) for k in range(30)]
+            cs = [(T_REF + k * T_REF, drift * k, k) for k in range(30)]
             self.assertEqual(grade(cs)["lock_pass"] == 1.0, passes, ppm)
 
 
@@ -177,7 +177,8 @@ class TestTheHundredMicrosecondBound(unittest.TestCase):
         slipping = grade(cycles(40, phi=3e-9), t_end=1.5e-6)
         self.assertIsNone(slipping["lock_pass"])
         self.assertEqual(DERIVE.verdict_code(trace_valid=True, stim_ok=True,
-                                             lock_pass=None, dn_guard=2.0), 0.0)
+                                             lock_pass=None, dn_guard=2.0,
+                                             div_ok=None), 0.0)
 
     def test_a_full_length_trace_with_no_window_is_a_failure_to_acquire(self):
         cs = cycles(3000, phi=3e-9, t0=T_REF)
@@ -188,14 +189,14 @@ class TestPairingAndWrapping(unittest.TestCase):
     def test_nearest_edge_pairing_is_signed(self):
         ref = [1e-6, 1e-6 + T_REF, 1e-6 + 2 * T_REF]
         fb = [1e-6 + 2e-9, 1e-6 + T_REF - 1e-9, 1e-6 + 2 * T_REF + 5e-9]
-        self.assertEqual([p for _, p in DERIVE.pair_cycles(ref, fb, T_REF / 2)],
+        self.assertEqual([p for _, p, _ in DERIVE.pair_cycles(ref, fb, T_REF / 2)],
                          pytest_approx([2e-9, -1e-9, 5e-9]))
 
     def test_a_pair_at_exactly_half_a_period_is_dropped_not_folded(self):
         ref = [1e-6]
         for sign in (1, -1):
             fb = [1e-6 + sign * T_REF / 2]
-            self.assertEqual(DERIVE.pair_cycles(ref, fb, T_REF / 2), [(1e-6, None)])
+            self.assertEqual(DERIVE.pair_cycles(ref, fb, T_REF / 2), [(1e-6, None, None)])
 
     def test_a_pair_just_inside_half_a_period_is_kept(self):
         ref, fb = [1e-6], [1e-6 + T_REF / 2 - 1e-12]
@@ -205,15 +206,56 @@ class TestPairingAndWrapping(unittest.TestCase):
         # FB runs a whole reference period fast for one cycle: phi wraps from
         # just under +T/2 to just under -T/2 and the cycle's period is ~2 ns.
         cs = cycles(60)
-        cs[10] = (cs[10][0], T_REF / 2 - 1e-12)
-        cs[11] = (cs[11][0], -T_REF / 2 + 1e-12)
+        cs[10] = (cs[10][0], T_REF / 2 - 1e-12, 10)
+        cs[11] = (cs[11][0], -T_REF / 2 + 1e-12, 11)
         per = DERIVE.per_cycle(cs, T_REF)
         self.assertGreater(abs(per[10][4]), 10.0)  # a ~2 ns feedback period
         self.assertEqual(DERIVE.first_lock_window(cs, T_REF)[0], 12)
 
     def test_no_feedback_edges_at_all_leaves_every_cycle_unpaired(self):
         self.assertEqual(DERIVE.pair_cycles([1e-6, 1e-6 + T_REF], [], T_REF / 2),
-                         [(1e-6, None), (1e-6 + T_REF, None)])
+                         [(1e-6, None, None), (1e-6 + T_REF, None, None)])
+
+    def test_fb_at_twice_ref_is_not_lock(self):
+        # Every REF edge has an FB edge at zero phase; the pairs skip one each time.
+        ref = [T_REF + k * T_REF for k in range(60)]
+        fb = [T_REF + k * T_REF / 2 for k in range(120)]
+        cs = DERIVE.pair_cycles(ref, fb, T_REF / 2)
+        self.assertTrue(all(p == 0.0 or abs(p) < 1e-18 for _, p, _ in cs))
+        self.assertTrue(all(c[4] is None for c in DERIVE.per_cycle(cs, T_REF)))
+        self.assertIsNone(DERIVE.first_lock_window(cs, T_REF))
+        self.assertEqual(grade(cs, clk_counts=[4] * 120)["lock_pass"], 0.0)
+
+    def test_one_extra_fb_edge_breaks_the_window_it_falls_in(self):
+        ref = [T_REF + k * T_REF for k in range(60)]
+        fb = sorted(ref + [T_REF + 10.5 * T_REF])
+        cs = DERIVE.pair_cycles(ref, fb, T_REF / 2)
+        self.assertEqual(DERIVE.first_lock_window(cs, T_REF)[0], 11)
+
+
+class TestDividerRatio(unittest.TestCase):
+    def test_edges_are_counted_per_fb_period(self):
+        fb = [k * T_REF for k in range(1, 5)]
+        clk = [k * T_REF / 4 - 1e-9 for k in range(1, 20)]
+        self.assertEqual(DERIVE.clk_edges_per_fb_period(fb, clk), [4, 4, 4])
+
+    def test_every_period_must_hold_n_edges_not_just_the_mean(self):
+        edges = cycles(21)
+        self.assertEqual(DERIVE.divider_check(edges, [4] * 20, 4), (4.0, 1.0))
+        self.assertEqual(DERIVE.divider_check(edges, [8] * 20, 4), (8.0, 0.0))
+        self.assertEqual(DERIVE.divider_check(edges, [3, 5] * 10, 4), (4.0, 0.0))
+
+    def test_missing_clk_evidence_is_neither_a_ratio_nor_a_pass(self):
+        edges = cycles(21)
+        self.assertEqual(DERIVE.divider_check(edges, None, 4), (None, None))
+        self.assertEqual(DERIVE.divider_check(edges, [4] * 19, 4), (None, None))
+        out = grade(cycles(60), clk_counts=None)
+        self.assertEqual((out["lock_pass"], out["div_ok"]), (1.0, None))
+
+    def test_the_ratio_is_read_over_the_qualifying_window(self):
+        cs = cycles(60, bad=(10,))  # first window: edges 11 .. 31
+        self.assertEqual(grade(cs, clk_counts=[5] * 11 + [4] * 20 + [5] * 29)["div_ok"], 1.0)
+        self.assertEqual(grade(cs, clk_counts=[4] * 30 + [5] + [4] * 29)["div_ok"], 0.0)
 
 
 class TestPerCycleFrequency(unittest.TestCase):
@@ -238,7 +280,7 @@ class TestLateWindow(unittest.TestCase):
         cs = cycles(100, phi=0.8e-9, drift=-0.0005 * T_REF)
         late = DERIVE.late_window(cs, T_REF)
         self.assertAlmostEqual(late["phi_late_ns"] * 1e-9,
-                               sum(p for _, p in cs[-21:]) / 21, delta=1e-20)
+                               sum(p for _, p, _ in cs[-21:]) / 21, delta=1e-20)
         self.assertAlmostEqual(late["phi_late_drift_ns"] * 1e-9, -20 * 0.0005 * T_REF, places=15)
         self.assertAlmostEqual(late["ferr_late_ppm"] * 1e-6, 20 * T_REF / (20 * T_REF * 0.9995) - 1)
 
@@ -247,36 +289,62 @@ class TestLateWindow(unittest.TestCase):
         self.assertIsNone(late["phi_late_ns"])
         self.assertIsNone(late["phi_late_drift_ns"])
         self.assertIsNone(late["ferr_late_ppm"])
+        self.assertEqual(late["late_settled"], 0.0)
+
+    def settled(self, cs, **kw):
+        return DERIVE.late_window(cs, T_REF, **{"clk_counts": [4] * len(cs), **kw})["late_settled"]
+
+    def test_settled_needs_lock_drift_and_divider(self):
+        self.assertEqual(self.settled(cycles(100, phi=0.5e-9)), 1.0)
+        self.assertEqual(self.settled(cycles(100, phi=8e-9)), 0.0)      # steady, out of lock
+        self.assertEqual(self.settled(cycles(100, bad=(90,))), 0.0)     # one cycle out
+        self.assertEqual(self.settled(cycles(20)), 0.0)                 # too short to say
+        self.assertEqual(self.settled(cycles(100), clk_counts=None), 0.0)
+        self.assertEqual(self.settled(cycles(100), clk_counts=[8] * 100), 0.0)
+
+    def test_the_drift_limit_bites_inside_the_lock_criterion(self):
+        # 20 cycles at 5.1 ps each: every cycle is under 1 ns and 1000 ppm.
+        self.assertEqual(self.settled(cycles(100, drift=4.9e-12)), 1.0)
+        self.assertEqual(self.settled(cycles(100, drift=5.1e-12)), 0.0)
+        self.assertIsNotNone(DERIVE.first_lock_window(cycles(100, drift=5.1e-12), T_REF))
 
 
 def write_wrdata(path, *, tstop, dt=100e-12, period=T_REF, phi=1.5e-9,
-                 edge=200e-12, vdd=3.3, drop_last=0, corrupt=None, step_at=None):
-    """A synthetic (t, ref, t, fb) trace of a locked loop, with hooks for defects.
+                 edge=200e-12, vdd=3.3, drop_last=0, corrupt=None, step_at=None,
+                 fb_div=1, clk_div=4):
+    """A synthetic (t, ref, t, fb, t, clk) trace, with hooks for defects.
 
     Each waveform is a trapezoid whose rising VDD/2 crossing lands on
     ``offset + k*period`` and whose falling one lands half a period later;
-    FB's is REF's shifted by ``phi``.  ``edge`` = 2*dt, so every mid-rail
-    crossing is interpolated exactly (both straddling samples lie on a ramp).
+    FB's is REF's shifted by ``phi`` (seconds, or a function of time), and CLK
+    runs ``clk_div`` times as fast and leads FB by 2 ns.  ``fb_div`` speeds FB
+    up against REF.  ``edge`` = 2*dt, so every mid-rail crossing is interpolated
+    exactly (both straddling samples lie on a ramp).
     """
     rows = []
     n = int(round(tstop / dt))
     mid = 20e-9
+    phase = phi if callable(phi) else lambda t: phi
 
-    def wave(t, offset):
+    def wave(t, offset, period=period):
         w = ((t - offset + period / 2) % period) - period / 2
         if t < offset - period / 2:
             return 0.0
         if abs(w) < edge / 2:
             return vdd * (w + edge / 2) / edge
-        if period / 2 - edge / 2 <= w < period / 2 + edge / 2:
+        if period / 2 - edge / 2 <= w:
             return vdd * (period / 2 + edge / 2 - w) / edge
-        return vdd if 0 <= w < period / 2 else 0.0
+        if w < -period / 2 + edge / 2:
+            return vdd * (-period / 2 + edge / 2 - w) / edge
+        return vdd if 0 <= w else 0.0
 
     for i in range(n + 1 - drop_last):
         t = i * dt
         if step_at is not None and i == step_at:
             continue
-        rows.append(f"{t:.8e} {wave(t, mid):.8e} {t:.8e} {wave(t, mid + phi):.8e}")
+        p = phase(t)
+        rows.append(f"{t:.10e} {wave(t, mid):.6e} {t:.10e} {wave(t, mid + p, period / fb_div):.6e} "
+                    f"{t:.10e} {wave(t, mid + p - 2e-9, period / clk_div):.6e}")
     if corrupt is not None:
         rows[corrupt] = "not a number"
     path.write_text("\n".join(rows) + "\n")
@@ -294,7 +362,7 @@ class TestTraceValidity(unittest.TestCase):
         return DERIVE.parse_trace(self.path, tstop=tstop, tmax=100e-12)
 
     def test_a_well_formed_trace_is_valid_and_reports_its_timestep(self):
-        t, ref, fb, stats = self.parse(tstop=2e-6)
+        t, _, _, _, stats = self.parse(tstop=2e-6)
         self.assertIsNotNone(t)
         self.assertIsNone(stats["reason"])
         self.assertAlmostEqual(stats["dt_int_max"], 100e-12)
@@ -312,23 +380,57 @@ class TestTraceValidity(unittest.TestCase):
     def test_a_step_above_the_ceiling_is_invalid(self):
         self.assertIsNone(self.parse(tstop=1e-6, dt=150e-12)[0])
 
+    def rows(self, times):
+        self.path.write_text("".join(f"{t} 0 {t} 0 {t} 0\n" for t in times))
+        return DERIVE.parse_trace(self.path, tstop=float(times[-1]), tmax=100e-12)[-1]["reason"]
+
+    def test_a_step_four_percent_over_the_ceiling_is_invalid(self):
+        reason = self.rows(["0.0000000000e+00", "1.0000000000e-10", "2.0400000000e-10"])
+        self.assertIn("line 3 internal step 1.04e-10 s exceeds", reason)
+
+    def test_the_only_slack_on_the_ceiling_is_timestamp_rounding(self):
+        # Ten decimals at 20 ns resolve 1e-18 s: one last digit over is rounding,
+        # two are not.
+        grid = [f"{k}.0000000000e-10" for k in range(1, 10)] + [f"{k / 10:.10f}e-09" for k in range(10, 100)]
+        grid = ["0.0000000000e+00"] + grid + [f"{k / 100:.10f}e-08" for k in range(100, 201)]
+        self.assertIsNone(self.rows(grid + ["2.0100000001e-08"]))
+        self.assertIn("exceeds", self.rows(grid + ["2.0100000002e-08"]))
+        self.assertAlmostEqual(DERIVE.timestamp_ulp("1.0000000000e-04") / 1e-14, 1.0)
+        self.assertAlmostEqual(DERIVE.timestamp_ulp("0.25") / 1e-2, 1.0)
+
     def test_a_missing_ref_edge_is_invalid(self):
         # REF stops toggling for one period: the source is ideal, so this is a
         # defect of the trace, never a loop result.
         tstop, dt = 3e-6, 100e-12
         write_wrdata(self.path, tstop=tstop, dt=dt)
-        lines = self.path.read_text().splitlines()
         out = []
-        for line in lines:
-            t, ref, _, fb = line.split()
-            if 1.0e-6 <= float(t) < 1.0e-6 + T_REF:
-                ref = "0.00000000e+00"
-            out.append(f"{t} {ref} {t} {fb}")
+        for line in self.path.read_text().splitlines():
+            parts = line.split()
+            if 1.0e-6 <= float(parts[0]) < 1.0e-6 + T_REF:
+                parts[1] = "0.0"
+            out.append(" ".join(parts))
         self.path.write_text("\n".join(out) + "\n")
-        t, ref, fb, stats = DERIVE.parse_trace(self.path, tstop=tstop, tmax=100e-12)
-        ref_t = DERIVE.rising_crossings(t, ref, 1.65)
-        self.assertFalse(DERIVE.ref_edges_regular(ref_t, T_REF))
-        self.assertTrue(DERIVE.ref_edges_regular(ref_t[:20], T_REF))
+        t, ref, _, _, _ = DERIVE.parse_trace(self.path, tstop=tstop, tmax=100e-12)
+        self.assertIsNotNone(self.defect(DERIVE.rising_crossings(t, ref, 1.65), tstop=tstop))
+
+    def defect(self, ref_t, tstop=3e-6):
+        return DERIVE.ref_edge_defect(ref_t, T_REF, tmid=20e-9, tstop=tstop)
+
+    def test_ref_edges_are_checked_against_the_source_not_each_other(self):
+        full = [20e-9 + k * T_REF for k in range(75)]  # the last is at 2.98 us
+        self.assertIsNone(self.defect(full))
+        self.assertIn("0 REF edges", self.defect([]))
+        self.assertIsNotNone(self.defect(full[1:]))      # leading edge missing
+        self.assertIsNotNone(self.defect(full[:-1]))     # trailing edge missing
+        self.assertIsNotNone(self.defect(full[:30] + full[31:]))
+        self.assertIsNotNone(self.defect([t + 3e-9 for t in full]))  # regular, misplaced
+        self.assertIsNotNone(self.defect(full + [3.02e-6]))
+
+    def test_an_edge_due_exactly_at_tstop_may_or_may_not_have_crossed(self):
+        edges = [20e-9 + k * T_REF for k in range(38)]  # the smoke: the 38th is at 1.5 us
+        self.assertIsNone(self.defect(edges, tstop=1.5e-6))
+        self.assertIsNone(self.defect(edges[:-1], tstop=1.5e-6))
+        self.assertIsNotNone(self.defect(edges[:-2], tstop=1.5e-6))
 
     def test_crossings_are_linearly_interpolated(self):
         t = [0.0, 1e-10, 2e-10, 3e-10]
@@ -347,15 +449,17 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(DERIVE.dn_guard_code(3e-4 * 3.3, 3.3, 1.0), 2.0)
 
     def test_the_five_verdicts(self):
-        v = DERIVE.verdict_code
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=1.0, dn_guard=2.0), 4.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=0.0, dn_guard=2.0), 3.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=0.0, dn_guard=1.0), 2.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=1.0, dn_guard=0.0), 1.0)
-        self.assertEqual(v(trace_valid=False, stim_ok=True, lock_pass=1.0, dn_guard=2.0), 0.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=False, lock_pass=1.0, dn_guard=2.0), 0.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=None, dn_guard=2.0), 0.0)
-        self.assertEqual(v(trace_valid=True, stim_ok=True, lock_pass=1.0, dn_guard=None), 0.0)
+        def v(**kw):
+            return DERIVE.verdict_code(**{"trace_valid": True, "stim_ok": True, "lock_pass": 1.0,
+                                          "dn_guard": 2.0, "div_ok": 1.0, **kw})
+        self.assertEqual(v(), 4.0)
+        self.assertEqual(v(lock_pass=0.0), 3.0)
+        self.assertEqual(v(lock_pass=0.0, div_ok=None), 3.0)  # no window, no ratio to hold
+        self.assertEqual(v(lock_pass=0.0, dn_guard=1.0), 2.0)
+        self.assertEqual(v(dn_guard=0.0), 1.0)
+        for broken in ({"trace_valid": False}, {"stim_ok": False}, {"lock_pass": None},
+                       {"dn_guard": None}, {"div_ok": None}, {"div_ok": 0.0}):
+            self.assertEqual(v(**broken), 0.0, broken)
         self.assertEqual(DERIVE.VERDICT_WORD[4], "PASS")
 
     def test_stimulus_guards(self):
@@ -380,27 +484,33 @@ class TestVerdicts(unittest.TestCase):
 
     def test_scale_literals(self):
         for text, value in (("100p", 100e-12), ("101u", 101e-6), ("0.8n", 0.8e-9),
-                            ("25e6", 25e6), ("3.3", 3.3), ("1.5u", 1.5e-6), (2, 2.0)):
-            self.assertAlmostEqual(DERIVE.seconds(text), value)
+                            ("25e6", 25e6), ("3.3", 3.3), ("1.5u", 1.5e-6), (2, 2.0),
+                            ("25meg", 25e6), ("25MEG", 25e6), ("1g", 1e9), ("1t", 1e12),
+                            ("3k", 3e3), ("2m", 2e-3), ("4f", 4e-15), ("5a", 5e-18)):
+            self.assertTrue(math.isclose(DERIVE.seconds(text), value, rel_tol=1e-12), text)
 
 
-class TestDerivePointEndToEnd(unittest.TestCase):
-    """derive_point over a real (synthetic) wrdata file through a PointView."""
-
-    def _point(self, **kw):
+class SyntheticPoint:
+    def _point(self, w="wideal", **kw):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / DERIVE.TRACE
+        extra = kw.pop("params", {})
         write_wrdata(path, tstop=kw.pop("tstop", 2e-6), **kw)
         params = {"fref": "25e6", "tstop": "2u", "tmax": "100p", "t_force": "0.8n",
-                  "period": "40n", "vhi": "vdd_val", "vlo": "0"}
+                  "period": "40n", "vhi": "vdd_val", "vlo": "0", "tmid": "20n", "nratio": "4"}
+        params.update(extra)
         measurements = {"slew_ref": 160e-12, "thigh_ref": 20e-9, "vhi_meas": 3.3,
                         "vlo_meas": 0.0, "dn_lvl": 0.05, "tclk200_a": 2.0e-6,
                         "tfb20_a": 8e-7, "vctrl_final": 1.9}
-        return PointView(corner="typical", corner_id="typical_27c_3.30v_wideal_b5ldt7",
-                         temp_c=27.0, vdd=3.3, axes={"w": "wideal", "op": "b5ldt7"},
+        return PointView(corner="typical", corner_id=f"typical_27c_3.30v_{w}_b5ldt7",
+                         temp_c=27.0, vdd=3.3, axes={"w": w, "op": "b5ldt7"},
                          params=params, measurements=measurements,
                          raw_files={DERIVE.TRACE: RawFile(DERIVE.TRACE, path)})
+
+
+class TestDerivePointEndToEnd(SyntheticPoint, unittest.TestCase):
+    """derive_point over a real (synthetic) wrdata file through a PointView."""
 
     def test_a_locked_trace_reduces_to_phase_frequency_and_guard(self):
         out = DERIVE.derive_point(self._point(phi=1.5e-9))
@@ -412,7 +522,9 @@ class TestDerivePointEndToEnd(unittest.TestCase):
         self.assertAlmostEqual(out["ferr_late_ppm"], 0.0, places=3)
         self.assertAlmostEqual(out["clk_late_mhz"], 100.0)
         self.assertAlmostEqual(out["fb_late_mhz"], 25.0)
-        self.assertAlmostEqual(out["clk_per_fb"], 4.0)
+        self.assertEqual(out["n_clk_edges"], 4 * out["n_fb_periods"])
+        self.assertIsNone(out["clk_per_fb"])  # 1.5 ns never qualifies: no window to read it over
+        self.assertEqual(out["late_settled"], 0.0)
         self.assertEqual(out["dn_guard"], 2.0)
         self.assertIsNone(out["lock_pass"])  # 2 us cannot host a 100 us window
         self.assertEqual(out["verdict_code"], 0.0)
@@ -435,6 +547,73 @@ class TestDerivePointEndToEnd(unittest.TestCase):
         out = DERIVE.derive_point(point)
         self.assertEqual(out["dn_guard"], 1.0)
         self.assertEqual(out["verdict_code"], 0.0)
+
+
+class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
+    """101 us traces (on a 1 ns grid, for speed) through derive_point and the tables."""
+
+    def full(self, w="wideal", **kw):
+        point = self._point(w=w, tstop=101e-6, dt=1e-9, edge=2e-9,
+                            params={"tstop": "101u", "tmax": "1n"}, **kw)
+        point.measurements.update(DERIVE.derive_point(point))
+        return point
+
+    def table(self, name, *points):
+        run = RunView(experiment="x", measure_names=(), points=points)
+        table = getattr(DERIVE, name)(run)
+        return [dict(zip(table.columns, row)) for row in table.rows]
+
+    def shift(self, drive):
+        control = self.full(phi=0.2e-9)
+        self.assertEqual(control.measurements["verdict_code"], 4.0)
+        self.assertEqual(drive.measurements["verdict_code"], 4.0)  # row 9: the first window
+        row = next(r for r in self.table("drive_shift", control, drive)
+                   if (r["process"], r["w"]) == ("typical", "wedge"))
+        return row["status"], row["shift_ns"]
+
+    def test_a_settled_pair_reports_its_shift(self):
+        drive = self.full("wedge", phi=0.5e-9)
+        self.assertEqual((drive.measurements["clk_per_fb"], drive.measurements["div_ok"]), (4.0, 1.0))
+        self.assertEqual(self.shift(drive), ("settled", "0.3000"))
+
+    def test_a_loop_that_locks_then_sits_8ns_off_is_unsettled(self):
+        drive = self.full("wedge", phi=lambda t: 0.2e-9 if t < 50e-6 else 8e-9)
+        self.assertAlmostEqual(drive.measurements["phi_late_ns"], 8.0, places=3)
+        self.assertEqual(self.shift(drive), ("unsettled", ""))
+
+    def test_a_loop_that_locks_then_drifts_is_unsettled(self):
+        drive = self.full("wedge", phi=lambda t: 0.2e-9 + max(0.0, t - 100e-6) * 0.01125)
+        self.assertLess(drive.measurements["ferr_late_ppm"], -10000)
+        self.assertEqual(self.shift(drive), ("unsettled", ""))
+
+    def test_a_drifting_control_unsettles_the_pair_too(self):
+        control = self.full(phi=lambda t: 0.2e-9 if t < 50e-6 else 8e-9)
+        rows = self.table("drive_shift", control, self.full("wedge", phi=0.2e-9))
+        row = next(r for r in rows if (r["process"], r["w"]) == ("typical", "wedge"))
+        self.assertEqual((row["status"], row["shift_ns"]), ("unsettled", ""))
+
+    def test_fb_at_twice_ref_fails(self):
+        m = self.full(phi=0.2e-9, fb_div=2, clk_div=8).measurements
+        self.assertEqual((m["lock_pass"], m["verdict_code"]), (0.0, 3.0))
+
+    def test_a_wrong_divider_ratio_is_an_error_not_a_pass(self):
+        m = self.full(phi=0.2e-9, clk_div=5).measurements
+        self.assertEqual((m["lock_pass"], m["clk_per_fb"], m["div_ok"]), (1.0, 5.0, 0.0))
+        self.assertEqual(m["verdict_code"], 0.0)
+
+    def test_the_point_table_carries_the_timestep_and_the_reason(self):
+        good = self._point(w="wideal")
+        bad = self._point(w="wedge", corrupt=1)
+        gone = self._point(w="wd30")
+        gone.raw_files[DERIVE.TRACE].path.unlink()
+        for point in (good, bad, gone):
+            point.measurements.update(DERIVE.derive_point(point))
+        rows = {r["w"]: r for r in self.table("lock_by_point", good, bad, gone)}
+        self.assertEqual((rows["wideal"]["dt_int_mean_ps"], rows["wideal"]["dt_int_max_ps"]),
+                         ("100.00", "100.00"))
+        self.assertEqual(rows["wideal"]["trace_reason"], "")
+        self.assertEqual(rows["wedge"]["trace_reason"], "line 2 is not numeric")
+        self.assertEqual(rows["wd30"]["trace_reason"], "no trace file")
 
 
 def split_id(pid):
@@ -522,7 +701,7 @@ class TestCoverageCounts(unittest.TestCase):
         views = []
         for pid in self.ids:
             bundle, temp, vdd, drive, op = split_id(pid)
-            m = {"verdict_code": 4.0, "phi_late_ns": 0.5, "dn_lvl": 0.05}
+            m = {"verdict_code": 4.0, "phi_late_ns": 0.5, "late_settled": 1.0, "dn_lvl": 0.05}
             views.append(PointView(corner=bundle, corner_id=pid, temp_c=temp, vdd=vdd,
                                    axes={"w": drive, "op": op}, measurements=dict(m)))
         table = DERIVE.drive_shift(RunView(experiment="x", measure_names=(), points=tuple(views)))
@@ -536,7 +715,8 @@ class TestCoverageCounts(unittest.TestCase):
     def test_an_absent_point_is_still_listed_as_missing_evidence(self):
         views = tuple(PointView(corner="typical", corner_id=f"typical_27c_3.30v_{w}_b5ldt7",
                                 temp_c=27.0, vdd=3.3, axes={"w": w, "op": "b5ldt7"},
-                                measurements={"verdict_code": 4.0, "phi_late_ns": 0.5})
+                                measurements={"verdict_code": 4.0, "phi_late_ns": 0.5,
+                                              "late_settled": 1.0})
                       for w in ("wideal", "wlevel", "wedge", "wd30", "wd70"))
         table = DERIVE.drive_shift(RunView(experiment="x", measure_names=(), points=views))
         rows = {(r[0], r[3]): r for r in table.rows}
@@ -552,7 +732,8 @@ class TestCoverageCounts(unittest.TestCase):
             bundle, temp, vdd, drive, op = split_id(pid)
             return PointView(corner=bundle, corner_id=pid, temp_c=temp, vdd=vdd,
                              axes={"w": drive, "op": op},
-                             measurements={"verdict_code": code, "phi_late_ns": phi})
+                             measurements={"verdict_code": code, "phi_late_ns": phi,
+                                           "late_settled": 1.0})
         base = [view(f"typical_27c_3.30v_wideal_b5ldt7", 4.0, 0.5),
                 view("typical_27c_3.30v_wworst_b5ldt7", 4.0, 0.9),
                 view("ss_125c_2.97v_wideal_b4ldt3", 3.0, None),
@@ -598,6 +779,19 @@ class TestCoverageCounts(unittest.TestCase):
         self.assertEqual(smoke["derived"]["tables"], [])
         self.assertEqual(smoke["netlist"], "../testbench/tb_ref_drive_closed_loop.sp")
         self.assertEqual(len(testbench.load(CAMPAIGN / "testbench-smoke").declared_grid()), 6)
+
+    def test_the_smoke_record_cites_the_deck_where_it_is(self):
+        deck = "sim/reference-input-closed-loop/testbench/tb_ref_drive_closed_loop.sp"
+        for directory in ("testbench", "testbench-smoke"):
+            provenance = testbench.load(CAMPAIGN / directory).provenance()
+            self.assertEqual(provenance["netlist_path"], deck)
+        self.assertTrue((SIM_DIR.parent / deck).is_file())
+
+    def test_both_manifests_write_clk_and_declare_the_same_measures(self):
+        smoke = json.loads((CAMPAIGN / "testbench-smoke" / "tb.json").read_text())
+        self.assertEqual(smoke["analyses"], self.manifest["analyses"])
+        self.assertIn("wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)", smoke["analyses"])
+        self.assertEqual(smoke["derived"]["measures"], self.manifest["derived"]["measures"])
 
 
 if __name__ == "__main__":
