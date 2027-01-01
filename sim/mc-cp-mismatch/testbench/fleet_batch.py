@@ -1,7 +1,6 @@
 """Validate mc-cp-mismatch deck-list inputs, submission receipts and collected logs."""
 
 import csv
-import hashlib
 import json
 import math
 import os
@@ -25,11 +24,13 @@ ENGINE = "47"
 # as wide. The 184-unit default grid (100/16/16/20) still fits one job per
 # corner; the 1,020-unit grid of 200/200/200/20 (#1092) becomes two.
 UNITS_PER_JOB = int(os.environ.get("FLEET_UNITS_PER_JOB", "512"))
-# The worker and completion rules are shared with sim/vco-tuning-range.
+
 LIB = EXP.parent / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 import fleet_receipt  # noqa: E402
+from fleet_receipt import accepted_job, load, request_name, require, save, sha, submit  # noqa: E402
+
 # Units allowed to END in a solver error (testbench/nonconverged-units.txt).
 # They are composed and run like any other; only these may be collected as
 # errored attempts. Anything else not passing fails the collection.
@@ -43,26 +44,6 @@ METRICS = {
     "pfd": {"MCPFD": ["qnet"]},
     "dff": {"tcq_r": ["tcq_r"], "tcq_f": ["tcq_f"]},
 }
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def load(path):
-    return json.loads(path.read_text())
-
-
-def save(path, value):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, sort_keys=True, indent=1) + "\n")
-    tmp.replace(path)
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
 
 require(UNITS_PER_JOB >= 1, "FLEET_UNITS_PER_JOB must be a positive integer")
 
@@ -178,12 +159,6 @@ def cached(work, tag, unit):
     return receipt
 
 
-def request_name(request, units):
-    keys = [units[d["id"]]["key"] for d in request["decks"]]
-    fingerprint = sha(json.dumps([request, keys], sort_keys=True).encode())
-    return f"request-{fingerprint}.json"
-
-
 def compose(batch, units, jobs):
     work = batch.parent.parent
     # Ledger every launched request before regrouping: a unit cached since the
@@ -252,38 +227,6 @@ def compose(batch, units, jobs):
     save(batch / "requests.json", {
         "expected_sha256": sha((batch / "units.tsv").read_bytes()), "requests": active})
     print(f"{len(units)} expected units, {len(units) - count} verified cached, {count} pending")
-
-
-def checkpoint_job(batch, name, jobs, result):
-    job_id = result["job_id"]
-    require(isinstance(job_id, str) and re.fullmatch(r"[\w.-]+", job_id), "missing job ID")
-    jobs[name] = job_id
-    save(batch / "accepted.json", jobs)
-    return job_id
-
-
-def accepted_job(batch, name, jobs):
-    if name in jobs:
-        return jobs[name]
-    # klt checkpoints the launch before returning control to submit.
-    receipt = batch / Path(name).stem / "batch-receipt.json"
-    if receipt.exists():
-        return checkpoint_job(batch, name, jobs, load(receipt))
-    return None
-
-
-def submit(batch, name, jobs):
-    if accepted_job(batch, name, jobs) is not None:
-        return
-    out = batch / Path(name).stem
-    cmd = ["klt", "sim", str(batch / name), "--submit-only", "--wait-for-capacity", "600",
-           "-o", str(out), "--format", "json"]
-    print(f"Submitting {name}", flush=True)
-    proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, text=True)
-    if proc.returncode:
-        sys.stderr.write(proc.stdout)
-        raise ValueError(f"{name}: submit refused (exit {proc.returncode})")
-    checkpoint_job(batch, name, jobs, json.loads(proc.stdout))
 
 
 def collect(batch, name, job_id, units):

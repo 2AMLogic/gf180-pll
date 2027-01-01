@@ -1,4 +1,4 @@
-"""sim/lib/fleet_receipt.py: the worker and completion rules both fleet collectors share."""
+"""Shared launch recovery, worker and completion rules for both fleet collectors."""
 
 import importlib.util
 import json
@@ -198,6 +198,23 @@ class BothCollectors(unittest.TestCase):
         rows = [f"{tag}\t{stage}\ttypical_27c_3.30v\t900\t{deck}\n" for tag in (self.GOOD, self.BAD)]
         (batch / "units.tsv").write_text("".join(rows))
         return batch, fleet.expected_units(batch), log, root
+
+    def test_submit_recovers_a_launch_then_prefers_the_saved_job(self):
+        for campaign in CAMPAIGNS:
+            with self.subTest(campaign):
+                fleet = collector(campaign)
+                batch, _, _, _ = self.grid(fleet, campaign)
+                fleet.main("compose", batch)
+                name, = fleet.load(batch / "requests.json")["requests"]
+                receipt = batch / Path(name).stem / "batch-receipt.json"
+                receipt.parent.mkdir()
+                fleet.save(receipt, {"job_id": "job-1"})
+                with patch.object(subprocess, "run", side_effect=AssertionError("duplicate submit")):
+                    fleet.main("submit", batch)
+                    # Once checkpointed, even an unreadable launch receipt can be ignored.
+                    receipt.write_text("")
+                    fleet.main("submit", batch)
+                    self.assertEqual(fleet.load(batch / "accepted.json"), {name: "job-1"})
 
     def test_a_cached_receipt_is_vetted_by_the_shared_worker_rule(self):
         for campaign in CAMPAIGNS:
