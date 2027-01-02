@@ -13,25 +13,36 @@ function, so the regression tests can hand them a synthetic trace:
                      The only slack on the ceiling is the rounding of the two
                      printed timestamps.
 ``ref_edge_defect``  the reference is an ideal source, so every REF crossing
-                     must sit at ``tmid + k*T`` and none may be missing at
-                     either end or in between; a defect invalidates the trace.
+                     must sit at ``tmid + k*T``, to the precision of the
+                     printed trace, and none may be missing at either end or in
+                     between; a defect invalidates the trace.
 ``pair_cycles``      each REF rising VDD/2 crossing takes the NEAREST FB rising
                      VDD/2 crossing; |phi| >= T/2 is dropped, not folded, and
-                     that cycle carries no phase.  The FB edge's index is kept.
-``per_cycle``         ``ferr_i = T / (t_fb,i - t_fb,i-1) - 1``, the fractional
-                     frequency error of cycle i; ``None`` where a phase is, or
-                     where the two FB edges are not CONSECUTIVE (an edge in
-                     between means FB is not at the frequency the pair implies).
+                     that cycle carries no phase.  FB is CLK retimed by the
+                     divider's output flop, so the last CLK rising crossing at
+                     or before that FB edge is the one that launched it: the
+                     CORRESPONDING CLK edge, kept beside the phase.
+``per_cycle``         ``ferr_i = T / (t_clk,i - t_clk,i-1) - 1``, the fractional
+                     CLK frequency error of cycle i, from the two corresponding
+                     CLK edges' own timestamps -- N CLK periods.  Neither REF's
+                     placement nor the flop's clock-to-Q delay enters it.
+                     ``None`` where a phase is, or where the two FB edges are
+                     not CONSECUTIVE.
 ``first_lock_window`` the earliest j with cycles j .. j+19 ALL qualifying --
                      every phase sample inside 1 ns and every cycle's
                      frequency inside 1000 ppm.  A missing pair is a
                      non-qualifying cycle, never a skip.
 ``divider_check``    exactly N CLK edges in EVERY FB period of that window.
-                     ``ferr`` is CLK's error only under that premise, so an
-                     apparent lock without it is an ERROR, not a PASS.
-``late_window``      the last 20 cycles' phase, and whether they are SETTLED:
-                     every cycle still meets the Lock criterion and the phase
-                     moves no more than ``DRIFT_LIMIT_S`` end to end.
+                     The span above is N CLK periods only under that premise,
+                     so an apparent lock without it is an ERROR, not a PASS.
+``late_window``      the last 20 cycles' FB-REF phase and CLK-REF offset, and
+                     whether they are SETTLED: every cycle still meets the Lock
+                     criterion and neither moves more than ``DRIFT_LIMIT_S``
+                     end to end.  The drive comparison is of the CLK offset.
+
+Limits are compared with an allowance for floating-point arithmetic only
+(``rounding``, under a femtosecond): an edge exactly on an inclusive limit
+qualifies however the subtraction rounds, and nothing else is let through.
 
 Lock time is ``t_ref,j - t_release`` with ``t_release = t_force + 10*tmax``,
 the END of the clamp's control ramp (pll_top has no enable pin), and row 9
@@ -61,6 +72,7 @@ from bisect import bisect_right
 from dataclasses import replace
 from math import floor, isfinite
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parents[1]
@@ -83,14 +95,16 @@ DRIFT_LIMIT_S = 100e-12
 LOCK_TIME_LIMIT_S = 100e-6
 #: sim/README.md's DN-branch floor, as a fraction of the point's supply.
 ACC_DN_FRAC = 3e-4
-#: The open-loop record's stimulus guards, deliberately looser than the
-#: contract's 5 ns and 30-70 %: a point outside them is an infrastructure
-#: failure, not a DUT result.
-SLEW_GUARD_S = 5.1e-9
-DUTY_GUARD = (0.295, 0.705)
-LEVEL_GUARD_FRAC = 0.02
-#: Every REF edge must sit at tmid + k*T within this: the source is ideal.
-REF_EDGE_TOL_S = 2e-9
+#: spec/pll.md, Reference input: the limits every drive must meet.
+EDGE_MAX_S = 5e-9
+DUTY_RANGE = (0.30, 0.70)
+VIL_MAX_FRAC, VIH_MIN_FRAC = 0.2, 0.8
+#: Numeric rounding of the stimulus measures, and nothing more.  ``.measure``
+#: values carry six significant digits -- half a digit is 50 fs at 12-28 ns and
+#: 5 uV at 3.63 V -- and ngspice places a source corner to within 5e-5 of the
+#: timestep ceiling, 5 fs at each end.
+STIM_TIME_TOL_S = 0.1e-12
+STIM_LEVEL_TOL_V = 1e-5
 
 VERDICT_WORD = {4: "PASS", 3: "FAIL", 2: "SUSPECT", 1: "REJECTED", 0: "ERROR"}
 DN_PASS, DN_SUSPECT, DN_FAIL = 2.0, 1.0, 0.0
@@ -112,21 +126,36 @@ def seconds(literal) -> float:
 
 
 def timestamp_ulp(token: str) -> float:
-    """The weight of the last printed digit of ``'1.0000000000e-04'`` [s]."""
+    """The weight of the last printed digit of ``'1.0000000000e-04'`` [s].
+
+    Zero is the run's origin and is exact: ``0.0000000000e+00`` has no rounding
+    to allow for, where its exponent would claim 100 ps of it.
+    """
+    if float(token) == 0.0:
+        return 0.0
     mantissa, _, exponent = token.lower().partition("e")
     return 10.0 ** (int(exponent or 0) - len(mantissa.partition(".")[2]))
+
+
+def rounding(t: float) -> float:
+    """What floating-point arithmetic can put on a difference of two crossings
+    near time ``t`` [s]: each is two stored timestamps and an interpolation.
+    Under 1e-18 s at 101 us."""
+    return 16 * sys.float_info.epsilon * abs(t)
 
 
 def parse_trace(path: Path, *, tstop: float, tmax: float, tstart: float = 0.0):
     """One pass over the wrdata file -> ``(t, ref, fb, clk, stats)``.
 
-    ``stats`` carries ``dt_int_max``, ``dt_int_mean``, ``n_rows`` and, when the
-    trace is rejected, ``reason``.  A rejected trace comes back with its four
+    ``stats`` carries ``dt_int_max``, ``dt_int_mean``, ``n_rows``, ``t_digit``
+    (the coarsest last printed digit of any timestamp) and, when the trace is
+    rejected, ``reason``.  A rejected trace comes back with its four
     arrays ``None`` and the stats populated, so the record can say WHY.
     """
     reject = lambda reason: (None, None, None, None, {**stats, "reason": reason})  # noqa: E731
     t_out, ref_out, fb_out, clk_out = [], [], [], []
-    stats = {"dt_int_max": None, "dt_int_mean": None, "n_rows": 0, "reason": None}
+    stats = {"dt_int_max": None, "dt_int_mean": None, "n_rows": 0, "t_digit": 0.0,
+             "reason": None}
     prev_t = prev_token = None
     over = None  # the first step above the ceiling: (line, step)
     width = None
@@ -162,10 +191,12 @@ def parse_trace(path: Path, *, tstop: float, tmax: float, tstart: float = 0.0):
             prev_t, prev_token = t, parts[0]
     if not t_out:
         return reject("empty trace")
+    # Time only grows, so the last timestamp has the coarsest last digit.
+    stats["t_digit"] = timestamp_ulp(prev_token)
     steps = [b - a for a, b in zip(t_out, t_out[1:])]
     stats["dt_int_max"] = max(steps) if steps else 0.0
     stats["dt_int_mean"] = (t_out[-1] - t_out[0]) / (len(t_out) - 1) if len(t_out) > 1 else 0.0
-    if t_out[0] > tstart + tmax:
+    if t_out[0] != tstart:
         return reject(f"trace starts at {t_out[0]:.3g} s, not {tstart:.3g} s")
     if t_out[-1] < tstop - tmax:
         return reject(f"trace ends at {t_out[-1]:.6g} s before tstop {tstop:.6g} s")
@@ -185,34 +216,63 @@ def rising_crossings(t, v, vth: float) -> list[float]:
     return out
 
 
-def ref_edge_defect(ref_t, period: float, *, tmid: float, tstop: float,
-                    tol: float = REF_EDGE_TOL_S):
+def ref_edge_defect(ref_t, period: float, *, tmid: float, tstop: float, tol: float):
     """Why the REF crossings are not ``tmid + k*period`` over the run, or ``None``.
 
     The reference is an ideal source, so a hole in its edges -- at either end
-    or in between -- is a defect of the trace and not a loop result; no lock
-    time may be read across one.  An edge due within ``tol`` of ``tstop`` may or
-    may not have crossed, so it is allowed and not required.
+    or in between -- or an edge off its instant is a defect of the trace and
+    not a loop result; no lock time may be read across one.  ``tol`` is the
+    trace's own precision, the last printed digit of its timestamps: every
+    drive's ramp is straight through VDD/2 for longer than one internal step
+    either side, so the interpolated crossing is exact but for that rounding.
+    An edge due within ``tol`` of ``tstop`` may or may not have crossed, so it is
+    allowed and not required.
     """
+    tol += rounding(tstop)
     required = floor((tstop - tol - tmid) / period) + 1
     allowed = floor((tstop + tol - tmid) / period) + 1
     if not max(required, 1) <= len(ref_t) <= allowed:
         return f"{len(ref_t)} REF edges where the source has {required}"
     for k, tr in enumerate(ref_t):
         if abs(tr - (tmid + k * period)) > tol:
-            return f"REF edge {k} at {tr:.6g} s is missing or off-period"
+            return f"REF edge {k} at {tr:.12g} s is missing or off-period"
     return None
 
 
 # -------------------------------------------------------------- the cycles --
 
-def pair_cycles(ref_t, fb_t, half_period: float):
-    """``[(t_ref, phi_s, k_fb), ...]`` -- nearest FB crossing per REF edge.
+class Edge(NamedTuple):
+    """One REF rising crossing and what it pairs with; ``None`` = no pair."""
 
-    ``k_fb`` is that crossing's index in ``fb_t``.  A pair further apart than
-    half a reference period is dropped rather than folded, and that REF edge
-    carries ``None`` for both.  The cursor over ``fb_t`` is
-    monotone, so a REF edge never pairs with an FB edge an earlier one took.
+    t_ref: float
+    phi: float | None = None      #: FB - REF at the PFD inputs [s]
+    k_fb: int | None = None       #: index of that FB crossing
+    t_clk: float | None = None    #: the CLK crossing that launched it
+    k_clk: int | None = None      #: index of that CLK crossing
+
+    @property
+    def clk_offset(self):
+        """CLK - REF [s], signed: where the output sits against the reference."""
+        return None if self.t_clk is None else self.t_clk - self.t_ref
+
+
+class Cycle(NamedTuple):
+    """A REF cycle, edge to edge; ``ferr`` is CLK's fractional frequency error."""
+
+    start: Edge
+    end: Edge
+    ferr: float | None
+
+
+def pair_cycles(ref_t, fb_t, clk_t, half_period: float) -> list[Edge]:
+    """One ``Edge`` per REF crossing: the nearest FB crossing, and the CLK
+    crossing that launched it.
+
+    A pair half a reference period or more apart is dropped rather than
+    folded, and that REF edge carries no phase and no CLK edge.  The cursor over
+    ``fb_t`` is monotone, so a REF edge never pairs with an FB edge an earlier
+    one took.  The CLK edge is the last at or before the FB edge, the only one
+    the divider's output flop can have launched it from.
     """
     out = []
     j = 0
@@ -220,35 +280,41 @@ def pair_cycles(ref_t, fb_t, half_period: float):
         while j + 1 < len(fb_t) and (fb_t[j + 1] - tr) ** 2 < (fb_t[j] - tr) ** 2:
             j += 1
         phi = fb_t[j] - tr if fb_t else None
-        paired = phi is not None and -half_period < phi < half_period
-        out.append((tr, phi, j) if paired else (tr, None, None))
+        if phi is None or abs(phi) >= half_period - rounding(tr):
+            out.append(Edge(tr))
+            continue
+        c = bisect_right(clk_t, fb_t[j] + rounding(fb_t[j])) - 1
+        out.append(Edge(tr, phi, j, *((clk_t[c], c) if c >= 0 else (None, None))))
     return out
 
 
-def per_cycle(cycles, period: float):
-    """``[(t_ref_start, t_ref_end, phi_start, phi_end, ferr), ...]``.
+def per_cycle(edges, period: float) -> list[Cycle]:
+    """One ``Cycle`` per pair of neighbouring REF edges.
 
-    Cycle i runs from REF edge i to edge i+1.  ``ferr`` is the fractional FB
-    frequency error over the cycle -- ``T / (t_fb,end - t_fb,start) - 1`` -- and
-    is ``None`` whenever either phase is, or when the two FB edges are not
-    consecutive: with an edge skipped between them the span is not one FB
-    period, and FB at 2x REF would otherwise read zero error.
+    ``ferr = T / (t_clk,end - t_clk,start) - 1`` between the two corresponding
+    CLK edges: four CLK periods at N = 4 (``divider_check`` enforces the count).
+    FB's own period is not used, because it also carries any change in the
+    output flop's clock-to-Q delay, and 40 ps of that is the whole 1000 ppm.
+    ``None`` whenever either edge has no pair or no CLK edge, or when the two FB
+    edges are not consecutive, so FB at 2x REF is not a lock.
     """
     out = []
-    for (t0, p0, k0), (t1, p1, k1) in zip(cycles, cycles[1:]):
+    for a, b in zip(edges, edges[1:]):
         ferr = None
-        if p0 is not None and p1 is not None and k1 == k0 + 1:
-            span = period + (p1 - p0)
+        if a.t_clk is not None and b.t_clk is not None and b.k_fb == a.k_fb + 1:
+            span = b.t_clk - a.t_clk
             ferr = period / span - 1.0 if span > 0 else None
-        out.append((t0, t1, p0, p1, ferr))
+        out.append(Cycle(a, b, ferr))
     return out
 
 
 def cycle_qualifies(cycle, phi_limit: float = PHI_LIMIT_S, ferr_limit: float = FERR_LIMIT) -> bool:
-    _, _, p0, p1, ferr = cycle
-    if p0 is None or p1 is None or ferr is None:
+    a, b, ferr = cycle
+    if a.phi is None or b.phi is None or ferr is None:
         return False
-    return abs(p0) <= phi_limit and abs(p1) <= phi_limit and abs(ferr) <= ferr_limit
+    slack = rounding(b.t_ref)
+    return (abs(a.phi) <= phi_limit + slack and abs(b.phi) <= phi_limit + slack
+            and abs(ferr) <= ferr_limit + slack / (b.t_ref - a.t_ref))
 
 
 def first_lock_window(cycles, period: float, *, needed: int = LOCK_CYCLES,
@@ -271,25 +337,16 @@ def first_lock_window(cycles, period: float, *, needed: int = LOCK_CYCLES,
     return None
 
 
-def clk_edges_per_fb_period(fb_t, clk_t) -> list[int]:
-    """CLK rising edges in each FB period: entry k spans FB edges k to k+1."""
-    at = [bisect_right(clk_t, t) for t in fb_t]
-    return [b - a for a, b in zip(at, at[1:])]
-
-
-def divider_check(edges, clk_counts, nratio: int):
+def divider_check(edges, nratio: int):
     """``(clk_per_fb, div_ok)`` over a window of consecutive paired edges.
 
     ``div_ok`` is 1 only when EVERY FB period of the window holds exactly
     ``nratio`` CLK edges, so 3 and 5 do not average to a pass.  Both are
-    ``None`` when the window or the CLK evidence is incomplete.
+    ``None`` when an edge has no CLK evidence or an FB edge was skipped.
     """
-    first, last = edges[0][2], edges[-1][2]
-    if clk_counts is None or first is None or last is None:
+    if any(e.k_clk is None for e in edges) or edges[-1].k_fb - edges[0].k_fb != len(edges) - 1:
         return None, None
-    counts = clk_counts[first:last]
-    if last - first != len(edges) - 1 or len(counts) != len(edges) - 1:
-        return None, None
+    counts = [b.k_clk - a.k_clk for a, b in zip(edges, edges[1:])]
     return sum(counts) / len(counts), 1.0 if all(c == nratio for c in counts) else 0.0
 
 
@@ -298,7 +355,7 @@ def divider_check(edges, clk_counts, nratio: int):
 def grade(cycles, period: float, *, t_release: float, t_end: float,
           needed: int = LOCK_CYCLES, time_limit: float = LOCK_TIME_LIMIT_S,
           phi_limit: float = PHI_LIMIT_S, ferr_limit: float = FERR_LIMIT,
-          clk_counts=None, nratio: int = 4):
+          nratio: int = 4):
     """The lock half of the verdict from the paired cycles, and the divider
     evidence (``clk_per_fb``, ``div_ok``) over the window it was read from.
 
@@ -306,7 +363,8 @@ def grade(cycles, period: float, *, t_release: float, t_end: float,
     whole bound (a window starting just before ``time_limit`` through its
     ``needed`` cycles), so a short trace, whatever it shows, never reads as a
     lock verdict in either direction. The first window's phase and frequency
-    are still reported when one is found.
+    are still reported when one is found. Nor is "never locked" read off a trace
+    whose FB edges have no CLK edge at all: that is missing evidence.
     """
     out = {
         "lock_pass": None, "lock_time_s": None, "phi_win_mean_ns": None,
@@ -319,48 +377,58 @@ def grade(cycles, period: float, *, t_release: float, t_end: float,
                               ferr_limit=ferr_limit)
     if found is not None:
         start, window = found
-        lock_time = cycles[start][0] - t_release
+        lock_time = cycles[start].t_ref - t_release
         out["lock_time_s"] = lock_time
         if full:
-            out["lock_pass"] = 1.0 if lock_time < time_limit else 0.0
-        phis = [c[2] for c in window] + [window[-1][3]]
+            # Strict: a start ON the bound fails however the subtraction rounds.
+            below = lock_time < time_limit - rounding(cycles[start].t_ref)
+            out["lock_pass"] = 1.0 if below else 0.0
+        phis = [e.phi for e in cycles[start:start + needed + 1]]
         out["phi_win_mean_ns"] = sum(phis) / len(phis) * 1e9
-        out["ferr_win_max_ppm"] = max(abs(c[4]) for c in window) * 1e6
+        out["ferr_win_max_ppm"] = max(abs(c.ferr) for c in window) * 1e6
         out["clk_per_fb"], out["div_ok"] = divider_check(
-            cycles[start:start + needed + 1], clk_counts, nratio)
-    elif full:
+            cycles[start:start + needed + 1], nratio)
+    elif full and (any(e.k_clk is not None for e in cycles) or all(e.phi is None for e in cycles)):
         out["lock_pass"] = 0.0
     return out
 
 
-def late_window(cycles, period: float, needed: int = LOCK_CYCLES, *,
-                clk_counts=None, nratio: int = 4, drift_limit: float = DRIFT_LIMIT_S):
-    """The last ``needed`` cycles: phase, drift, frequency error, and settling.
+def late_window(cycles, period: float, needed: int = LOCK_CYCLES, *, nratio: int = 4,
+                drift_limit: float = DRIFT_LIMIT_S):
+    """The last ``needed`` cycles: phase, CLK offset, drifts, frequency, settling.
 
-    The three quantities are ``None`` when any phase in the window is missing
-    or an FB edge is skipped: a mean over the survivors would hide it.
+    ``phi_late_*`` is FB - REF, what the detector holds; ``clk_late_*`` is
+    CLK - REF, where the output sits.  They differ by the output flop's
+    clock-to-Q delay, which is measured here and assumed nowhere.  Every
+    quantity is ``None`` when any edge in the window is unpaired or an FB edge
+    is skipped: a mean over the survivors would hide it.
     ``late_settled`` is 1 only when every one of these cycles meets the Lock
-    criterion, the phase moves no more than ``drift_limit`` from the first edge
-    to the last, and every FB period holds ``nratio`` CLK edges.  Row 9 grades
-    the FIRST window, so a loop that locked and then left is caught only here.
+    criterion, neither offset moves more than ``drift_limit`` from the first
+    edge to the last, and every FB period holds ``nratio`` CLK edges.  Row 9
+    grades the FIRST window, so a loop that locked and then left is caught only
+    here.
     """
-    out = {"phi_late_ns": None, "phi_late_drift_ns": None, "ferr_late_ppm": None,
-           "late_settled": 0.0}
-    if len(cycles) < needed + 1:
-        return out
+    out = {"phi_late_ns": None, "phi_late_drift_ns": None, "clk_late_ns": None,
+           "clk_late_drift_ns": None, "ferr_late_ppm": None, "late_settled": 0.0}
     tail = cycles[-(needed + 1):]
-    if any(p is None for _, p, _ in tail) or tail[-1][2] - tail[0][2] != needed:
+    if len(tail) < needed + 1 or any(e.phi is None for e in tail):
         return out
-    phis = [p for _, p, _ in tail]
-    t0, p0, _ = tail[0]
-    t1, p1, _ = tail[-1]
-    out["phi_late_ns"] = sum(phis) / len(phis) * 1e9
-    out["phi_late_drift_ns"] = (p1 - p0) * 1e9
-    span = (t1 + p1) - (t0 + p0)
+    first, last = tail[0], tail[-1]
+    if last.k_fb - first.k_fb != needed:
+        return out
+    out["phi_late_ns"] = sum(e.phi for e in tail) / len(tail) * 1e9
+    out["phi_late_drift_ns"] = (last.phi - first.phi) * 1e9
+    if any(e.t_clk is None for e in tail):
+        return out
+    out["clk_late_ns"] = sum(e.clk_offset for e in tail) / len(tail) * 1e9
+    out["clk_late_drift_ns"] = (last.clk_offset - first.clk_offset) * 1e9
+    span = last.t_clk - first.t_clk
     out["ferr_late_ppm"] = (needed * period / span - 1.0) * 1e6 if span > 0 else None
+    still = drift_limit + rounding(last.t_ref)
     if (all(cycle_qualifies(c) for c in per_cycle(tail, period))
-            and abs(p1 - p0) <= drift_limit
-            and divider_check(tail, clk_counts, nratio)[1] == 1.0):
+            and abs(last.phi - first.phi) <= still
+            and abs(last.clk_offset - first.clk_offset) <= still
+            and divider_check(tail, nratio)[1] == 1.0):
         out["late_settled"] = 1.0
     return out
 
@@ -396,21 +464,31 @@ def level(literal, vdd: float) -> float:
 
 
 def stimulus_ok(measurements, params, vdd: float):
-    """``(stim_ok, duty_meas)``: the waveform the DUT saw against the guards."""
-    slew = measurements.get("slew_ref")
-    thigh = measurements.get("thigh_ref")
-    vhi, vlo = measurements.get("vhi_meas"), measurements.get("vlo_meas")
-    if slew is None or thigh is None or vhi is None or vlo is None:
+    """``(stim_ok, duty_meas)``: the waveform the DUT saw, against the contract
+    AND against the drive this point is labelled with.
+
+    Both are needed.  The contract alone would pass a mislabelled legal drive,
+    and the label alone would pass whatever the manifest asked for.  The six
+    drives sit ON the contract's limits by design, so each comparison allows the
+    rounding of a printed measure and nothing else.
+    """
+    names = ("slew_ref", "slew_ref_fall", "thigh_ref", "vhi_meas", "vlo_meas")
+    rise, fall, thigh, vhi, vlo = (measurements.get(name) for name in names)
+    if None in (rise, fall, thigh, vhi, vlo):
         return 0.0, None
     period = seconds(params["period"])
-    duty = thigh / period
-    want_hi = level(params["vhi"], vdd)
-    want_lo = level(params["vlo"], vdd)
-    span = want_hi - want_lo
-    ok = (slew <= SLEW_GUARD_S and DUTY_GUARD[0] <= duty <= DUTY_GUARD[1]
-          and abs(vhi - want_hi) <= LEVEL_GUARD_FRAC * span
-          and abs(vlo - want_lo) <= LEVEL_GUARD_FRAC * span)
-    return (1.0 if ok else 0.0), duty
+    near = lambda got, want, tol: abs(got - want) <= tol  # noqa: E731
+    legal = (max(rise, fall) <= EDGE_MAX_S + STIM_TIME_TOL_S
+             and DUTY_RANGE[0] * period - STIM_TIME_TOL_S <= thigh
+             <= DUTY_RANGE[1] * period + STIM_TIME_TOL_S
+             and vhi >= VIH_MIN_FRAC * vdd - STIM_LEVEL_TOL_V
+             and vlo <= VIL_MAX_FRAC * vdd + STIM_LEVEL_TOL_V)
+    edge = 0.8 * seconds(params["trf"])  # 10-90 % of a linear ramp
+    selected = (near(rise, edge, STIM_TIME_TOL_S) and near(fall, edge, STIM_TIME_TOL_S)
+                and near(thigh, seconds(params["duty"]) * period, STIM_TIME_TOL_S)
+                and near(vhi, level(params["vhi"], vdd), STIM_LEVEL_TOL_V)
+                and near(vlo, level(params["vlo"], vdd), STIM_LEVEL_TOL_V))
+    return (1.0 if legal and selected else 0.0), thigh / period
 
 
 # ----------------------------------------------------------- the harness --
@@ -436,17 +514,20 @@ def _reduce_point(point):
     if cached is not None and cached[0] == signature:
         return cached[1]
     t, ref, fb, clk, stats = parse_trace(raw.path, tstop=tstop, tmax=tmax)
-    cycles, clk_counts = [], None
+    cycles, n_fb, n_clk = [], 0, 0
     if t is not None:
         vth = point.vdd / 2.0
         ref_t = rising_crossings(t, ref, vth)
-        stats["reason"] = ref_edge_defect(ref_t, period, tmid=seconds(p["tmid"]), tstop=tstop)
+        stats["reason"] = ref_edge_defect(ref_t, period, tmid=seconds(p["tmid"]), tstop=tstop,
+                                          tol=stats["t_digit"])
         if stats["reason"] is None:
-            fb_t = rising_crossings(t, fb, vth)
-            cycles = pair_cycles(ref_t, fb_t, period / 2.0)
-            clk_counts = clk_edges_per_fb_period(fb_t, rising_crossings(t, clk, vth))
+            fb_t, clk_t = rising_crossings(t, fb, vth), rising_crossings(t, clk, vth)
+            cycles = pair_cycles(ref_t, fb_t, clk_t, period / 2.0)
+            if fb_t:
+                n_fb = len(fb_t) - 1
+                n_clk = bisect_right(clk_t, fb_t[-1]) - bisect_right(clk_t, fb_t[0])
     result = {"stats": stats, "reason": stats["reason"], "cycles": cycles,
-              "clk_counts": clk_counts, "nratio": nratio, "period": period,
+              "n_fb_periods": n_fb, "n_clk_edges": n_clk, "nratio": nratio, "period": period,
               "t_release": t_release, "tstop": tstop}
     _cache[point.corner_id] = (signature, result)
     return result
@@ -466,12 +547,12 @@ def derive_point(point) -> dict:
         out["trace_valid"] = 1.0
         cycles = reduced["cycles"]
         out["n_ref_cycles"] = len(cycles)
-        divider = {"clk_counts": reduced["clk_counts"], "nratio": reduced["nratio"]}
+        nratio = reduced["nratio"]
         out.update(grade(cycles, reduced["period"], t_release=reduced["t_release"],
-                         t_end=reduced["tstop"], **divider))
-        out.update(late_window(cycles, reduced["period"], **divider))
-        out["n_fb_periods"] = len(reduced["clk_counts"])
-        out["n_clk_edges"] = sum(reduced["clk_counts"])
+                         t_end=reduced["tstop"], nratio=nratio))
+        out.update(late_window(cycles, reduced["period"], nratio=nratio))
+        out["n_fb_periods"] = reduced["n_fb_periods"]
+        out["n_clk_edges"] = reduced["n_clk_edges"]
     for name in ("tclk200_a", "tfb20_a"):
         value = point.get(name)
         if value is not None and value > 0:
@@ -507,10 +588,11 @@ def _window_rows(reduced, point, which, count=LOCK_CYCLES + 1):
     per = per_cycle(cycles, reduced["period"])
     rows = []
     for k in edges:
-        t_ref, phi, _ = cycles[k]
-        ferr = per[k - 1][4] if k >= 1 and k - 1 < len(per) else None
-        rows.append((point.corner_id, which, k, _fmt(t_ref * 1e6, "%.4f"),
-                     _fmt(phi * 1e9 if phi is not None else None, "%.4f"),
+        edge = cycles[k]
+        ferr = per[k - 1].ferr if k >= 1 and k - 1 < len(per) else None
+        rows.append((point.corner_id, which, k, _fmt(edge.t_ref * 1e6, "%.4f"),
+                     _fmt(edge.phi * 1e9 if edge.phi is not None else None, "%.4f"),
+                     _fmt(edge.clk_offset * 1e9 if edge.t_clk is not None else None, "%.4f"),
                      _fmt(ferr * 1e6 if ferr is not None else None, "%.1f")))
     return rows
 
@@ -518,10 +600,11 @@ def _window_rows(reduced, point, which, count=LOCK_CYCLES + 1):
 def lock_by_point(run) -> DerivedTable:
     columns = ("corner_id", "process", "temp_c", "vdd_v", "w", "op", "verdict",
                "lock_time_us", "phi_win_mean_ns", "ferr_win_max_ppm", "phi_late_ns",
-               "phi_late_drift_ns", "ferr_late_ppm", "late_settled", "clk_late_mhz",
+               "phi_late_drift_ns", "clk_late_ns", "clk_late_drift_ns", "ferr_late_ppm",
+               "late_settled", "clk_late_mhz",
                "fb_late_mhz", "clk_per_fb", "div_ok",
                "dn_lvl", "dn_guard", "lock_at_end", "vctrl_final", "vctrl_max", "vctrl_min",
-               "slew_ref_ns", "duty_meas", "stim_ok", "trace_valid", "n_ref_cycles",
+               "slew_ref_ns", "slew_ref_fall_ns", "duty_meas", "stim_ok", "trace_valid", "n_ref_cycles",
                "dt_int_mean_ps", "dt_int_max_ps", "trace_reason")
     rows = []
     for point in _points(run):
@@ -537,13 +620,15 @@ def lock_by_point(run) -> DerivedTable:
             _fmt(m["lock_time_s"] * 1e6 if m.get("lock_time_s") is not None else None, "%.4f"),
             _fmt(m.get("phi_win_mean_ns"), "%.4f"), _fmt(m.get("ferr_win_max_ppm"), "%.1f"),
             _fmt(m.get("phi_late_ns"), "%.4f"), _fmt(m.get("phi_late_drift_ns"), "%.4f"),
+            _fmt(m.get("clk_late_ns"), "%.4f"), _fmt(m.get("clk_late_drift_ns"), "%.4f"),
             _fmt(m.get("ferr_late_ppm"), "%.1f"), _fmt(m.get("late_settled"), "%g"),
             _fmt(m.get("clk_late_mhz"), "%.4f"), _fmt(m.get("fb_late_mhz"), "%.4f"),
             _fmt(m.get("clk_per_fb"), "%.4f"), _fmt(m.get("div_ok"), "%g"), _fmt(m.get("dn_lvl"), "%.3e"),
             _fmt(m.get("dn_guard"), "%g"), _fmt(m.get("lock_at_end"), "%.3f"),
             _fmt(m.get("vctrl_final"), "%.4f"), _fmt(m.get("vctrl_max"), "%.4f"),
             _fmt(m.get("vctrl_min"), "%.4f"),
-            _fmt(m.get("slew_ref") * 1e9 if m.get("slew_ref") is not None else None, "%.4f"),
+            *(_fmt(m[name] * 1e9 if m.get(name) is not None else None, "%.4f")
+              for name in ("slew_ref", "slew_ref_fall")),
             _fmt(duty, "%.4f"), _fmt(m.get("stim_ok"), "%g"), _fmt(m.get("trace_valid"), "%g"),
             _fmt(m.get("n_ref_cycles"), "%d"), _fmt(m.get("dt_int_mean"), "%.2f"),
             _fmt(m.get("dt_int_max"), "%.2f"), reason,
@@ -555,9 +640,12 @@ def lock_by_point(run) -> DerivedTable:
         notes=(
             "lock_time_us is measured from t_release = t_force + 10*tmax (the end of the clamp's "
             "release ramp); row 9 requires it below 100. phi_late_ns is the mean signed FB-REF "
-            "mid-rail offset over the last 20 REF cycles; phi_late_drift_ns is its end-to-end change "
-            "over that window; ferr_late_ppm is 20*T/(t_fb,end - t_fb,start) - 1. late_settled is 1 "
-            "when every one of those cycles meets the Lock criterion, |phi_late_drift_ns| <= 0.1 and "
+            "mid-rail offset over the last 20 REF cycles, clk_late_ns the mean signed CLK-REF offset "
+            "over the same cycles (CLK's rising edge is the one that launched each FB edge), and the "
+            "two *_drift_ns their end-to-end changes; ferr_*_ppm are CLK's frequency error from those "
+            "CLK edges' timestamps, per cycle for ferr_win_max_ppm and over all 20 for ferr_late_ppm. "
+            "late_settled is 1 when every one of those cycles meets the Lock criterion, neither drift "
+            "exceeds 0.1 in magnitude and "
             "the divider ratio holds; the verdict grades the FIRST window, so PASS with "
             "late_settled = 0 is a loop that locked and then left. clk_per_fb is CLK edges per FB "
             "period over the first qualifying window, counted in the trace; div_ok is 1 when every "
@@ -565,23 +653,24 @@ def lock_by_point(run) -> DerivedTable:
             "cross-checks. trace_reason says why trace_valid is 0. verdict: PASS locked in time with "
             "the detector resolved; FAIL not locked in time with the detector resolved; SUSPECT not "
             "locked and the detector below the DN floor (attribution withheld); REJECTED an apparent "
-            "lock below the DN floor; ERROR invalid trace, stimulus outside the guard, missing guard "
-            "data, or an apparent lock without div_ok = 1.",
+            "lock below the DN floor; ERROR invalid trace, a stimulus that breaks the contract or is not "
+            "this point's drive, missing guard data, or an apparent lock without div_ok = 1.",
         ),
     )
 
 
-DRIVES = ("wlevel", "wedge", "wd30", "wd70", "wworst")
+def declared_ids():
+    """The 78 corner ids the manifest's grid promises."""
+    from harness import testbench
+    return sorted(p.corner_id for p in testbench.load(HERE).declared_grid())
 
 
 def declared_comparisons():
     """The 65 (corner, drive) pairs the manifest's grid promises: every non-ideal
     drive at each of the 13 corners, read from tb.json so a point that never
     completed is still accounted for rather than silently absent."""
-    from harness import testbench
-    ids = sorted(p.corner_id for p in testbench.load(HERE).declared_grid())
     keys = []
-    for pid in ids:
+    for pid in declared_ids():
         bundle, rest = pid.split("_", 1)
         temp, rest = rest.split("c_", 1)
         vdd, rest = rest.split("v_", 1)
@@ -594,7 +683,8 @@ def declared_comparisons():
 def drive_shift(run) -> DerivedTable:
     """The 65 drive/control comparisons: 13 corners x 5 non-ideal drives."""
     columns = ("process", "temp_c", "vdd_v", "w", "op", "control_verdict", "drive_verdict",
-               "status", "phi_control_ns", "phi_drive_ns", "shift_ns")
+               "status", "clk_control_ns", "clk_drive_ns", "shift_ns",
+               "phi_control_ns", "phi_drive_ns")
     by = {}
     for point in list(run.points) + list(run.failed_points):
         by[(point.corner, point.temp_c, point.vdd, point.axes.get("w", ""))] = point
@@ -604,8 +694,8 @@ def drive_shift(run) -> DerivedTable:
         drive = by.get((bundle, temp, vdd, w))
         cv = control.measurements.get("verdict_code") if control is not None else None
         dv = drive.measurements.get("verdict_code") if drive is not None else None
-        cp = control.measurements.get("phi_late_ns") if control is not None else None
-        dp = drive.measurements.get("phi_late_ns") if drive is not None else None
+        late = lambda q, name: q.measurements.get(name) if q is not None else None  # noqa: E731
+        cp, dp = late(control, "clk_late_ns"), late(drive, "clk_late_ns")
         settled = all(q is not None and q.measurements.get("late_settled") == 1.0
                       for q in (control, drive))
         word = lambda c: VERDICT_WORD.get(int(c), "absent") if c is not None else "absent"  # noqa: E731
@@ -629,22 +719,25 @@ def drive_shift(run) -> DerivedTable:
             bundle, _fmt(temp, "%g"), _fmt(vdd, "%.2f"), w, op, word(cv), word(dv), status,
             _fmt(cp, "%.4f"), _fmt(dp, "%.4f"),
             _fmt(dp - cp, "%.4f") if status == "settled" else "",
+            _fmt(late(control, "phi_late_ns"), "%.4f"), _fmt(late(drive, "phi_late_ns"), "%.4f"),
         ))
     return DerivedTable(
         name="drive_shift", columns=columns, rows=tuple(rows),
-        description="65 drive/control comparisons: the signed change in settled REF-to-FB timing "
+        description="65 drive/control comparisons: the signed change in settled REF-to-CLK timing "
                     "against the ideal drive at the same corner, or why it is unavailable",
         notes=(
-            "shift_ns = phi_late_ns(drive) - phi_late_ns(wideal) at the same corner. FB is CLK "
-            "retimed by the divider and its output flop, a path whose delay does not depend on how "
-            "REF is driven, so the REF-to-CLK timing change equals this REF-to-FB change. Reported "
+            "shift_ns = clk_late_ns(drive) - clk_late_ns(wideal) at the same corner, each the mean signed "
+            "CLK-REF mid-rail offset over the last 20 REF cycles, read from CLK's own edges. Positive "
+            "means CLK later against REF. phi_control_ns and phi_drive_ns are the FB-REF phases beside "
+            "it: FB is CLK retimed by the divider's output flop, whose clock-to-Q delay is not assumed "
+            "equal between drives, so their difference is not the output shift. Reported "
             "only for a settled, locked pair. control-failed: the ideal drive did not lock, so the "
             "corner has no reference phase; control-rejected / drive-rejected: an apparent lock "
             "whose DN guard fell below the floor; drive-miss: the control locked and this drive "
             "did not; suspect: a DN guard below the floor withholds attribution on one side; "
             "unsettled: both locked, but on one side late_settled is not 1 -- the last 20 cycles do "
             "not all meet the Lock criterion, or the phase still drifts by more than 0.1 ns across "
-            "them; "
+            "them, in FB-REF or in CLK-REF; "
             "missing-evidence: a point that did not complete or did not measure. The row set is "
             "the manifest's own 13 x 5, so an absent point is listed, never dropped. The open-loop "
             "REF-to-UP shift of record 20261221-053627-de47ed5 is a different quantity and is not "
@@ -654,7 +747,7 @@ def drive_shift(run) -> DerivedTable:
 
 
 def phase_windows(run) -> DerivedTable:
-    columns = ("corner_id", "window", "k", "t_ref_us", "phi_ns", "ferr_ppm")
+    columns = ("corner_id", "window", "k", "t_ref_us", "phi_ns", "clk_ns", "ferr_ppm")
     rows = []
     for point in _points(run):
         reduced = _reduce_point(point)
@@ -665,19 +758,41 @@ def phase_windows(run) -> DerivedTable:
         description="the per-cycle phase and frequency error of the first qualifying window "
                     "('lock') and of the last 20 REF cycles ('late'), per point",
         notes=("k indexes REF rising VDD/2 crossings from t = 0; t_ref_us is that crossing; "
-               "phi_ns is the signed FB-minus-REF offset (nearest-edge pairing, dropped beyond "
-               "half a period); ferr_ppm is T/(t_fb,k - t_fb,k-1) - 1 for the cycle ending at k."),
+               "phi_ns is the signed FB-minus-REF offset (nearest-edge pairing, dropped at half a "
+               "period or more); clk_ns is the signed CLK-minus-REF offset of the CLK edge that "
+               "launched that FB edge; ferr_ppm is T/(t_clk,k - t_clk,k-1) - 1 between those CLK "
+               "edges, for the cycle ending at k."),
     )
 
 
-def derive_tables(run):
-    tables = [lock_by_point(run), drive_shift(run), phase_windows(run)]
+def campaign_verdict(run):
+    """``(verdict, note)`` for the whole campaign, over the DECLARED grid.
+
+    ``pass`` needs every one of the 78 declared points, by id. A point the run
+    planned and did not deliver makes it ``incomplete``, and so does a run that
+    does not say what it planned and is short of the grid. An intentional
+    subset -- the pilot, which planned fewer points and delivered them all --
+    reads ``fail`` on a measured miss and otherwise carries NO campaign verdict:
+    it is neither a pass of the campaign nor a defect of the run.
+    """
+    declared = set(declared_ids())
+    done = {p.corner_id for p in run.points}
+    lost = (set(run.planned_ids) or declared) - done
     codes = [p.measurements.get("verdict_code") for p in run.points]
-    if run.failed_points or any(c is None or c == 0.0 or c == 2.0 for c in codes):
-        verdict = "incomplete"
-    elif any(c in (1.0, 3.0) for c in codes):
-        verdict = "fail"
-    else:
-        verdict = "pass"
-    tables[0] = replace(tables[0], verdict=verdict)
-    return tables
+    note = f"Coverage: {len(declared & done)} of {len(declared)} declared points completed"
+    if lost:
+        note += f"; planned and not delivered: {', '.join(sorted(lost))}"
+    elif declared - done:
+        note += "; an intentional subset, which cannot pass the campaign"
+    if not codes or lost or run.failed_points or any(c in (None, 0.0, 2.0) for c in codes):
+        return "incomplete", note + "."
+    if any(c in (1.0, 3.0) for c in codes):
+        return "fail", note + "."
+    return (None if declared - done else "pass"), note + "."
+
+
+def derive_tables(run):
+    table = lock_by_point(run)
+    verdict, note = campaign_verdict(run)
+    return [replace(table, verdict=verdict, notes=(*table.notes, note)),
+            drive_shift(run), phase_windows(run)]

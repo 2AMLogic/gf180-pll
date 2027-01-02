@@ -397,7 +397,7 @@ and owed (DR-046).
 
 The premise is re-argued as A3 and A4 re-argued it, and survives for the same
 reason: the campaign reports lock time against row 9's Lock criterion, the
-settled REF-to-FB phase per drive and the 65 drive/control shifts — no jitter
+settled FB and CLK timing against REF per drive and the 65 drive/control shifts — no jitter
 number and no spur number. The surviving claim is unchanged: no record that
 reports a jitter or spur number was measured against a varied reference.
 `sim/lib/check-ref-drive-claims.sh`'s `REARGUED` table names the campaign

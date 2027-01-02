@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """sim/reference-input-closed-loop: row 9's Lock criterion on synthetic traces.
 
-Every number this campaign will publish is reduced from the (t, ref, t, fb)
-trace by ``testbench/derive.py``: the pairing, the per-cycle frequency error,
+Every number this campaign will publish is reduced from the (t, ref, t, fb,
+t, clk) trace by ``testbench/derive.py``: the pairing, the per-cycle frequency error,
 the first 20-cycle qualifying window, the 100 us bound and the DN guard.  These
 tests pin that arithmetic off any simulator, against traces whose answer is
 known by construction -- the cases the issue names: 19 vs 20 cycles, an
@@ -27,11 +27,12 @@ from pathlib import Path
 SIM_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_DIR))
 
-from harness import testbench  # noqa: E402
+from harness import cli, testbench  # noqa: E402
 from harness.derived import PointView, RawFile, RunView, load_module  # noqa: E402
 
 CAMPAIGN = SIM_DIR / "reference-input-closed-loop"
 DERIVE = load_module(CAMPAIGN / "testbench" / "derive.py")
+Edge = DERIVE.Edge
 
 T_REF = 40e-9
 T_RELEASE = 1.8e-9
@@ -47,27 +48,36 @@ def pytest_approx(values):
     return _Approx(values)
 
 
-def cycles(n, *, phi=0.0, drift=0.0, t0=T_REF, period=T_REF, holes=(), bad=()):
+def cycles(n, *, phi=0.0, drift=0.0, t0=T_REF, period=T_REF, holes=(), bad=(),
+           lead=2e-9, counts=4):
     """``n`` REF edges one period apart with a phase that drifts per cycle.
 
     ``holes`` are edge indexes left unpaired; ``bad`` are edges given a 2 ns
     phase.  A constant ``drift`` (seconds of phase per cycle) makes every
     cycle's fractional frequency error ``1 / (1 + drift / period) - 1``.
+    CLK's launching edge leads each FB edge by ``lead`` (seconds, or a function
+    of the edge index), and ``counts`` CLK edges (one number, or one per FB
+    period) separate consecutive launching edges.
     """
-    out = []
+    lead_at = lead if callable(lead) else lambda k: lead
+    out, k_clk = [], 0
     for k in range(n):
+        t = t0 + k * period
         if k in holes:
-            out.append((t0 + k * period, None, None))
+            out.append(Edge(t))
         else:
             value = 2e-9 if k in bad else phi + drift * k
-            out.append((t0 + k * period, value, k))
+            out.append(Edge(t, value, k, t + value - lead_at(k), k_clk))
+        k_clk += counts if isinstance(counts, int) else (*counts, 4)[min(k, len(counts))]
     return out
 
 
+def no_clk(edges):
+    return [e._replace(t_clk=None, k_clk=None) for e in edges]
+
+
 def grade(cs, **kw):
-    args = {"t_release": T_RELEASE, "t_end": 101e-6, "clk_counts": [4] * len(cs)}
-    args.update(kw)
-    return DERIVE.grade(cs, T_REF, **args)
+    return DERIVE.grade(cs, T_REF, **{"t_release": T_RELEASE, "t_end": 101e-6, **kw})
 
 
 class TestFirstLockWindow(unittest.TestCase):
@@ -127,32 +137,30 @@ class TestInclusiveLimits(unittest.TestCase):
         return T_REF / (1 + ppm * 1e-6) - T_REF
 
     def test_phase_exactly_one_ns_qualifies_on_both_ends_of_the_window(self):
-        drift = self._ferr_for(0.0)
-        cs = [(T_REF + k * T_REF, PHI_1NS + drift * k, k) for k in range(30)]
-        self.assertEqual(grade(cs)["lock_pass"], 1.0)
+        self.assertEqual(grade(cycles(30, phi=PHI_1NS))["lock_pass"], 1.0)
 
     def test_phase_one_picosecond_over_fails(self):
-        # 1 ns + 1 ps is 1.001 ns; well inside one float ulp of 1e-9 (1e-25).
-        cs = [(T_REF + k * T_REF, PHI_1NS + 1e-12, k) for k in range(30)]
-        self.assertEqual(grade(cs)["lock_pass"], 0.0)
+        self.assertEqual(grade(cycles(30, phi=PHI_1NS + 1e-12))["lock_pass"], 0.0)
 
-    def test_frequency_exactly_1000_ppm_qualifies_and_a_trifle_over_fails(self):
-        # The closed form cannot land on 1000 ppm in binary floating point, so
-        # the inclusive comparison is checked on the cycle tuple itself.
-        base = (0.0, T_REF)
-        self.assertTrue(DERIVE.cycle_qualifies(base + (0.0, 0.0, 1e-3)))
-        self.assertTrue(DERIVE.cycle_qualifies(base + (0.0, 0.0, -1e-3)))
-        self.assertFalse(DERIVE.cycle_qualifies(base + (0.0, 0.0, 1e-3 + 1e-12)))
-        self.assertFalse(DERIVE.cycle_qualifies(base + (0.0, 0.0, -1e-3 - 1e-12)))
-        self.assertTrue(DERIVE.cycle_qualifies(base + (PHI_1NS, -PHI_1NS, 0.0)))
-        self.assertFalse(DERIVE.cycle_qualifies(base + (PHI_1NS + 1e-15, 0.0, 0.0)))
-        self.assertFalse(DERIVE.cycle_qualifies(base + (0.0, 0.0, None)))
+    def qualifies(self, p0, p1, ferr, t=T_REF):
+        return DERIVE.cycle_qualifies((Edge(t, p0), Edge(t + T_REF, p1), ferr))
+
+    def test_the_limits_are_inclusive_and_allow_only_arithmetic_rounding(self):
+        for t in (T_REF, 100e-6):
+            self.assertTrue(self.qualifies(0.0, 0.0, 1e-3, t))
+            self.assertTrue(self.qualifies(0.0, 0.0, -1e-3, t))
+            self.assertFalse(self.qualifies(0.0, 0.0, 1e-3 + 1e-10, t))
+            self.assertFalse(self.qualifies(0.0, 0.0, -1e-3 - 1e-10, t))
+            self.assertTrue(self.qualifies(PHI_1NS, -PHI_1NS, 0.0, t))
+            self.assertFalse(self.qualifies(PHI_1NS + 1e-15, 0.0, 0.0, t))
+            self.assertFalse(self.qualifies(0.0, -PHI_1NS - 1e-15, 0.0, t))
+        self.assertFalse(self.qualifies(0.0, 0.0, None))
+        self.assertLess(DERIVE.rounding(101e-6), 1e-18)
 
     def test_frequency_half_ppm_under_the_limit_passes_and_over_fails(self):
         for ppm, passes in ((999.0, True), (-999.0, True), (1001.0, False), (-1001.0, False)):
             drift = self._ferr_for(ppm)
-            cs = [(T_REF + k * T_REF, drift * k, k) for k in range(30)]
-            self.assertEqual(grade(cs)["lock_pass"] == 1.0, passes, ppm)
+            self.assertEqual(grade(cycles(30, drift=drift))["lock_pass"] == 1.0, passes, ppm)
 
 
 class TestTheHundredMicrosecondBound(unittest.TestCase):
@@ -189,90 +197,121 @@ class TestPairingAndWrapping(unittest.TestCase):
     def test_nearest_edge_pairing_is_signed(self):
         ref = [1e-6, 1e-6 + T_REF, 1e-6 + 2 * T_REF]
         fb = [1e-6 + 2e-9, 1e-6 + T_REF - 1e-9, 1e-6 + 2 * T_REF + 5e-9]
-        self.assertEqual([p for _, p, _ in DERIVE.pair_cycles(ref, fb, T_REF / 2)],
+        self.assertEqual([e.phi for e in DERIVE.pair_cycles(ref, fb, [], T_REF / 2)],
                          pytest_approx([2e-9, -1e-9, 5e-9]))
 
     def test_a_pair_at_exactly_half_a_period_is_dropped_not_folded(self):
         ref = [1e-6]
         for sign in (1, -1):
             fb = [1e-6 + sign * T_REF / 2]
-            self.assertEqual(DERIVE.pair_cycles(ref, fb, T_REF / 2), [(1e-6, None, None)])
+            self.assertEqual(DERIVE.pair_cycles(ref, fb, [], T_REF / 2), [Edge(1e-6)])
+        # ... and however the subtraction rounds, on a running trace
+        ref = [20e-9 + k * T_REF for k in range(2500)]
+        for sign in (1, -1):
+            fb = [t + sign * 20e-9 for t in ref]
+            self.assertTrue(all(DERIVE.pair_cycles([r], [f], [], T_REF / 2)[0].phi is None
+                                for r, f in zip(ref, fb)))
 
     def test_a_pair_just_inside_half_a_period_is_kept(self):
         ref, fb = [1e-6], [1e-6 + T_REF / 2 - 1e-12]
-        self.assertAlmostEqual(DERIVE.pair_cycles(ref, fb, T_REF / 2)[0][1], T_REF / 2 - 1e-12)
+        self.assertAlmostEqual(DERIVE.pair_cycles(ref, fb, [], T_REF / 2)[0][1], T_REF / 2 - 1e-12)
 
     def test_a_cycle_slip_across_the_wrap_fails_the_frequency_half(self):
         # FB runs a whole reference period fast for one cycle: phi wraps from
         # just under +T/2 to just under -T/2 and the cycle's period is ~2 ns.
         cs = cycles(60)
-        cs[10] = (cs[10][0], T_REF / 2 - 1e-12, 10)
-        cs[11] = (cs[11][0], -T_REF / 2 + 1e-12, 11)
+        for k, phi in ((10, T_REF / 2 - 1e-12), (11, -T_REF / 2 + 1e-12)):
+            cs[k] = cs[k]._replace(phi=phi, t_clk=cs[k].t_ref + phi - 2e-9)
         per = DERIVE.per_cycle(cs, T_REF)
-        self.assertGreater(abs(per[10][4]), 10.0)  # a ~2 ns feedback period
+        self.assertGreater(abs(per[10].ferr), 10.0)  # a ~2 ns feedback period
         self.assertEqual(DERIVE.first_lock_window(cs, T_REF)[0], 12)
 
     def test_no_feedback_edges_at_all_leaves_every_cycle_unpaired(self):
-        self.assertEqual(DERIVE.pair_cycles([1e-6, 1e-6 + T_REF], [], T_REF / 2),
-                         [(1e-6, None, None), (1e-6 + T_REF, None, None)])
+        self.assertEqual(DERIVE.pair_cycles([1e-6, 1e-6 + T_REF], [], [], T_REF / 2),
+                         [Edge(1e-6), Edge(1e-6 + T_REF)])
 
     def test_fb_at_twice_ref_is_not_lock(self):
         # Every REF edge has an FB edge at zero phase; the pairs skip one each time.
         ref = [T_REF + k * T_REF for k in range(60)]
         fb = [T_REF + k * T_REF / 2 for k in range(120)]
-        cs = DERIVE.pair_cycles(ref, fb, T_REF / 2)
-        self.assertTrue(all(p == 0.0 or abs(p) < 1e-18 for _, p, _ in cs))
-        self.assertTrue(all(c[4] is None for c in DERIVE.per_cycle(cs, T_REF)))
+        clk = [5e-9 + k * T_REF / 8 for k in range(520)]
+        cs = DERIVE.pair_cycles(ref, fb, clk, T_REF / 2)
+        self.assertTrue(all(abs(e.phi) < 1e-18 for e in cs))
+        self.assertTrue(all(c.ferr is None for c in DERIVE.per_cycle(cs, T_REF)))
         self.assertIsNone(DERIVE.first_lock_window(cs, T_REF))
-        self.assertEqual(grade(cs, clk_counts=[4] * 120)["lock_pass"], 0.0)
+        self.assertEqual(grade(cs)["lock_pass"], 0.0)
 
     def test_one_extra_fb_edge_breaks_the_window_it_falls_in(self):
         ref = [T_REF + k * T_REF for k in range(60)]
         fb = sorted(ref + [T_REF + 10.5 * T_REF])
-        cs = DERIVE.pair_cycles(ref, fb, T_REF / 2)
+        clk = [8e-9 + k * T_REF / 4 for k in range(260)]
+        cs = DERIVE.pair_cycles(ref, fb, clk, T_REF / 2)
         self.assertEqual(DERIVE.first_lock_window(cs, T_REF)[0], 11)
+
+    def test_the_corresponding_clk_edge_is_the_last_one_at_or_before_fb(self):
+        fb = [1e-6, 1e-6 + T_REF]
+        clk = [1e-6 - 0.5e-9 + k * T_REF / 4 for k in range(6)]
+        for lead, want in ((0.0, 0), (0.5e-9, 0)):
+            edge = DERIVE.pair_cycles([1e-6], [1e-6], [1e-6 - lead, 1e-6 - lead + 10e-9], T_REF / 2)[0]
+            self.assertEqual(edge.k_clk, want)
+        first, second = DERIVE.pair_cycles(fb, fb, clk, T_REF / 2)
+        self.assertEqual((first.k_clk, second.k_clk), (0, 4))
+        self.assertAlmostEqual(first.clk_offset * 1e9, -0.5)
+        self.assertIsNone(DERIVE.pair_cycles([1e-6], [1e-6], [1.1e-6], T_REF / 2)[0].t_clk)
 
 
 class TestDividerRatio(unittest.TestCase):
-    def test_edges_are_counted_per_fb_period(self):
-        fb = [k * T_REF for k in range(1, 5)]
-        clk = [k * T_REF / 4 - 1e-9 for k in range(1, 20)]
-        self.assertEqual(DERIVE.clk_edges_per_fb_period(fb, clk), [4, 4, 4])
-
     def test_every_period_must_hold_n_edges_not_just_the_mean(self):
-        edges = cycles(21)
-        self.assertEqual(DERIVE.divider_check(edges, [4] * 20, 4), (4.0, 1.0))
-        self.assertEqual(DERIVE.divider_check(edges, [8] * 20, 4), (8.0, 0.0))
-        self.assertEqual(DERIVE.divider_check(edges, [3, 5] * 10, 4), (4.0, 0.0))
+        self.assertEqual(DERIVE.divider_check(cycles(21), 4), (4.0, 1.0))
+        self.assertEqual(DERIVE.divider_check(cycles(21, counts=8), 4), (8.0, 0.0))
+        self.assertEqual(DERIVE.divider_check(cycles(21, counts=[3, 5] * 10), 4), (4.0, 0.0))
 
-    def test_missing_clk_evidence_is_neither_a_ratio_nor_a_pass(self):
-        edges = cycles(21)
-        self.assertEqual(DERIVE.divider_check(edges, None, 4), (None, None))
-        self.assertEqual(DERIVE.divider_check(edges, [4] * 19, 4), (None, None))
-        out = grade(cycles(60), clk_counts=None)
-        self.assertEqual((out["lock_pass"], out["div_ok"]), (1.0, None))
+    def test_missing_clk_evidence_is_not_a_ratio_a_lock_or_a_failure_to_lock(self):
+        self.assertEqual(DERIVE.divider_check(no_clk(cycles(21)), 4), (None, None))
+        self.assertEqual(DERIVE.divider_check(cycles(21, holes=(5,)), 4), (None, None))
+        out = grade(no_clk(cycles(60)))
+        self.assertEqual((out["lock_pass"], out["div_ok"]), (None, None))
+        # No FB either: the divider never ran, and that is a loop that did not lock.
+        self.assertEqual(grade(cycles(60, holes=range(60)))["lock_pass"], 0.0)
 
     def test_the_ratio_is_read_over_the_qualifying_window(self):
-        cs = cycles(60, bad=(10,))  # first window: edges 11 .. 31
-        self.assertEqual(grade(cs, clk_counts=[5] * 11 + [4] * 20 + [5] * 29)["div_ok"], 1.0)
-        self.assertEqual(grade(cs, clk_counts=[4] * 30 + [5] + [4] * 29)["div_ok"], 0.0)
+        # first window: edges 11 .. 31
+        good = cycles(60, bad=(10,), counts=[5] * 11 + [4] * 20 + [5] * 29)
+        self.assertEqual(grade(good)["div_ok"], 1.0)
+        self.assertEqual(grade(cycles(60, bad=(10,), counts=[4] * 30 + [5]))["div_ok"], 0.0)
 
 
 class TestPerCycleFrequency(unittest.TestCase):
     def test_the_closed_form_recovers_a_known_frequency_error(self):
         cs = cycles(10, drift=0.001 * T_REF)
         per = DERIVE.per_cycle(cs, T_REF)
-        self.assertAlmostEqual(per[3][4], 1 / 1.001 - 1, places=12)
+        self.assertAlmostEqual(per[3].ferr, 1 / 1.001 - 1, places=12)
 
     def test_zero_drift_is_zero_error(self):
         per = DERIVE.per_cycle(cycles(10), T_REF)
-        self.assertTrue(all(c[4] == 0.0 for c in per))
+        self.assertTrue(all(abs(c.ferr) < 1e-12 for c in per))
 
     def test_an_unpaired_edge_gives_no_frequency_for_either_adjacent_cycle(self):
         per = DERIVE.per_cycle(cycles(10, holes=(4,)), T_REF)
-        self.assertIsNone(per[3][4])
-        self.assertIsNone(per[4][4])
-        self.assertIsNotNone(per[2][4])
+        self.assertIsNone(per[3].ferr)
+        self.assertIsNone(per[4].ferr)
+        self.assertIsNotNone(per[2].ferr)
+
+
+    def test_frequency_is_clks_own_not_fbs(self):
+        # FB is exactly periodic; only the CLK lead alternates, 500 / 400 ps.
+        cs = cycles(60, lead=lambda k: 0.5e-9 - 0.1e-9 * (k % 2))
+        per = DERIVE.per_cycle(cs, T_REF)
+        self.assertAlmostEqual(per[0].ferr * 1e6, (40 / 40.1 - 1) * 1e6, places=6)  # -2494 ppm
+        self.assertAlmostEqual(per[1].ferr * 1e6, (40 / 39.9 - 1) * 1e6, places=6)  # +2506 ppm
+        self.assertEqual(grade(cs)["lock_pass"], 0.0)
+
+    def test_ref_displacement_does_not_hide_in_the_span(self):
+        # REF, FB and CLK all move together by 100 ps on alternate cycles.
+        cs = [e._replace(t_ref=e.t_ref + 1e-10 * (k % 2), t_clk=e.t_clk + 1e-10 * (k % 2))
+              for k, e in enumerate(cycles(60))]
+        self.assertAlmostEqual(DERIVE.per_cycle(cs, T_REF)[0].ferr * 1e6, (40 / 40.1 - 1) * 1e6, places=6)
+        self.assertEqual(grade(cs)["lock_pass"], 0.0)
 
 
 class TestLateWindow(unittest.TestCase):
@@ -280,7 +319,9 @@ class TestLateWindow(unittest.TestCase):
         cs = cycles(100, phi=0.8e-9, drift=-0.0005 * T_REF)
         late = DERIVE.late_window(cs, T_REF)
         self.assertAlmostEqual(late["phi_late_ns"] * 1e-9,
-                               sum(p for _, p, _ in cs[-21:]) / 21, delta=1e-20)
+                               sum(e.phi for e in cs[-21:]) / 21, delta=1e-20)
+        self.assertAlmostEqual(late["clk_late_ns"], late["phi_late_ns"] - 2.0, places=6)
+        self.assertAlmostEqual(late["clk_late_drift_ns"], late["phi_late_drift_ns"], places=6)
         self.assertAlmostEqual(late["phi_late_drift_ns"] * 1e-9, -20 * 0.0005 * T_REF, places=15)
         self.assertAlmostEqual(late["ferr_late_ppm"] * 1e-6, 20 * T_REF / (20 * T_REF * 0.9995) - 1)
 
@@ -291,16 +332,21 @@ class TestLateWindow(unittest.TestCase):
         self.assertIsNone(late["ferr_late_ppm"])
         self.assertEqual(late["late_settled"], 0.0)
 
-    def settled(self, cs, **kw):
-        return DERIVE.late_window(cs, T_REF, **{"clk_counts": [4] * len(cs), **kw})["late_settled"]
+    def settled(self, cs):
+        return DERIVE.late_window(cs, T_REF)["late_settled"]
 
     def test_settled_needs_lock_drift_and_divider(self):
         self.assertEqual(self.settled(cycles(100, phi=0.5e-9)), 1.0)
         self.assertEqual(self.settled(cycles(100, phi=8e-9)), 0.0)      # steady, out of lock
         self.assertEqual(self.settled(cycles(100, bad=(90,))), 0.0)     # one cycle out
         self.assertEqual(self.settled(cycles(20)), 0.0)                 # too short to say
-        self.assertEqual(self.settled(cycles(100), clk_counts=None), 0.0)
-        self.assertEqual(self.settled(cycles(100), clk_counts=[8] * 100), 0.0)
+        self.assertEqual(self.settled(no_clk(cycles(100))), 0.0)
+        self.assertIsNone(DERIVE.late_window(no_clk(cycles(100)), T_REF)["clk_late_ns"])
+        self.assertEqual(self.settled(cycles(100, counts=8)), 0.0)
+
+    def test_a_clk_offset_still_moving_under_a_still_fb_is_not_settled(self):
+        self.assertEqual(self.settled(cycles(100, lead=lambda k: 2e-9 + 4.9e-12 * k)), 1.0)
+        self.assertEqual(self.settled(cycles(100, lead=lambda k: 2e-9 + 5.1e-12 * k)), 0.0)
 
     def test_the_drift_limit_bites_inside_the_lock_criterion(self):
         # 20 cycles at 5.1 ps each: every cycle is under 1 ns and 1000 ppm.
@@ -311,20 +357,22 @@ class TestLateWindow(unittest.TestCase):
 
 def write_wrdata(path, *, tstop, dt=100e-12, period=T_REF, phi=1.5e-9,
                  edge=200e-12, vdd=3.3, drop_last=0, corrupt=None, step_at=None,
-                 fb_div=1, clk_div=4):
+                 fb_div=1, clk_div=4, lead=2e-9, shake=0.0):
     """A synthetic (t, ref, t, fb, t, clk) trace, with hooks for defects.
 
     Each waveform is a trapezoid whose rising VDD/2 crossing lands on
     ``offset + k*period`` and whose falling one lands half a period later;
     FB's is REF's shifted by ``phi`` (seconds, or a function of time), and CLK
-    runs ``clk_div`` times as fast and leads FB by 2 ns.  ``fb_div`` speeds FB
-    up against REF.  ``edge`` = 2*dt, so every mid-rail crossing is interpolated
+    runs ``clk_div`` times as fast and leads FB by ``lead`` (seconds, or a
+    function of time).  ``shake`` moves all three together on alternate REF
+    cycles.  ``fb_div`` speeds FB up against REF.  ``edge`` = 2*dt, so every mid-rail crossing is interpolated
     exactly (both straddling samples lie on a ramp).
     """
     rows = []
     n = int(round(tstop / dt))
     mid = 20e-9
     phase = phi if callable(phi) else lambda t: phi
+    ahead = lead if callable(lead) else lambda t: lead
 
     def wave(t, offset, period=period):
         w = ((t - offset + period / 2) % period) - period / 2
@@ -343,8 +391,9 @@ def write_wrdata(path, *, tstop, dt=100e-12, period=T_REF, phi=1.5e-9,
         if step_at is not None and i == step_at:
             continue
         p = phase(t)
-        rows.append(f"{t:.10e} {wave(t, mid):.6e} {t:.10e} {wave(t, mid + p, period / fb_div):.6e} "
-                    f"{t:.10e} {wave(t, mid + p - 2e-9, period / clk_div):.6e}")
+        m = mid + shake * (int((t + 1e-15) / period) % 2)
+        rows.append(f"{t:.10e} {wave(t, m):.6e} {t:.10e} {wave(t, m + p, period / fb_div):.6e} "
+                    f"{t:.10e} {wave(t, m + p - ahead(t), period / clk_div):.6e}")
     if corrupt is not None:
         rows[corrupt] = "not a number"
     path.write_text("\n".join(rows) + "\n")
@@ -398,6 +447,16 @@ class TestTraceValidity(unittest.TestCase):
         self.assertAlmostEqual(DERIVE.timestamp_ulp("1.0000000000e-04") / 1e-14, 1.0)
         self.assertAlmostEqual(DERIVE.timestamp_ulp("0.25") / 1e-2, 1.0)
 
+    def test_the_zero_origin_is_exact_and_buys_no_slack(self):
+        # Its exponent would claim a 100 ps last digit: 50 ps of false allowance.
+        self.assertEqual(DERIVE.timestamp_ulp("0.0000000000e+00"), 0.0)
+        reason = self.rows(["0.0000000000e+00", "1.2800000000e-10", "2.2800000000e-10"])
+        self.assertIn("line 2 internal step 1.28e-10 s exceeds", reason)
+        self.assertIsNone(self.rows(["0.0000000000e+00", "1.0000000000e-10", "2.0000000000e-10"]))
+
+    def test_a_trace_that_does_not_start_at_zero_is_invalid(self):
+        self.assertIn("starts at", self.rows(["6.4000000000e-11", "1.6400000000e-10"]))
+
     def test_a_missing_ref_edge_is_invalid(self):
         # REF stops toggling for one period: the source is ideal, so this is a
         # defect of the trace, never a loop result.
@@ -414,7 +473,7 @@ class TestTraceValidity(unittest.TestCase):
         self.assertIsNotNone(self.defect(DERIVE.rising_crossings(t, ref, 1.65), tstop=tstop))
 
     def defect(self, ref_t, tstop=3e-6):
-        return DERIVE.ref_edge_defect(ref_t, T_REF, tmid=20e-9, tstop=tstop)
+        return DERIVE.ref_edge_defect(ref_t, T_REF, tmid=20e-9, tstop=tstop, tol=1e-16)
 
     def test_ref_edges_are_checked_against_the_source_not_each_other(self):
         full = [20e-9 + k * T_REF for k in range(75)]  # the last is at 2.98 us
@@ -425,6 +484,9 @@ class TestTraceValidity(unittest.TestCase):
         self.assertIsNotNone(self.defect(full[:30] + full[31:]))
         self.assertIsNotNone(self.defect([t + 3e-9 for t in full]))  # regular, misplaced
         self.assertIsNotNone(self.defect(full + [3.02e-6]))
+        for shift in (100e-12, 1e-12, 1e-15):  # alternate edges, down to the trace's precision
+            self.assertIn("off-period", self.defect([t + shift * (k % 2) for k, t in enumerate(full)]))
+        self.assertIsNone(self.defect([t + 0.5e-16 * (k % 2) for k, t in enumerate(full)]))
 
     def test_an_edge_due_exactly_at_tstop_may_or_may_not_have_crossed(self):
         edges = [20e-9 + k * T_REF for k in range(38)]  # the smoke: the 38th is at 1.5 us
@@ -462,25 +524,40 @@ class TestVerdicts(unittest.TestCase):
             self.assertEqual(v(**broken), 0.0, broken)
         self.assertEqual(DERIVE.VERDICT_WORD[4], "PASS")
 
-    def test_stimulus_guards(self):
-        params = {"period": "40n", "vhi": "vdd_val", "vlo": "0"}
-        good = {"slew_ref": 160e-12, "thigh_ref": 20e-9, "vhi_meas": 3.3, "vlo_meas": 0.0}
-        self.assertEqual(DERIVE.stimulus_ok(good, params, 3.3), (1.0, 0.5))
-        slow = {**good, "slew_ref": 5.0e-9}
-        self.assertEqual(DERIVE.stimulus_ok(slow, params, 3.3)[0], 1.0)
-        too_slow = {**good, "slew_ref": 5.2e-9}
-        self.assertEqual(DERIVE.stimulus_ok(too_slow, params, 3.3)[0], 0.0)
-        duty30 = {**good, "thigh_ref": 12e-9}
-        self.assertEqual(DERIVE.stimulus_ok(duty30, params, 3.3), (1.0, 0.3))
-        duty29 = {**good, "thigh_ref": 11.6e-9}
-        self.assertEqual(DERIVE.stimulus_ok(duty29, params, 3.3)[0], 0.0)
-        level = {**good, "vhi_meas": 2.64, "vlo_meas": 0.66}
-        lp = {"period": "40n", "vhi": "0.8*vdd_val", "vlo": "0.2*vdd_val"}
-        self.assertEqual(DERIVE.stimulus_ok(level, lp, 3.3)[0], 1.0)
-        wrong = {**level, "vhi_meas": 3.3}
-        self.assertEqual(DERIVE.stimulus_ok(wrong, lp, 3.3)[0], 0.0)
-        missing = {k: v for k, v in good.items() if k != "slew_ref"}
-        self.assertEqual(DERIVE.stimulus_ok(missing, params, 3.3), (0.0, None))
+    DRIVES = json.loads((CAMPAIGN / "testbench" / "tb.json").read_text())["sweeps"]["w"]["points"]
+
+    def stim(self, w, vdd=3.3, **change):
+        """``stim_ok`` for drive ``w``, its exact waveform with ``change`` applied."""
+        params = {"period": "40n", **self.DRIVES[w]["params"]}
+        edge = 0.8 * DERIVE.seconds(params["trf"])
+        seen = {"slew_ref": edge, "slew_ref_fall": edge, "thigh_ref": float(params["duty"]) * 40e-9,
+                "vhi_meas": DERIVE.level(params["vhi"], vdd),
+                "vlo_meas": DERIVE.level(params["vlo"], vdd), **change}
+        # as the harness reads them: six significant digits
+        return DERIVE.stimulus_ok({k: float(f"{v:.5e}") for k, v in seen.items() if v is not None},
+                                  params, vdd)[0]
+
+    def test_every_declared_drive_passes_as_itself(self):
+        for w in self.DRIVES:
+            for vdd in (2.97, 3.3, 3.63):
+                self.assertEqual(self.stim(w, vdd), 1.0, (w, vdd))
+
+    def test_the_contract_is_enforced_without_margin(self):
+        for name, value in (("slew_ref", 5.05e-9), ("slew_ref_fall", 5.05e-9), ("slew_ref", 5.001e-9),
+                            ("thigh_ref", 0.2975 * 40e-9), ("vhi_meas", 2.61), ("vlo_meas", 0.69)):
+            self.assertEqual(self.stim("wworst", **{name: value}), 0.0, name)
+        self.assertEqual(self.stim("wd70", thigh_ref=0.7025 * 40e-9), 0.0)
+
+    def test_a_legal_waveform_under_the_wrong_label_is_refused(self):
+        wlevel = {"slew_ref": 160e-12, "slew_ref_fall": 160e-12, "thigh_ref": 20e-9}
+        self.assertEqual(self.stim("wlevel", **wlevel), 1.0)
+        self.assertEqual(self.stim("wworst", **wlevel), 0.0)
+        for name, value in (*wlevel.items(), ("vhi_meas", 3.3), ("vlo_meas", 0.0)):
+            self.assertEqual(self.stim("wworst", **{name: value}), 0.0, name)
+
+    def test_a_missing_stimulus_measure_is_not_a_pass(self):
+        for name in ("slew_ref", "slew_ref_fall", "thigh_ref", "vhi_meas", "vlo_meas"):
+            self.assertEqual(self.stim("wideal", **{name: None}), 0.0, name)
 
     def test_scale_literals(self):
         for text, value in (("100p", 100e-12), ("101u", 101e-6), ("0.8n", 0.8e-9),
@@ -498,10 +575,11 @@ class SyntheticPoint:
         extra = kw.pop("params", {})
         write_wrdata(path, tstop=kw.pop("tstop", 2e-6), **kw)
         params = {"fref": "25e6", "tstop": "2u", "tmax": "100p", "t_force": "0.8n",
-                  "period": "40n", "vhi": "vdd_val", "vlo": "0", "tmid": "20n", "nratio": "4"}
+                  "period": "40n", "vhi": "vdd_val", "vlo": "0", "trf": "200p", "duty": "0.5",
+                  "tmid": "20n", "nratio": "4"}
         params.update(extra)
-        measurements = {"slew_ref": 160e-12, "thigh_ref": 20e-9, "vhi_meas": 3.3,
-                        "vlo_meas": 0.0, "dn_lvl": 0.05, "tclk200_a": 2.0e-6,
+        measurements = {"slew_ref": 160e-12, "slew_ref_fall": 160e-12, "thigh_ref": 20e-9,
+                        "vhi_meas": 3.3, "vlo_meas": 0.0, "dn_lvl": 0.05, "tclk200_a": 2.0e-6,
                         "tfb20_a": 8e-7, "vctrl_final": 1.9}
         return PointView(corner="typical", corner_id=f"typical_27c_3.30v_{w}_b5ldt7",
                          temp_c=27.0, vdd=3.3, axes={"w": w, "op": "b5ldt7"},
@@ -563,18 +641,45 @@ class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
         table = getattr(DERIVE, name)(run)
         return [dict(zip(table.columns, row)) for row in table.rows]
 
-    def shift(self, drive):
-        control = self.full(phi=0.2e-9)
+    def shift(self, drive, control=None):
+        control = control or self.full(phi=0.2e-9)
         self.assertEqual(control.measurements["verdict_code"], 4.0)
         self.assertEqual(drive.measurements["verdict_code"], 4.0)  # row 9: the first window
         row = next(r for r in self.table("drive_shift", control, drive)
-                   if (r["process"], r["w"]) == ("typical", "wedge"))
+                   if (r["process"], r["w"]) == ("typical", drive.axes["w"]))
         return row["status"], row["shift_ns"]
 
     def test_a_settled_pair_reports_its_shift(self):
         drive = self.full("wedge", phi=0.5e-9)
         self.assertEqual((drive.measurements["clk_per_fb"], drive.measurements["div_ok"]), (4.0, 1.0))
         self.assertEqual(self.shift(drive), ("settled", "0.3000"))
+
+    def test_the_shift_is_clks_even_when_fb_does_not_move(self):
+        # FB sits on REF under both drives; CLK leads it by 500 ps and by 400 ps.
+        control, drive = self.full(phi=0.0, lead=0.5e-9), self.full("wd30", phi=0.0, lead=0.4e-9)
+        self.assertAlmostEqual(control.measurements["clk_late_ns"], -0.5, places=6)
+        self.assertAlmostEqual(drive.measurements["phi_late_ns"], 0.0, places=6)
+        self.assertEqual(self.shift(drive, control), ("settled", "0.1000"))
+
+    def test_clk_outside_the_frequency_limit_is_not_lock_under_a_steady_fb(self):
+        # Four CLK periods span 40.1 and 39.9 ns in turn; FB is exactly 40 ns.
+        m = self.full(phi=0.0, lead=lambda t: 0.5e-9 if t % (2 * T_REF) < T_REF else 0.4e-9).measurements
+        self.assertEqual((m["trace_valid"], m["lock_pass"], m["verdict_code"]), (1.0, 0.0, 3.0))
+        self.assertIsNone(m["lock_time_s"])
+        self.assertEqual(m["late_settled"], 0.0)
+        self.assertAlmostEqual(m["phi_late_ns"], 0.0, places=6)
+
+    def test_ref_fb_and_clk_displaced_together_are_an_invalid_trace(self):
+        m = self.full(phi=0.0, lead=0.5e-9, shake=100e-12).measurements
+        self.assertEqual((m["trace_valid"], m["verdict_code"]), (0.0, 0.0))
+        self.assertNotIn("lock_pass", m)
+
+    def test_exactly_one_ns_throughout_is_lock(self):
+        for phi in (PHI_1NS, -PHI_1NS):
+            m = self.full(phi=phi).measurements
+            self.assertEqual((m["lock_pass"], m["late_settled"], m["verdict_code"]), (1.0, 1.0, 4.0), phi)
+            self.assertAlmostEqual(m["lock_time_s"] * 1e9, 20 - 10.8)  # 1 ns ceiling: origin at 10.8 ns
+        self.assertEqual(self.full(phi=1.001e-9).measurements["lock_pass"], 0.0)
 
     def test_a_loop_that_locks_then_sits_8ns_off_is_unsettled(self):
         drive = self.full("wedge", phi=lambda t: 0.2e-9 if t < 50e-6 else 8e-9)
@@ -701,7 +806,7 @@ class TestCoverageCounts(unittest.TestCase):
         views = []
         for pid in self.ids:
             bundle, temp, vdd, drive, op = split_id(pid)
-            m = {"verdict_code": 4.0, "phi_late_ns": 0.5, "late_settled": 1.0, "dn_lvl": 0.05}
+            m = {"verdict_code": 4.0, "clk_late_ns": -0.5, "late_settled": 1.0, "dn_lvl": 0.05}
             views.append(PointView(corner=bundle, corner_id=pid, temp_c=temp, vdd=vdd,
                                    axes={"w": drive, "op": op}, measurements=dict(m)))
         table = DERIVE.drive_shift(RunView(experiment="x", measure_names=(), points=tuple(views)))
@@ -715,7 +820,7 @@ class TestCoverageCounts(unittest.TestCase):
     def test_an_absent_point_is_still_listed_as_missing_evidence(self):
         views = tuple(PointView(corner="typical", corner_id=f"typical_27c_3.30v_{w}_b5ldt7",
                                 temp_c=27.0, vdd=3.3, axes={"w": w, "op": "b5ldt7"},
-                                measurements={"verdict_code": 4.0, "phi_late_ns": 0.5,
+                                measurements={"verdict_code": 4.0, "clk_late_ns": -0.5,
                                               "late_settled": 1.0})
                       for w in ("wideal", "wlevel", "wedge", "wd30", "wd70"))
         table = DERIVE.drive_shift(RunView(experiment="x", measure_names=(), points=views))
@@ -732,7 +837,7 @@ class TestCoverageCounts(unittest.TestCase):
             bundle, temp, vdd, drive, op = split_id(pid)
             return PointView(corner=bundle, corner_id=pid, temp_c=temp, vdd=vdd,
                              axes={"w": drive, "op": op},
-                             measurements={"verdict_code": code, "phi_late_ns": phi,
+                             measurements={"verdict_code": code, "clk_late_ns": phi,
                                            "late_settled": 1.0})
         base = [view(f"typical_27c_3.30v_wideal_b5ldt7", 4.0, 0.5),
                 view("typical_27c_3.30v_wworst_b5ldt7", 4.0, 0.9),
@@ -757,21 +862,51 @@ class TestCoverageCounts(unittest.TestCase):
         self.assertEqual((rejected[5], rejected[6]), ("REJECTED", "PASS"))
         self.assertEqual(rejected[10], "")
 
-    def test_the_campaign_verdict_is_graded_over_every_point(self):
-        def run(codes):
-            views = tuple(PointView(corner="c", corner_id=f"c_{i}", temp_c=27.0, vdd=3.3,
-                                    axes={"w": "wideal", "op": "b5ldt7"},
-                                    measurements={"verdict_code": c, "dn_lvl": 0.05,
-                                                  "slew_ref": 160e-12, "thigh_ref": 20e-9,
-                                                  "vhi_meas": 3.3, "vlo_meas": 0.0},
-                                    params={"period": "40n", "vhi": "vdd_val", "vlo": "0"})
-                          for i, c in enumerate(codes))
-            return DERIVE.derive_tables(RunView(experiment="x", measure_names=(), points=views))[0].verdict
-        self.assertEqual(run([4.0, 4.0]), "pass")
-        self.assertEqual(run([4.0, 3.0]), "fail")
-        self.assertEqual(run([4.0, 1.0]), "fail")
-        self.assertEqual(run([4.0, 2.0]), "incomplete")
-        self.assertEqual(run([4.0, 0.0]), "incomplete")
+    def campaign(self, codes, planned=()):
+        """The ``lock_by_point`` table of a run that completed ``codes``' points."""
+        views = []
+        for pid, code in codes.items():
+            bundle, temp, vdd, drive, op = split_id(pid)
+            views.append(PointView(corner=bundle, corner_id=pid, temp_c=temp, vdd=vdd,
+                                   axes={"w": drive, "op": op}, measurements={"verdict_code": code}))
+        table = DERIVE.derive_tables(RunView(experiment="x", measure_names=(), points=tuple(views),
+                                             planned_ids=tuple(planned)))[0]
+        return table.verdict, table.notes[-1]
+
+    def test_the_campaign_verdict_is_graded_over_every_declared_point(self):
+        full = dict.fromkeys(self.ids, 4.0)
+        one = self.ids[7]
+        self.assertEqual(self.campaign(full), ("pass", "Coverage: 78 of 78 declared points completed."))
+        for code, verdict in ((3.0, "fail"), (1.0, "fail"), (2.0, "incomplete"), (0.0, "incomplete")):
+            self.assertEqual(self.campaign({**full, one: code})[0], verdict, code)
+
+    def test_an_absent_point_or_an_empty_run_is_incomplete(self):
+        short = dict.fromkeys(self.ids[1:], 4.0)
+        for planned in ((), self.ids):
+            verdict, note = self.campaign(short, planned)
+            self.assertEqual(verdict, "incomplete")
+            self.assertIn(f"77 of 78 declared points completed; planned and not delivered: {self.ids[0]}", note)
+            self.assertEqual(self.campaign({}, planned)[0], "incomplete")
+        # 78 points, one of them not a declared one: a count would call it complete.
+        stray = {**short, "ss_27c_3.30v_wideal_b5ldt3": 4.0}
+        self.assertEqual(len(stray), 78)
+        self.assertEqual(self.campaign(stray)[0], "incomplete")
+
+    def test_an_intentional_subset_neither_passes_nor_breaks_the_campaign(self):
+        pilot = [i for i in self.ids if i.startswith("ff_") and split_id(i)[3] in ("wideal", "wedge", "wworst")]
+        self.assertEqual(len(pilot), 3)
+        verdict, note = self.campaign(dict.fromkeys(pilot, 4.0), pilot)
+        self.assertIsNone(verdict)
+        self.assertIn("3 of 78 declared points completed; an intentional subset", note)
+        self.assertEqual(self.campaign({**dict.fromkeys(pilot, 4.0), pilot[0]: 3.0}, pilot)[0], "fail")
+        self.assertEqual(self.campaign(dict.fromkeys(pilot[:2], 4.0), pilot)[0], "incomplete")
+
+    def test_the_runner_says_what_it_planned(self):
+        planned = [p for p in self.tb.declared_grid() if p.corner_id.startswith("ff_")]
+        table = cli.build_derived_tables(self.tb, [], [], planned)[0]
+        self.assertEqual(table.verdict, "incomplete")
+        self.assertEqual(table.notes[-1].count("ff_-40c_3.63v"), 6)
+        self.assertNotIn("fs_", table.notes[-1])
 
     def test_the_smoke_manifest_cannot_read_a_lock_verdict(self):
         smoke = json.loads((CAMPAIGN / "testbench-smoke" / "tb.json").read_text())

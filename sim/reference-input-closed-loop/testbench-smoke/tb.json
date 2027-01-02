@@ -4,7 +4,7 @@
   "claim": "#499 pilot precondition -- not a lock result: every lock-time measure is None by construction at this window, because grade() refuses to read a lock verdict off a trace too short to host a window starting before 100 us",
   "methodology": [
     "WHAT THIS IS. sim/reference-input-closed-loop's deck (../testbench/tb_ref_drive_closed_loop.sp, referenced not copied) at typical/27 C/3.30 V on band 5 with detector trim 7, with tstop = 1.5 us instead of 101 us. The six REF drives run so the wworst and wlevel reduced-level starts and the 6.25 ns edges are exercised from Vctrl = 0, which is where a DC or release convergence problem would show.",
-    "WHAT IT ESTABLISHES. That the deck converges from the Vctrl = 0 clamp on the batch image's ngspice; that the trace the deck writes is VALID (starts at 0, ends at tstop, every internal step under the 100 ps ceiling, every REF edge present and at its own tmid + k*T; n_clk_edges over n_fb_periods shows the CLK column the divider check counts); that the applied stimulus measures inside the guards (slew, mid-rail duty, levels); and the per-point wall clock and data volume, from which the full window's cost follows by the ratio of the windows. The per-point seconds and the raw file size are the numbers to read before committing 78 jobs of ~6.3 h each.",
+    "WHAT IT ESTABLISHES. That the deck converges from the Vctrl = 0 clamp on the batch image's ngspice; that the trace the deck writes is VALID (starts at 0, ends at tstop, every internal step under the 100 ps ceiling, every REF edge present and at its own tmid + k*T; n_clk_edges over n_fb_periods shows the CLK column the divider check counts); that the applied stimulus meets the contract and is the selected drive (both edges, mid-rail duty, levels); and the per-point wall clock and data volume, from which the full window's cost follows by the ratio of the windows. The per-point seconds and the raw file size are the numbers to read before committing 78 jobs of ~6.3 h each.",
     "WHAT IT DOES NOT. No lock verdict can come from a 1.5 us trace: derive.py's grade() returns lock_pass None unless the trace covers a full 20-cycle window starting before 100 us, so every point here reads verdict ERROR with lock_pass absent -- that is the smoke reading correctly, not a failure. The settled phase, the lock time and the 65 drive comparisons are sim/reference-input-closed-loop's to measure."
   ],
   "dut": [
@@ -79,6 +79,10 @@
     "slew_ref": {
       "analysis": "tran",
       "expr": "trig v(ref) val='vlo+0.1*(vhi-vlo)' rise=20 targ v(ref) val='vlo+0.9*(vhi-vlo)' rise=20"
+    },
+    "slew_ref_fall": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vlo+0.9*(vhi-vlo)' fall=20 targ v(ref) val='vlo+0.1*(vhi-vlo)' fall=20"
     },
     "thigh_ref": {
       "analysis": "tran",
@@ -164,6 +168,8 @@
       "ferr_win_max_ppm",
       "phi_late_ns",
       "phi_late_drift_ns",
+      "clk_late_ns",
+      "clk_late_drift_ns",
       "ferr_late_ppm",
       "late_settled",
       "clk_late_mhz",

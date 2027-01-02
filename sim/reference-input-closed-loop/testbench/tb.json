@@ -7,15 +7,15 @@
     "PORT, NOT A NEW MEASUREMENT. tb_ref_drive_closed_loop.sp is sim/lock-time's tb_lock_time_batch.sp with two changes: the clamp starts at Vctrl = 0 (the Lock criterion's cold start; sim/lock-time's cold profile clamps at 0.9 V) and the REF source carries the (vlo, vhi, trf, duty) parameterisation of sim/reference-input-contract's deck, so the six variants are the same waveforms the open-loop record drove. Supplies, static pins, bias sources, ring symmetry break, clamp release and solver options are unchanged from that deck.",
     "OPERATING POINT. 25 MHz REF, N = 4, 100 MHz CLK, Icp trim code 00 (one unit leg -- the code the Icp trim-code rule requires at 25 MHz), nominal skew (sw_stat_mismatch = 0), typical passives (MOS-only corner set). A fresh wideal control runs at every corner, so no number here depends on the 12.5 MHz / N = 8 baseline of #1256 or PR #1207.",
     "BAND AND DETECTOR TRIM ARE PER CORNER, BY THE NORMATIVE RULES. The VCO band is the lowest 3-bit code whose f(Vctrl) brackets 100 MHz over the 0.9-2.7 V window (band-selection rule, DR-003 Decisions 4-5), read from sim/vco-tuning-range's current-pin table (record 20261118-021803-deb4ec0): B6 at fs/-40 C/3.63 V and at ff/-40 C/3.63 V, B4 at ss/125 C/2.97 V, B5 at every other corner here. The lock-detector window trim is selected once per process bundle at 27 C / 3.30 V (trim rule, DR-014, #411) and held across temperature and supply: ss 3, fs 6, typical and sf 7, ff 11. Both ride the `op` sweep axis; tb.json's `grid` binds each corner to its op point.",
-    "WHY THESE 13 CORNERS. The nine fs points cover the bundle with all seven negative open-loop delays (all on fs with wworst) and the startup gap at fs/125 C/3.30 V. ff/-40 C/3.63 V and ss/125 C/2.97 V are the two open-loop shift extremes (+0.4569 and -0.5198 ns); ss/125 C/2.97 V is also a charge-comparison corner. typical/27 C/3.30 V is the nominal centre and a charge-comparison corner; ff/-40 C/3.63 V is the third. sf/125 C/2.97 V adds the fourth MOS bundle's slow corner. The other 32 MOS corners, passive variation, mismatch and every other (f_ref, N, trim) operating point remain UNVERIFIED for closed-loop operation under legal REF drive.",
-    "PAIRING. Each rising VDD/2 crossing of REF is paired with the NEAREST rising VDD/2 crossing of FB (a monotone cursor, as sim/supply-sensitivity's phase_trace.awk does); a pair further apart than half a reference period is DROPPED rather than folded, and that REF cycle carries no phase. All six REF variants swing symmetrically about VDD/2 (0.2*VDD - 0.8*VDD included), so the mid-rail crossing is well defined for every one of them and is the only timing reference that is; FB is the divider's full-swing CMOS output.",
+    "WHY THESE 13 CORNERS. The nine fs points cover the bundle with all seven negative open-loop delays (all on fs with wworst) and the startup gap at fs/125 C/3.30 V. The two open-loop shift extremes are fs/-40 C/2.97 V (-0.5198 ns), one of those nine, and sf/125 C/2.97 V (+0.4569 ns), which is also the fourth MOS bundle's slow corner. ff/-40 C/3.63 V, typical/27 C/3.30 V (the nominal centre) and ss/125 C/2.97 V are the three charge-comparison corners. The other 32 MOS corners, passive variation, mismatch and every other (f_ref, N, trim) operating point remain UNVERIFIED for closed-loop operation under legal REF drive.",
+    "PAIRING. Each rising VDD/2 crossing of REF is paired with the NEAREST rising VDD/2 crossing of FB (a monotone cursor, as sim/supply-sensitivity's phase_trace.awk does); a pair half a reference period or more apart is DROPPED rather than folded, and that REF cycle carries no phase. All six REF variants swing symmetrically about VDD/2 (0.2*VDD - 0.8*VDD included), so the mid-rail crossing is well defined for every one of them and is the only timing reference that is; FB is the divider's full-swing CMOS output.",
     "WRAPPING. The signed phase error phi_i = t_fb,i - t_ref,i lies in (-T/2, +T/2) by construction of the pairing. In a type-II loop the settled static phase sits at the charge-pump balance point (within a few ns of zero), so a locked loop never approaches the wrap; a loop that is cycle-slipping does, and the slip shows as a phase jump of ~T between consecutive cycles, which the frequency half of the criterion rejects (see below). No unwrapping is applied: a wrap is a cycle slip and must fail.",
-    "PER-CYCLE FREQUENCY. The fractional CLK frequency error of REF cycle i (from REF edge i to edge i+1) is ferr_i = T_ref / (t_fb,i+1 - t_fb,i) - 1. The divider retimes FB from CLK, so exactly N CLK rising edges fall between consecutive FB rising edges and f_clk = N / (t_fb,i+1 - t_fb,i); the fractional error of CLK equals that of FB and is this closed form -- no per-cycle period count (whose resolution would be 1/N = 25 %) and no differencing of wrapped trig/targ delays. Both halves of that premise are ENFORCED on the trace, which carries v(clk) for the purpose: a cycle whose two FB edges are not consecutive has no frequency and does not qualify, and every FB period of the qualifying window must hold exactly N = 4 CLK rising edges (div_ok = 1, clk_per_fb = 4) or the apparent lock is an ERROR, never a PASS. raw_measures tclk200_a / tfb20_a give the late CLK and FB frequencies independently, as a cross-check beside the verdict.",
+    "PER-CYCLE FREQUENCY. The fractional CLK frequency error of REF cycle i (from REF edge i to edge i+1) is ferr_i = T_ref / (t_clk,i+1 - t_clk,i) - 1, from the timestamps of the two CORRESPONDING CLK edges: FB is CLK retimed by the divider's output flop, so the CLK edge that belongs to an FB edge is the last rising VDD/2 crossing at or before it. Those two edges are N = 4 CLK periods apart, so this is CLK's own frequency over the cycle -- no per-cycle period count (whose resolution would be 1/N = 25 %) and no differencing of wrapped trig/targ delays. FB's period is NOT used: it also carries any change in the flop's clock-to-Q delay, and 40 ps of that is the whole 1000 ppm. REF's timestamps do not enter it either. Both premises are ENFORCED on the trace, which carries v(clk) for the purpose: a cycle whose two FB edges are not consecutive has no frequency and does not qualify, and every FB period of the qualifying window must hold exactly N = 4 CLK rising edges (div_ok = 1, clk_per_fb = 4) or the apparent lock is an ERROR, never a PASS. raw_measures tclk200_a / tfb20_a give the late CLK and FB frequencies independently, as a cross-check beside the verdict.",
     "THE LOCK CRITERION, AS spec/pll.md STATES IT. A REF cycle [edge j, edge j+1] qualifies when |phi_j| <= 1 ns, |phi_j+1| <= 1 ns and |ferr_j+1| <= 1000 ppm. The loop is locked at the first j such that the 20 consecutive cycles [j, j+20] all qualify -- every phase sample in the window inside 1 ns AND every cycle's frequency inside 1000 ppm. A missing pair (dropped by the half-period rule) breaks the sequence: it is a non-qualifying cycle, never a skip. Lock time is t_ref,j - t_release with t_release = t_force + 10*tmax = 1.8 ns, the END of the Vctrl clamp's control ramp. The switch has no hysteresis and physically opens at the ramp's midpoint, 1.3 ns; the origin is 0.5 ns later than that, and because a window can start only on a REF edge (20 ns + k * 40 ns) no verdict depends on which instant is used. Row 9 requires lock time < 100 us, strictly. The window is searched over the WHOLE run, so a loop that locks, slips and re-locks reports its first qualifying window and its late window separately.",
-    "SETTLED, FOR THE DRIVE COMPARISON. Row 9 grades the first window, so a loop can PASS and then leave lock. The drive/control shift therefore needs a second condition on BOTH points, late_settled = 1: every one of the last 20 REF cycles meets the Lock criterion (phase <= 1 ns, frequency <= 1000 ppm, consecutive FB edges, 4 CLK edges each) AND the phase moves no more than 0.1 ns from the first edge of that window to the last. 0.1 ns is one internal-timestep ceiling; it bounds the bias a residual linear drift puts on the 20-cycle mean at about 0.05 ns per point. Otherwise the pair reads `unsettled` and no shift is reported. phase_windows retains the per-cycle phases, so a different limit can be applied without re-running.",
+    "SETTLED, FOR THE DRIVE COMPARISON. Row 9 grades the first window, so a loop can PASS and then leave lock. The drive/control shift therefore needs a second condition on BOTH points, late_settled = 1: every one of the last 20 REF cycles meets the Lock criterion (phase <= 1 ns, frequency <= 1000 ppm, consecutive FB edges, 4 CLK edges each) AND neither the FB-REF phase nor the CLK-REF offset moves more than 0.1 ns from the first edge of that window to the last. The shift is the difference of the two points' mean CLK-REF offsets, read from CLK's own edges; the FB-REF phases are reported beside it. The flop's clock-to-Q delay depends on CLK's slew and the divider's setup and is not assumed equal between drives. 0.1 ns is one internal-timestep ceiling; it bounds the bias a residual linear drift puts on the 20-cycle mean at about 0.05 ns per point. Otherwise the pair reads `unsettled` and no shift is reported. phase_windows retains the per-cycle phases, so a different limit can be applied without re-running.",
     "WHY 101 us. The last eligible window must START before 100 us and spans 20 cycles = 0.8 us, so the transient runs to 101 us: every window that could start before 100 us is fully inside the trace.",
     "DN GUARD. sim/README.md's closed-loop internal-timestep bound: .tran's 4th argument is the 100 ps ceiling (SIMENV_CLOSED_LOOP_TMAX). The standing guard is the mean PFD DN level over the last 10 % of the run against 3e-4 * VDD of the point: above -- detector resolved, the row's verdict means what it says; below on a lock PASS -- the apparent pass is REJECTED (FAIL); below on a row that did not lock -- SUSPECT, the failure to acquire cannot be attributed to the design or the window; not measured -- a measurement error. derive.py also reads the internal timestep out of the trace the deck actually wrote (dt_int_max, dt_int_mean) so a run above the ceiling is visible as such.",
-    "STIMULUS CHECKS. slew_ref (10-90 % over the APPLIED swing), thigh_ref / period (mid-rail duty) and vhi_meas / vlo_meas measure the waveform the DUT saw, not the one the manifest asked for. The manifest guards are the open-loop record's (<= 5.1 ns, 29.5-70.5 %) and are deliberately looser than the contract's 5 ns and 30-70 %: a point outside the guard is an infrastructure failure, and the record-level check requires stim_ok on every point.",
+    "STIMULUS CHECKS. slew_ref (10-90 % over the APPLIED swing), thigh_ref / period (mid-rail duty) and vhi_meas / vlo_meas measure the waveform the DUT saw, not the one the manifest asked for. slew_ref_fall is the same measure on the falling edge. stim_ok requires BOTH the Reference input contract (both edges <= 5 ns, duty 30-70 %, V_IH >= 0.8*VDD, V_IL <= 0.2*VDD) and the selected drive's own edges, duty and levels, so neither an illegal waveform nor a legal one under the wrong label passes. The drives sit on the contract's limits by design, so the only allowance is the rounding of a six-digit .measure value and the simulator's breakpoint resolution: 0.1 ps and 10 uV. A point that fails is an infrastructure failure, and the record-level check requires stim_ok on every point.",
     "COST, STATED BEFORE THE RUN. 101 us of closed-loop transient at the 100 ps ceiling is ~1.0-1.5 M internal timesteps on a DUT that has measured 225 s/us on the fleet (sim/supply-sensitivity/testbench-dyn's 40 us holds took 8893-9070 s): 225 s/us x 101 us = 6.3 h per point, --timeout 43200, and 78 points at the layer's 8-instance ceiling is ten rounds of that, ~2.6 days of wall clock. Plan first (--backend batch without --batch-apply), run the six-point pilot, and only then the grid.",
     "LIMITATIONS. (1) MOS-only: res_typical / moscap_typical / mimcap_typical at every point. (2) Nominal skew: no device mismatch. (3) One operating point of the ratified space; the Reference input row's duty, level and edge limits are evaluated at 25 MHz only. (4) Schematic level, no layout parasitics, no supply or substrate coupling of REF into the VCO rail. (5) The settled phase is where the loop parks under the ideal 4x-unit-leg bias sources every closed-loop campaign here uses, not under a real bias block."
   ],
@@ -86,6 +86,10 @@
     "slew_ref": {
       "analysis": "tran",
       "expr": "trig v(ref) val='vlo+0.1*(vhi-vlo)' rise=2000 targ v(ref) val='vlo+0.9*(vhi-vlo)' rise=2000"
+    },
+    "slew_ref_fall": {
+      "analysis": "tran",
+      "expr": "trig v(ref) val='vlo+0.9*(vhi-vlo)' fall=2000 targ v(ref) val='vlo+0.1*(vhi-vlo)' fall=2000"
     },
     "thigh_ref": {
       "analysis": "tran",
@@ -171,6 +175,8 @@
       "ferr_win_max_ppm",
       "phi_late_ns",
       "phi_late_drift_ns",
+      "clk_late_ns",
+      "clk_late_drift_ns",
       "ferr_late_ppm",
       "late_settled",
       "clk_late_mhz",
@@ -322,7 +328,7 @@
   },
   "grid": [
     {
-      "description": "fs at -40 C on the low and nominal supplies, where band 5 reaches 100 MHz over 0.9-2.7 V. fs is the bundle with all seven negative open-loop REF-to-UP delays (every one on wworst), so all nine of its (temperature, supply) cells run: 18 points",
+      "description": "fs at -40 C on the low and nominal supplies, where band 5 reaches 100 MHz over 0.9-2.7 V. fs is the bundle with all seven negative open-loop REF-to-UP delays (every one on wworst), so all nine of its (temperature, supply) cells run; -40 C / 2.97 V is also the shift's negative extreme (-0.5198 ns): 18 points",
       "corners": ["fs"],
       "temperatures_c": [-40],
       "supplies": ["low", "nom"],
@@ -351,7 +357,7 @@
       }
     },
     {
-      "description": "ff at -40 C / 3.63 V, the open-loop shift's positive extreme (+0.4569 ns) and a charge-comparison corner; band 6 is the lowest band reaching 100 MHz there: 6 points",
+      "description": "ff at -40 C / 3.63 V, a charge-comparison corner and the fast extreme; band 6 is the lowest band reaching 100 MHz there: 6 points",
       "corners": ["ff"],
       "temperatures_c": [-40],
       "supplies": ["high"],
@@ -371,7 +377,7 @@
       }
     },
     {
-      "description": "ss at 125 C / 2.97 V, the open-loop shift's negative extreme (-0.5198 ns); band 4 is the lowest band reaching 100 MHz there: 6 points",
+      "description": "ss at 125 C / 2.97 V, a charge-comparison corner and the slow extreme; band 4 is the lowest band reaching 100 MHz there: 6 points",
       "corners": ["ss"],
       "temperatures_c": [125],
       "supplies": ["low"],
@@ -381,7 +387,7 @@
       }
     },
     {
-      "description": "sf at 125 C / 2.97 V, so the fourth MOS bundle is represented at its slow corner: 6 points",
+      "description": "sf at 125 C / 2.97 V, the open-loop shift's positive extreme (+0.4569 ns), and the fourth MOS bundle: 6 points",
       "corners": ["sf"],
       "temperatures_c": [125],
       "supplies": ["low"],

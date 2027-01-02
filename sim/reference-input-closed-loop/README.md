@@ -28,7 +28,7 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 | `testbench/derive.py` | the reduction: pairing, per-cycle frequency, the first 20-cycle qualifying window, the 100 µs bound, the DN guard, the three tables |
 | `testbench-smoke/` | the 1.5 µs **smoke**: the same deck at one corner, for the fleet path and the cost |
 | `corners/`, `records/`, `netlist-snapshots/` | append-only evidence, as everywhere under `sim/` |
-| `sim/tests/test_reference_input_closed_loop.py` | 73 regression tests off any simulator: 19 vs 20 cycles, interrupted windows, equality at each inclusive limit, a start exactly at 100 µs, wrapping, FB at twice REF, a wrong divider ratio, a loop that locks and then leaves, invalid traces, coverage counts |
+| `sim/tests/test_reference_input_closed_loop.py` | 88 regression tests off any simulator: 19 vs 20 cycles, interrupted windows, equality at each inclusive limit, a start exactly at 100 µs, wrapping, FB at twice REF, a wrong divider ratio, CLK moving under a steady FB, a loop that locks and then leaves, displaced REF edges and other invalid traces, illegal and mislabelled drives, coverage |
 
 ## How the criterion is read
 
@@ -36,20 +36,23 @@ Every number is reduced from `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` �
 the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
 
 1. **pairs** each REF rising VDD/2 crossing with the *nearest* FB rising VDD/2
-   crossing (a monotone cursor); a pair further apart than half a period is
+   crossing (a monotone cursor); a pair half a period or more apart is
    **dropped, not folded**, and that cycle carries no phase. All six drives
    swing symmetrically about VDD/2, so the mid-rail crossing is well defined
    for every one of them;
-2. **differences** consecutive phases into the per-cycle fractional CLK
-   frequency error `T / (t_fb,i − t_fb,i−1) − 1` — exact for a divide-by-N
-   (N CLK edges between FB edges), so no per-cycle period count (resolution
-   1/N) and no differencing of wrapped `trig`/`targ` delays. The two FB edges
+2. **times CLK** over each cycle: the fractional frequency error is
+   `T / (t_clk,i − t_clk,i−1) − 1` between the two *corresponding* CLK edges,
+   N CLK periods apart. FB is CLK retimed by the divider's output flop, so the
+   corresponding edge is the last CLK rising crossing at or before the FB edge.
+   FB's own period is not used: it also carries any change in the flop's
+   clock-to-Q delay, and 40 ps of that is the whole 1000 ppm. The two FB edges
    must be **consecutive**; with one skipped between them the cycle has no
    frequency and does not qualify, so FB at 2 × REF is not a lock;
 3. **searches** for the earliest REF edge `j` whose 20 consecutive cycles all
    qualify — every phase sample in the window inside 1 ns **and** every
-   cycle's frequency inside 1000 ppm. A missing pair is a non-qualifying
-   cycle, never a skip. Lock time is `t_ref,j − t_release` with
+   cycle's frequency inside 1000 ppm, both inclusive to within floating-point
+   rounding (under 1e-18 s). A missing pair is a non-qualifying cycle, never a
+   skip. Lock time is `t_ref,j − t_release` with
    `t_release` = `t_force + 10·tmax` = 1.8 ns, the end of the clamp's control
    ramp (`pll_top` has no enable pin). The switch has no hysteresis and
    physically opens at the ramp's midpoint, 1.3 ns; windows start only on REF
@@ -57,7 +60,7 @@ the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
    origin. Row 9 requires lock time **strictly** below 100 µs;
 4. **checks the divider** over that window: each of its 20 FB periods must hold
    exactly N = 4 `CLK` rising edges (`div_ok` = 1, `clk_per_fb` = 4). Step 2's
-   frequency is CLK's only if that is so;
+   span is N CLK periods only if that is so;
 5. **grades** with the DN guard on top:
 
 | `verdict_code` | Verdict | Meaning |
@@ -66,13 +69,14 @@ the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
 | 3 | `FAIL` | did not lock inside 100 µs, detector resolved |
 | 2 | `SUSPECT` | did not lock, detector below the floor — attribution withheld |
 | 1 | `REJECTED` | an apparent lock with the detector below the floor |
-| 0 | `ERROR` | invalid trace, stimulus outside the guard, missing guard data, or an apparent lock without `div_ok` = 1 |
+| 0 | `ERROR` | invalid trace, a stimulus that breaks the contract or is not the point's drive, missing guard data, or an apparent lock without `div_ok` = 1 |
 
 A trace is **invalid** (never a number) when it does not start at 0 or end at
 `tstop`, has a non-numeric or short row, a non-finite value, non-monotone
 time, an internal step above the ceiling (the only slack is the rounding of
-the two printed timestamps), or a REF edge that is missing or not at
-`tmid + k·T` — first and last included, since the source is ideal. The
+the two printed timestamps; the zero origin is exact and has none), or a REF
+edge that is missing or not at `tmid + k·T` to the last printed digit of the
+trace's timestamps — first and last included, since the source is ideal. The
 `trace_reason` column of `lock_by_point` says which. A trace that cannot host a full window starting before
 100 µs carries **no** lock verdict in either direction — which is what makes
 the smoke a smoke.
@@ -85,11 +89,18 @@ the smoke a smoke.
   460 s wall with three in flight; supersedes the 4-of-6 first attempt
   `records/20270101-223741-6b57f60.md` (one launch refused for fleet
   capacity).
+- **Deck path in both records.** Their provenance names
+  `testbench-smoke/tb_ref_drive_closed_loop.sp`, which never existed. The deck
+  they ran is the shared `testbench/tb_ref_drive_closed_loop.sp` as committed in
+  `8a29f8f1`: its sha256, `903a86b1…`, is the one both records give. Records are
+  append-only, so the correction is here; the harness now writes the real path.
 - **Smoke re-run: owed before the pilot.** That record was taken before the
-  trace carried `v(clk)` and before the divider, settling, REF-placement and
+  trace carried `v(clk)`, before the falling REF edge was measured, and before
+  the CLK-timing, divider, settling, REF-placement, contract and
   strict-ceiling checks existed. A re-run on 2027-01-01 found no fleet
-  capacity for any of its six launches, so no simulator has yet written the
-  trace the grid will use.
+  capacity for any of its six launches. One local debug point (`wworst`,
+  `--no-write`, 2027-01-02) has written and reduced the current trace; it is
+  not evidence.
 - **Pilot and grid: owed.** Not yet run; neither fits a builder step.
 
 ## Running it — in this order
@@ -149,26 +160,31 @@ running the grid locally.
 
 - `lock_by_point` — per point: the verdict, lock time, the first qualifying
   window's mean phase and worst frequency error, the last 20 cycles' mean
-  phase (`phi_late_ns`), its end-to-end drift and frequency error and whether
-  it is settled (`late_settled`), the late CLK and FB frequencies,
+  FB−REF phase (`phi_late_ns`) and CLK−REF offset (`clk_late_ns`), their
+  end-to-end drifts, the frequency error and whether the point is settled
+  (`late_settled`), the late CLK and FB frequencies,
   `clk_per_fb` and `div_ok`, `dn_lvl` and `dn_guard`, `Vctrl` at the end
   and its extremes, the measured stimulus and the trace statistics. The
-  table's verdict is the campaign's: `pass` only when every point is `PASS`,
-  `fail` on any `FAIL`/`REJECTED`, `incomplete` on any `SUSPECT`/`ERROR` or a
-  missing point.
+  table's verdict is the campaign's, over the 78 declared point ids: `pass`
+  only when every one is present and `PASS`; `incomplete` on any
+  `SUSPECT`/`ERROR`, an empty run, or a point that was planned and not
+  delivered; otherwise `fail` on any `FAIL`/`REJECTED`. An intentional subset
+  such as the pilot carries no campaign verdict unless it measures a miss. The
+  table's last note states the coverage and names any lost point.
 - `drive_shift` — the **65** drive/control comparisons, always 13 × 5 rows
-  from the manifest's own grid: `shift_ns = phi_late_ns(drive) −
-  phi_late_ns(wideal)` for a settled, locked pair, or why it is unavailable
+  from the manifest's own grid: `shift_ns = clk_late_ns(drive) −
+  clk_late_ns(wideal)` for a settled, locked pair, or why it is unavailable
   (`control-failed`, `control-rejected`, `drive-miss`, `drive-rejected`,
-  `suspect`, `unsettled`, `missing-evidence`). FB is CLK retimed by the
-  divider and its output flop, a path whose delay does not depend on how REF
-  is driven, so the REF-to-CLK timing change equals this REF-to-FB change.
+  `suspect`, `unsettled`, `missing-evidence`). It is the change in
+  REF-to-CLK timing, read from CLK's own edges. The two FB−REF phases are listed
+  beside it, but their difference is not the output shift: the output flop's
+  clock-to-Q delay is not assumed equal between drives.
   **Settled** is `late_settled` = 1 on *both* points: every one of the last 20
   REF cycles meets the Lock criterion (1 ns, 1000 ppm, consecutive FB edges,
-  4 CLK edges each) **and** the phase moves no more than **0.1 ns** from the
-  first edge of that window to the last. Row 9 grades the *first* window, so a
+  4 CLK edges each) **and** neither FB−REF nor CLK−REF moves more than
+  **0.1 ns** from the first edge of that window to the last. Row 9 grades the *first* window, so a
   loop can be `PASS` and have left lock since; that pair reads `unsettled`.
-- `phase_windows` — the per-cycle phase and frequency error of the first
+- `phase_windows` — the per-cycle phase, CLK offset and frequency error of the first
   qualifying window and of the last 20 cycles, per point.
 
 ## Scope

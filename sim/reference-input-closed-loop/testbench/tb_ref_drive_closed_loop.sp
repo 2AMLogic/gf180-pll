@@ -43,11 +43,13 @@
 * corners runs and why those 13.
 *
 * WHAT IS WRITTEN.  `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` -- the two
-* PFD inputs and CLK, at every internal timestep (<= the 100 ps ceiling), for
-* the whole run.  CLK is there to count: every FB period of a qualifying window
-* must hold exactly N CLK edges.  derive.py pairs each REF rising VDD/2 crossing with the nearest FB
-* rising VDD/2 crossing into a signed per-cycle phase error and differences it
-* into a per-cycle fractional frequency error, then searches for the FIRST 20
+* PFD inputs and the output clock, at every internal timestep (<= the 100 ps
+* ceiling), for the whole run.  derive.py pairs each REF rising VDD/2 crossing
+* with the nearest FB rising VDD/2 crossing into a signed per-cycle phase
+* error, and takes the last CLK rising crossing at or before that FB edge as
+* the one that launched it.  CLK's frequency error is read from those CLK
+* edges' own timestamps, N periods apart, and every FB period of a qualifying
+* window must hold exactly N CLK edges.  It then searches for the FIRST 20
 * consecutive cycles that meet both halves of the Lock criterion.  Everything
 * else the record carries -- the DN-branch guard, the late-window CLK and FB
 * frequency cross-checks, the applied-stimulus checks -- is a .measure declared
