@@ -30,6 +30,8 @@
     "tstep": "200p",
     "tmax": "100p",
     "tstop": "1.5u",
+    "dn_from": "1.35u",
+    "dn_to": "1.499999u",
     "ta": "1.0u",
     "tb": "1.4u",
     "tstim": "1.0u",
@@ -60,8 +62,14 @@
     "save v(ref) v(fb) v(clk) v(vctrl) v(lock) v(xdut.up) v(xdut.dn) v(xdut.vwin)",
     "tran {tstep} {tstop} 0 {tmax}",
     "set numdgt=16",
-    "wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)"
+    "wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)",
+    "meas tran dn_avg avg v(xdut.dn) from={dn_from} to={dn_to}",
+    "let dn_residual = v(xdut.dn) - dn_avg",
+    "meas tran dn_correction avg dn_residual from={dn_from} to={dn_to}"
   ],
+  "measure": {
+    "dn_lvl": "dn_avg + dn_correction"
+  },
   "raw_files": {
     "ref_drive_trace.csv": {
       "description": "the two PFD inputs v(ref) and v(fb), and v(clk), at every internal timestep, for the whole 1.5 us; wrdata emits one (time, value) pair per vector",
@@ -141,10 +149,6 @@
     "up_lvl": {
       "analysis": "tran",
       "expr": "avg v(xdut.up) from='0.9*tstop' to='tstop-1p'"
-    },
-    "dn_lvl": {
-      "analysis": "tran",
-      "expr": "avg v(xdut.dn) from='0.9*tstop' to='tstop-1p'"
     }
   },
   "checks": {

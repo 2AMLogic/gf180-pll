@@ -50,10 +50,12 @@
 * the one that launched it.  CLK's frequency error is read from those CLK
 * edges' own timestamps, N periods apart, and every FB period of a qualifying
 * window must hold exactly N CLK edges.  It then searches for the FIRST 20
-* consecutive cycles that meet both halves of the Lock criterion.  Everything
-* else the record carries -- the DN-branch guard, the late-window CLK and FB
-* frequency cross-checks, the applied-stimulus checks -- is a .measure declared
-* in tb.json's raw_measures.
+* consecutive cycles that meet both halves of the Lock criterion.  The
+* late-window CLK and FB frequency cross-checks and the applied-stimulus
+* checks use tb.json's raw_measures.  The DN guard uses the identity
+* mean(DN) = b + mean(DN - b), with b the rounded control-block mean.
+* Both averages use the same literal dn_from and dn_to times to preserve
+* 0.9*tstop and tstop-1p through control-block substitution.
 *
 * Expects from the generated header (sim/harness):
 *   .lib <corner> / .temp <temp_c>

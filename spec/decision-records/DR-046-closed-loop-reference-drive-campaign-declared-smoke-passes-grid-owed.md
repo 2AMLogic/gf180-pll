@@ -98,7 +98,10 @@ cold start on the current fleet.
      would otherwise read as lock. And every FB period of the qualifying
      window must hold exactly N = 4 CLK rising edges, counted from the
      trace's `v(clk)`: an apparent lock where that is missing or untrue is an
-     `ERROR`, never a `PASS`.
+     `ERROR`, never a `PASS`. Each window starts with a phase sample and
+     contains 20 subsequent intervals. A wrong CLK count leaves the affected
+     interval's frequency and that window's frequency statistics blank.
+     A later divider error leaves the acquisition verdict intact.
      Since the crossings are interpolated on steps up to 100 ps, the pilot
      must report the observed range of signed per-cycle errors on each
      `wideal` control before the grid is graded. Read `ferr_late_range_ppm`
@@ -122,8 +125,14 @@ cold start on the current fleet.
      slip crosses it and fails the frequency half.
    - **Guard**: the DN-branch floor 3e-4 × VDD (`sim/README.md`) is applied on
      top: an apparent lock below the floor is `REJECTED`, an apparent failure
-     to acquire below it is `SUSPECT`, a missing guard value is `ERROR`. A
-     trace must start at zero and end at `tstop` within half the last printed
+     to acquire below it is `SUSPECT`, a missing guard value is `ERROR`.
+     Equality passes. At 3.30 V a six-digit summary rounds 0.0009899996 V
+     up to the 0.00099 V floor. Even the stored ngspice-47 `meas` result
+     rounds 0.00098999996 V up to that floor. The control block uses this
+     first average `b` to compute `b + mean(DN − b)`. Both averages use
+     the same samples from `0.9·tstop` through `tstop − 1 ps`. The harness
+     prints the sum at 17 significant digits.
+     A trace must start at zero and end at `tstop` within half the last printed
      digit. Each row must contain three finite (time, voltage) pairs with
      identical REF, FB and CLK timestamps. Time must increase strictly,
      with no step above the ceiling after accounting for the rounding of
@@ -238,7 +247,9 @@ cold start on the current fleet.
   illegal and mislabelled drives, and a loop that locks and then leaves.
   Equality and just-outside cases also run on traces printed at the
   manifests' own precision near 100 µs.
-  It also checks the rendered CSV and Markdown point verdicts.
+  It also checks the rendered CSV and Markdown point verdicts. When
+  ngspice is available, a source-only test checks both manifests' DN
+  measurements below, at and above the floor.
 - The three open-loop checks DR-045 retained under #499 (near-pair charge
   convergence, REF-voltage perturbation, the unfloored duty recheck) are not
   touched and remain owed.

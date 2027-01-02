@@ -29,11 +29,11 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 | `testbench-smoke/` | the 1.5 µs **smoke**: the same deck at one corner, for the fleet path and the cost |
 | `records/`, `netlist-snapshots/`, `corners/` | append-only summaries, composed decks and derived tables |
 | [Artifact manifests](../../manifests/artifacts/) | SHA-256 and size of each stored log and raw measurement table |
-| `sim/tests/test_reference_input_closed_loop.py` | Simulator-free regression tests cover the lock window and limits, wrapping, FB at twice REF, divider errors, CLK movement, loss of lock, invalid traces, illegal and mislabelled drives, grid coverage and the rendered CSV and Markdown verdicts. |
+| `sim/tests/test_reference_input_closed_loop.py` | Simulator-free tests cover the lock window and limits, wrapping, FB at twice REF, divider errors, CLK movement, loss of lock, invalid traces, illegal and mislabelled drives, grid coverage and the rendered CSV and Markdown verdicts. When ngspice is available, a source-only test also checks DN precision. |
 
 ## How the criterion is read
 
-Every number is reduced from `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` —
+The phase and frequency calculations use `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` —
 the two PFD inputs and `CLK` at every internal timestep. Both manifests put
 `set numdgt=16` immediately before it. That prints 17 significant digits, which
 return every double exactly. At the harness default of 10, a timestamp near
@@ -66,7 +66,14 @@ verdict at an inclusive limit. `derive.py`:
 4. **checks the divider** over that window: each of its 20 FB periods must hold
    exactly N = 4 `CLK` rising edges (`div_ok` = 1, `clk_per_fb` = 4). Step 2's
    span is N CLK periods only if that is so;
-5. **grades** with the DN guard on top:
+5. **grades** with the DN guard. The detector is resolved when the mean
+   `v(xdut.dn)` from `0.9·tstop` through `tstop − 1 ps` is **at least**
+   `3e-4 × VDD`. Both manifests pass those endpoints as numeric literals.
+   In ngspice-47 both the six-digit summary and the stored `meas` result
+   can round a low value up to the floor. The control block takes that
+   result as `b` and recovers the missing digits using
+   `mean(DN) = b + mean(DN − b)` over the same samples. The harness prints
+   the sum as `m_dn_lvl` at 17 significant digits.
 
 | `verdict_code` | Verdict | Meaning |
 |---|---|---|
@@ -181,8 +188,8 @@ Before grading the grid, report `late_settled` and `ferr_late_range_ppm`
 from the pilot console for each `wideal` control. The range is the maximum
 minus minimum signed CLK frequency error over the final 20 REF cycles.
 An unsettled control cannot establish settled scatter. A missing pair or
-invalid divider count leaves the range unavailable. The 1000 ppm limit
-corresponds to about 40 ps over 40 ns, so inspect the scatter before
+invalid divider count leaves both the late mean error and range unavailable.
+The 1000 ppm limit corresponds to about 40 ps over 40 ns, so inspect the scatter before
 interpreting a marginal cycle on the 100 ps timestep ceiling.
 
 `--batch-wait-for-capacity 600` is the host rule (`CLAUDE.md`): the fleet is
@@ -223,7 +230,13 @@ running the grid locally.
   **0.1 ns** from the first edge of that window to the last. Row 9 grades the *first* window, so a
   loop can be `PASS` and have left lock since; that pair reads `unsettled`.
 - `phase_windows` — the per-cycle phase, CLK offset and frequency error of the first
-  qualifying window and of the last 20 cycles, per point.
+  qualifying window and of the last 20 cycles, per point. Each window has
+  21 edges and 20 intervals. The first edge has no frequency entry. Later
+  edges report the error for the interval ending there only when consecutive
+  FB edges span exactly four CLK periods. A bad count leaves that entry and
+  the window's frequency statistics blank. A bad count in the first apparent
+  lock gives `ERROR`. A later one prevents a settled shift while preserving
+  the acquisition verdict.
 
 ## Scope
 

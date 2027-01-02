@@ -28,8 +28,8 @@ function, so the regression tests can hand them a synthetic trace:
                      CLK frequency error of cycle i, from the two corresponding
                      CLK edges' own timestamps -- N CLK periods.  Neither REF's
                      placement nor the flop's clock-to-Q delay enters it.
-                     ``None`` where a phase is, or where the two FB edges are
-                     not CONSECUTIVE.
+                     ``None`` for missing pairs, non-consecutive FB edges or
+                     a count other than N CLK periods.
 ``first_lock_window`` the earliest j with cycles j .. j+19 ALL qualifying --
                      every phase sample inside 1 ns and every cycle's
                      frequency inside 1000 ppm.  A missing pair is a
@@ -291,23 +291,26 @@ def pair_cycles(ref_t, fb_t, clk_t, half_period: float) -> list[Edge]:
     return out
 
 
-def per_cycle(edges, period: float) -> list[Cycle]:
-    """One ``Cycle`` per pair of neighbouring REF edges.
+def _span_error(a: Edge, b: Edge, period: float) -> float | None:
+    """Compare the launching CLK span to T for two consecutive FB edges.
 
-    ``ferr = T / (t_clk,end - t_clk,start) - 1`` between the two corresponding
-    CLK edges: four CLK periods at N = 4 (``divider_check`` enforces the count).
-    FB's own period is not used, because it also carries any change in the
-    output flop's clock-to-Q delay, and 40 ps of that is the whole 1000 ppm.
-    ``None`` whenever either edge has no pair or no CLK edge, or when the two FB
-    edges are not consecutive, so FB at 2x REF is not a lock.
+    This timing test can identify an apparent lock even at a wrong divider
+    ratio. Only an N-period span measures CLK's fractional frequency error.
+    Using FB's span would include changes in the flop's clock-to-Q delay,
+    where 40 ps alone accounts for the whole 1000 ppm.
     """
+    if a.t_clk is None or b.t_clk is None or b.k_fb != a.k_fb + 1:
+        return None
+    span = b.t_clk - a.t_clk
+    return period / span - 1.0 if span > 0 else None
+
+
+def per_cycle(edges, period: float, *, nratio: int = 4) -> list[Cycle]:
+    """One cycle per REF interval, with a frequency only for N CLK periods."""
     out = []
     for a, b in zip(edges, edges[1:]):
-        ferr = None
-        if a.t_clk is not None and b.t_clk is not None and b.k_fb == a.k_fb + 1:
-            span = b.t_clk - a.t_clk
-            ferr = period / span - 1.0 if span > 0 else None
-        out.append(Cycle(a, b, ferr))
+        counted = a.k_clk is not None and b.k_clk is not None and b.k_clk - a.k_clk == nratio
+        out.append(Cycle(a, b, _span_error(a, b, period) if counted else None))
     return out
 
 
@@ -320,21 +323,23 @@ def cycle_qualifies(cycle, phi_limit: float = PHI_LIMIT_S, ferr_limit: float = F
             and abs(ferr) <= ferr_limit + slack / (b.t_ref - a.t_ref))
 
 
-def first_lock_window(cycles, period: float, *, needed: int = LOCK_CYCLES,
+def first_lock_window(cycles, period: float, *, needed: int = LOCK_CYCLES, nratio: int = 4,
                       phi_limit: float = PHI_LIMIT_S, ferr_limit: float = FERR_LIMIT):
-    """The earliest run of ``needed`` consecutive qualifying cycles.
+    """The earliest run of ``needed`` cycles meeting the phase and timing limits.
 
     Returns ``(index, window_cycles)`` where ``index`` is the position in
     ``cycles`` of the REF edge the window STARTS on (so the window is edges
     ``index .. index + needed``, ``needed + 1`` samples), or ``None``.
     """
     run = 0
-    per = per_cycle(cycles, period)
-    for i, cycle in enumerate(per):
-        if cycle_qualifies(cycle, phi_limit, ferr_limit):
+    # Find the first candidate before checking the divider. Skipping a bad
+    # count here could turn an ERROR into a later PASS or an apparent miss.
+    for i, (a, b) in enumerate(zip(cycles, cycles[1:])):
+        if cycle_qualifies((a, b, _span_error(a, b, period)), phi_limit, ferr_limit):
             run += 1
             if run == needed:
-                return i - needed + 1, per[i - needed + 1:i + 1]
+                start = i - needed + 1
+                return start, per_cycle(cycles[start:i + 2], period, nratio=nratio)
         else:
             run = 0
     return None
@@ -365,9 +370,9 @@ def grade(cycles, period: float, *, t_release: float, t_end: float,
     ``lock_pass`` is ``None`` -- not a result -- unless the trace covers the
     whole bound (a window starting just before ``time_limit`` through its
     ``needed`` cycles), so a short trace, whatever it shows, never reads as a
-    lock verdict in either direction. The first window's phase and frequency
-    are still reported when one is found. Nor is "never locked" read off a trace
-    whose FB edges have no CLK edge at all: that is missing evidence.
+    lock verdict in either direction. A first window still provides phase,
+    and frequency if the divider count holds. A trace whose FB edges have
+    no CLK edge at all lacks the evidence to establish a miss.
     """
     out = {
         "lock_pass": None, "lock_time_s": None, "phi_win_mean_ns": None,
@@ -376,7 +381,7 @@ def grade(cycles, period: float, *, t_release: float, t_end: float,
     # Only a trace that covers the whole bound -- a window starting just
     # before the limit through its 20 cycles -- may carry a lock verdict.
     full = t_end - t_release >= time_limit + needed * period
-    found = first_lock_window(cycles, period, needed=needed, phi_limit=phi_limit,
+    found = first_lock_window(cycles, period, needed=needed, nratio=nratio, phi_limit=phi_limit,
                               ferr_limit=ferr_limit)
     if found is not None:
         start, window = found
@@ -388,9 +393,10 @@ def grade(cycles, period: float, *, t_release: float, t_end: float,
             out["lock_pass"] = 1.0 if below else 0.0
         phis = [e.phi for e in cycles[start:start + needed + 1]]
         out["phi_win_mean_ns"] = sum(phis) / len(phis) * 1e9
-        out["ferr_win_max_ppm"] = max(abs(c.ferr) for c in window) * 1e6
         out["clk_per_fb"], out["div_ok"] = divider_check(
             cycles[start:start + needed + 1], nratio)
+        if out["div_ok"] == 1.0:
+            out["ferr_win_max_ppm"] = max(abs(c.ferr) for c in window) * 1e6
     elif full and (any(e.k_clk is not None for e in cycles) or all(e.phi is None for e in cycles)):
         out["lock_pass"] = 0.0
     return out
@@ -426,11 +432,11 @@ def late_window(cycles, period: float, needed: int = LOCK_CYCLES, *, nratio: int
         return out
     out["clk_late_ns"] = sum(e.clk_offset for e in tail) / len(tail) * 1e9
     out["clk_late_drift_ns"] = (last.clk_offset - first.clk_offset) * 1e9
-    span = last.t_clk - first.t_clk
-    out["ferr_late_ppm"] = (needed * period / span - 1.0) * 1e6 if span > 0 else None
-    late_cycles = per_cycle(tail, period)
-    if divider_check(tail, nratio)[1] != 1.0 or any(c.ferr is None for c in late_cycles):
+    late_cycles = per_cycle(tail, period, nratio=nratio)
+    if any(c.ferr is None for c in late_cycles):
         return out
+    span = last.t_clk - first.t_clk
+    out["ferr_late_ppm"] = (needed * period / span - 1.0) * 1e6
     # Report scatter even if excursions prevent settling. The pilot uses
     # this diagnostic alongside the unchanged per-cycle limit.
     errors = [c.ferr for c in late_cycles]
@@ -596,23 +602,26 @@ def _supply_text(vdd):
     return f"{vdd:.2f}" if vdd == round(vdd, 2) else str(vdd)
 
 
-def _window_rows(reduced, point, which, count=LOCK_CYCLES + 1):
+def _window_rows(reduced, point, which):
     if reduced is None or reduced["reason"] is not None:
         return []
     cycles = reduced["cycles"]
+    period, nratio = reduced["period"], reduced["nratio"]
     if which == "late":
-        edges = list(range(len(cycles) - count, len(cycles)))
+        start = len(cycles) - LOCK_CYCLES - 1
+        if start < 0:
+            return []
+        window = per_cycle(cycles[start:], period, nratio=nratio)
     else:
-        found = first_lock_window(cycles, reduced["period"])
+        found = first_lock_window(cycles, period, nratio=nratio)
         if found is None:
             return []
-        start = found[0]
-        edges = list(range(start, start + count))
-    per = per_cycle(cycles, reduced["period"])
+        start, window = found
     rows = []
-    for k in edges:
+    for i in range(len(window) + 1):
+        k = start + i
         edge = cycles[k]
-        ferr = per[k - 1].ferr if k >= 1 and k - 1 < len(per) else None
+        ferr = window[i - 1].ferr if i else None
         rows.append((point.corner_id, which, k, _fmt(edge.t_ref * 1e6, "%.4f"),
                      _fmt(edge.phi * 1e9 if edge.phi is not None else None, "%.4f"),
                      _fmt(edge.clk_offset * 1e9 if edge.t_clk is not None else None, "%.4f"),
@@ -647,7 +656,7 @@ def lock_by_point(run) -> DerivedTable:
             _fmt(m.get("ferr_late_ppm"), "%.1f"), _fmt(m.get("ferr_late_range_ppm"), "%.1f"),
             _fmt(m.get("late_settled"), "%g"),
             _fmt(m.get("clk_late_mhz"), "%.4f"), _fmt(m.get("fb_late_mhz"), "%.4f"),
-            _fmt(m.get("clk_per_fb"), "%.4f"), _fmt(m.get("div_ok"), "%g"), _fmt(m.get("dn_lvl"), "%.3e"),
+            _fmt(m.get("clk_per_fb"), "%.4f"), _fmt(m.get("div_ok"), "%g"), _fmt(m.get("dn_lvl"), "%s"),
             _fmt(m.get("dn_guard"), "%g"), _fmt(m.get("lock_at_end"), "%.3f"),
             _fmt(m.get("vctrl_final"), "%.4f"), _fmt(m.get("vctrl_max"), "%.4f"),
             _fmt(m.get("vctrl_min"), "%.4f"),
@@ -669,6 +678,7 @@ def lock_by_point(run) -> DerivedTable:
             "two *_drift_ns their end-to-end changes; ferr_*_ppm are CLK's frequency error from those "
             "CLK edges' timestamps, per cycle for ferr_win_max_ppm and over all 20 for ferr_late_ppm. "
             "ferr_late_range_ppm is the maximum minus minimum signed error over those 20 cycles. "
+            "A wrong CLK count in any cycle leaves that window's frequency statistics blank. "
             "late_settled is 1 when every one of those cycles meets the Lock criterion, neither drift "
             "exceeds 0.1 in magnitude and "
             "the divider ratio holds; the verdict grades the FIRST window, so PASS with "
@@ -776,7 +786,8 @@ def phase_windows(run) -> DerivedTable:
                "phi_ns is the signed FB-minus-REF offset (nearest-edge pairing, dropped at half a "
                "period or more); clk_ns is the signed CLK-minus-REF offset of the CLK edge that "
                "launched that FB edge; ferr_ppm is T/(t_clk,k - t_clk,k-1) - 1 between those CLK "
-               "edges, for the cycle ending at k."),
+               "edges, for the cycle ending at k. The first edge starts the window and has no "
+               "frequency. Later rows require consecutive FB edges spanning exactly N CLK periods."),
     )
 
 

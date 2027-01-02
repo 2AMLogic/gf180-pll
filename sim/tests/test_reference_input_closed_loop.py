@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """sim/reference-input-closed-loop: row 9's Lock criterion on synthetic traces.
 
-Every number this campaign will publish is reduced from the (t, ref, t, fb,
-t, clk) trace by ``testbench/derive.py``: the pairing, the per-cycle frequency error,
-the first 20-cycle qualifying window, the 100 us bound and the DN guard.  These
+The (t, ref, t, fb, t, clk) trace supplies the pairing, per-cycle frequency
+error, first 20-cycle qualifying window and 100 us bound. The DN guard uses
+the control block's time average over the last tenth of the run. These
 tests pin that arithmetic off any simulator, against traces whose answer is
 known by construction -- the cases the issue names: 19 vs 20 cycles, an
 interrupted window, equality at each inclusive limit, a start exactly at
 100 us, phase wrapping, invalid traces and the coverage counts (78 points,
 13 corners, 65 drive/control comparisons).
 
-No PDK, no ngspice.
+No PDK required. One extra test exercises the serialized DN guard when
+ngspice is available.
 
     python3 -m unittest discover -s sim/tests -v
 """
@@ -20,6 +21,8 @@ from __future__ import annotations
 import csv
 import json
 import math
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -285,6 +288,13 @@ class TestDividerRatio(unittest.TestCase):
 
 
 class TestPerCycleFrequency(unittest.TestCase):
+    def test_only_intervals_with_the_declared_clk_count_have_a_frequency(self):
+        cs = cycles(5, counts=[4, 3, 5, 4])
+        for nratio in (3, 4, 5):
+            per = DERIVE.per_cycle(cs, T_REF, nratio=nratio)
+            self.assertEqual([c.ferr is not None for c in per],
+                             [n == nratio for n in (4, 3, 5, 4)])
+
     def test_the_closed_form_recovers_a_known_frequency_error(self):
         cs = cycles(10, drift=0.001 * T_REF)
         per = DERIVE.per_cycle(cs, T_REF)
@@ -326,8 +336,11 @@ class TestLateWindow(unittest.TestCase):
             self.assertAlmostEqual(late["ferr_late_range_ppm"], span * 1e6, places=5)
             self.assertAlmostEqual(late["ferr_late_ppm"], 0.0)
             self.assertEqual(late["late_settled"], settled)
-        for cs in (cycles(21, holes=(7,)), cycles(21, counts=5), no_clk(cycles(21))):
-            self.assertIsNone(DERIVE.late_window(cs, T_REF)["ferr_late_range_ppm"])
+        for cs in (cycles(21, holes=(7,)), cycles(21, counts=5),
+                   cycles(21, counts=[3, 5] * 10), no_clk(cycles(21))):
+            late = DERIVE.late_window(cs, T_REF)
+            self.assertIsNone(late["ferr_late_range_ppm"])
+            self.assertIsNone(late["ferr_late_ppm"])
 
     def test_settled_phase_drift_and_frequency(self):
         cs = cycles(100, phi=0.8e-9, drift=-0.0005 * T_REF)
@@ -371,7 +384,7 @@ class TestLateWindow(unittest.TestCase):
 
 def write_wrdata(path, *, tstop, dt=100e-12, period=T_REF, phi=1.5e-9,
                  edge=200e-12, vdd=3.3, drop_last=0, corrupt=None, step_at=None,
-                 fb_div=1, clk_div=4, lead=2e-9, shake=0.0):
+                 fb_div=1, clk_div=4, lead=2e-9, shake=0.0, mute_clk=None):
     """A synthetic (t, ref, t, fb, t, clk) trace, with hooks for defects.
 
     Each waveform is a trapezoid whose rising VDD/2 crossing lands on
@@ -406,8 +419,11 @@ def write_wrdata(path, *, tstop, dt=100e-12, period=T_REF, phi=1.5e-9,
             continue
         p = phase(t)
         m = mid + shake * (int((t + 1e-15) / period) % 2)
+        clk = wave(t, m + p - ahead(t), period / clk_div)
+        if mute_clk is not None and mute_clk[0] <= t < mute_clk[1]:
+            clk = 0.0
         rows.append(f"{t:.10e} {wave(t, m):.6e} {t:.10e} {wave(t, m + p, period / fb_div):.6e} "
-                    f"{t:.10e} {wave(t, m + p - ahead(t), period / clk_div):.6e}")
+                    f"{t:.10e} {clk:.6e}")
     if corrupt is not None:
         rows[corrupt] = "not a number"
     path.write_text("\n".join(rows) + "\n")
@@ -616,6 +632,58 @@ class TestPrintedTracePrecision(unittest.TestCase):
         self.assertNotEqual(got, [expected for _, _, expected in self.CASES])
 
 
+class TestDnPrecision(unittest.TestCase):
+    def test_control_block_prints_the_original_dn_window_at_full_precision(self):
+        for directory in ("testbench", "testbench-smoke"):
+            tb = testbench.load(CAMPAIGN / directory)
+            with self.subTest(directory=directory):
+                deck = runner.compose_deck(tb, Pdk(CAMPAIGN, "gf180mcuD", "test"), tb.declared_grid()[0])
+                self.assertNotIn("dn_lvl", tb.raw_measures)
+                self.assertIn("dn_lvl", tb.run_phases[0].required_measure_names)
+                control = deck.split(".control\n")[1].split("set numdgt=16")[1]
+                self.assertIn("let dn_residual = v(xdut.dn) - dn_avg", control)
+                tstop = DERIVE.seconds(tb.params["tstop"])
+                for expr in ("dn_avg avg v(xdut.dn)", "dn_correction avg dn_residual"):
+                    meas, = (line for line in control.splitlines() if f"meas tran {expr} " in line)
+                    start, end = (DERIVE.seconds(token.split("=")[1]) for token in meas.split()[-2:])
+                    self.assertAlmostEqual(start, 0.9 * tstop, delta=1e-18)
+                    self.assertAlmostEqual(end, tstop - 1e-12, delta=1e-18)
+                self.assertIn("let m_dn_lvl = dn_avg + dn_correction", control)
+                self.assertIn("print m_dn_lvl", control)
+
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice is not on PATH")
+    def test_ngspice_serializes_distinct_dn_levels_on_both_sides_of_the_floor(self):
+        # Run each manifest's composed control block with constant sources.
+        # Only the time grid is coarser, to keep this independent of DUT cost.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ("testbench", "testbench-smoke"):
+                tb = testbench.load(CAMPAIGN / directory)
+                tb.params.update(tstep="10n", tmax="10n")
+                point = next(p for p in tb.declared_grid() if p.corner.name == "typical")
+                deck = runner.compose_deck(tb, Pdk(root, "gf180mcuD", "test"), point)
+                control = deck[deck.index(".control\n"):]
+                # At 40 pV even the control-block meas vector rounds to the
+                # floor. Averaging its residual recovers the missing digits.
+                for dn, expected in ((0.0009899996, (0, 1)), (0.00098999996, (0, 1)),
+                                     (0.0009900000, (2, 2)), (0.00099000004, (2, 2)),
+                                     (0.0009900004, (2, 2)), (0.041767001237654, (2, 2))):
+                    with self.subTest(directory=directory, dn=dn):
+                        probe = root / "dn.sp"
+                        probe.write_text(f"* DN guard\nVdn xdut.dn 0 {dn}\n"
+                                         "Vref ref 0 0\nVfb fb 0 0\nVclk clk 0 0\n"
+                                         "Vctrl vctrl 0 0\nVlock lock 0 0\n"
+                                         "Vup xdut.up 0 0\nVwin xdut.vwin 0 0\n" + control)
+                        log = subprocess.run(["ngspice", "-n", "-b", probe.name], cwd=root,
+                                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             check=True, timeout=30).stdout
+                        measured = runner.parse_measurements(log, tb.raw_measures).get("dn_lvl")
+                        self.assertIsNotNone(measured, log)
+                        self.assertAlmostEqual(measured, dn, delta=dn * 1e-13, msg=log)
+                        self.assertEqual(tuple(DERIVE.dn_guard_code(measured, point.vdd, locked)
+                                               for locked in (1.0, 0.0)), expected)
+
+
 class TestVerdicts(unittest.TestCase):
     def test_dn_guard_dispositions_match_lock_time(self):
         self.assertEqual(DERIVE.dn_guard_code(0.05, 3.3, 1.0), 2.0)
@@ -818,9 +886,25 @@ class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
         self.assertEqual((m["lock_pass"], m["verdict_code"]), (0.0, 3.0))
 
     def test_a_wrong_divider_ratio_is_an_error_not_a_pass(self):
-        m = self.full(phi=0.2e-9, clk_div=5).measurements
+        point = self.full(phi=0.2e-9, clk_div=5)
+        m = point.measurements
         self.assertEqual((m["lock_pass"], m["clk_per_fb"], m["div_ok"]), (1.0, 5.0, 0.0))
         self.assertEqual(m["verdict_code"], 0.0)
+        self.assertIsNone(m["ferr_win_max_ppm"])
+        rows = self.table("phase_windows", point)
+        self.assertEqual(len(rows), 42)
+        self.assertTrue(all(row["ferr_ppm"] == "" for row in rows))
+
+    def test_each_window_only_reports_its_own_twenty_intervals(self):
+        # The large frequency excursion at 249 -> 250 precedes the lock window.
+        point = self.full(phi=lambda t: 2.010e-9 if t < 10e-6 else 0.361e-9, lead=527e-12)
+        self.assertAlmostEqual(point.measurements["ferr_win_max_ppm"], 0, places=3)
+        rows = self.table("phase_windows", point)
+        for which, first in (("lock", 250), ("late", 2504)):
+            window = [row for row in rows if row["window"] == which]
+            self.assertEqual([r["k"] for r in window], list(range(first, first + 21)))
+            self.assertEqual(window[0]["ferr_ppm"], "")
+            self.assertEqual([float(r["ferr_ppm"]) for r in window[1:]], [0.0] * 20)
 
     def test_the_point_table_carries_the_timestep_and_the_reason(self):
         good = self._point(w="wideal")
@@ -887,22 +971,43 @@ class TestRecordedVerdicts(SyntheticPoint, unittest.TestCase):
         self.assertEqual(row.split("|")[-2].strip(), raw["verdict"])
         return raw, record["status"], tables
 
+    def test_missing_late_clk_pulse_withholds_only_the_affected_frequency_data(self):
+        tb = testbench.load(CAMPAIGN / "testbench")
+        tb.params["tmax"] = "1n"
+        view = self._point(tstop=101e-6, dt=1e-9, edge=2e-9, params=tb.params,
+                           phi=361e-12, lead=527e-12, mute_clk=(100.506e-6, 100.516e-6))
+        raw, status, (locks, _, phases) = self.render(tb, view)
+        lock = dict(zip(locks.columns, locks.rows[0]))
+        self.assertEqual((status, raw["verdict"], lock["verdict"]), ("pass", "PASS", "PASS"))
+        self.assertEqual((lock["div_ok"], lock["late_settled"]), ("1", "0"))
+        for name in ("ferr_late_ppm", "ferr_late_range_ppm"):
+            self.assertEqual((raw[name], lock[name]), ("", ""))
+        late = [dict(zip(phases.columns, row)) for row in phases.rows if row[1] == "late"]
+        self.assertEqual(len(late), 21)
+        # The first row is the start edge. Only 2512 -> 2513 lost a pulse.
+        self.assertEqual([r["k"] for r in late if r["ferr_ppm"] == ""], [2504, 2513])
+        self.assertTrue(all(float(r["ferr_ppm"]) == 0.0 for r in late if r["ferr_ppm"]))
+
     def test_only_a_resolved_lock_passes_the_full_manifest_point_checks(self):
         tb = testbench.load(CAMPAIGN / "testbench")
         tb.params["tmax"] = "1n"  # same synthetic grid as TestFullWindowEndToEnd
         for phi, dn, ratio, word, overall in (
-            (2e-9, 0.04, 4, "FAIL", "fail"),
-            (2e-9, 0.0001, 4, "SUSPECT", "error"),
-            (0.0, 0.0001, 4, "REJECTED", "fail"),
+            (2e-9, 0.0009900004, 4, "FAIL", "fail"),
+            (2e-9, 0.0009899996, 4, "SUSPECT", "error"),
+            (0.0, 0.0009899996, 4, "REJECTED", "fail"),
             (0.0, 0.04, 5, "ERROR", "error"),
-            (0.0, 0.04, 4, "PASS", "pass"),
+            (0.0, 0.0009900000, 4, "PASS", "pass"),
         ):
             with self.subTest(word=word):
                 view = self._point(tstop=101e-6, dt=1e-9, edge=2e-9, params=tb.params,
                                    phi=phi, clk_div=ratio)
-                view.measurements["dn_lvl"] = dn
+                # Only the harness print retains the guard level at this precision.
+                log = f"dn_avg = {dn:.5e} from= 9.09000e-05 to= 1.01000e-04\nm_dn_lvl = {dn:.16e}\n"
+                view.measurements.update(runner.parse_measurements(log, tb.raw_measures))
                 raw, status, tables = self.render(tb, view)
                 locks = tables[0]
+                self.assertEqual(float(raw["dn_lvl"]), dn)
+                self.assertEqual(float(locks.rows[0][locks.columns.index("dn_lvl")]), dn)
                 self.assertEqual(locks.rows[0][locks.columns.index("verdict")], word)
                 self.assertEqual(status, overall)
                 if word == "PASS":
