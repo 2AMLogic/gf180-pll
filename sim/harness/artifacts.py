@@ -47,7 +47,13 @@ class ArtifactUploadError(RuntimeError):
 
 def raw_output_files(log_dir: Path, results, tb, raw_measures_path: Path) -> list[Path]:
     """Raw bytes a run left in ``log_dir``: per-corner logs, the raw-measures
-    table and retained raw files. Derived tables are not raw output."""
+    table and retained raw files. Derived tables are not raw output.
+
+    A zero-byte log is left out: it is what a point that never reached a
+    simulator leaves (capacity refused, or no ledger job to collect). The store
+    takes no empty object, so offering one would refuse every other point's
+    output with it. The record still names such a point, and why it has no
+    measurement."""
     files = set(log_dir.glob("*.log"))
     files.add(raw_measures_path)
     for spec in tb.raw_files:
@@ -57,7 +63,7 @@ def raw_output_files(log_dir: Path, results, tb, raw_measures_path: Path) -> lis
             raw = result.raw_files.get(spec.name)
             if raw is not None and raw.exists():
                 files.add(Path(raw.path))
-    return sorted(p for p in files if p.is_file())
+    return sorted(p for p in files if p.is_file() and p.stat().st_size)
 
 
 def store(bench: str, record_id: str, files: list[Path], put_script: Path | None = None) -> int:

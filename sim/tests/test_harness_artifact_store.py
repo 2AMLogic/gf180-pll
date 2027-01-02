@@ -77,6 +77,12 @@ class StoreTests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertFalse(self.calls.exists())
 
+    def test_empty_log_of_a_point_that_never_ran_is_not_offered(self):
+        (self.log_dir / "refused.log").touch()
+        tb = unittest.mock.Mock(raw_files=[])
+        offered = artifacts.raw_output_files(self.log_dir, [], tb, self.files[1])
+        self.assertEqual(offered, sorted(self.files))
+
 
 class ParserTests(unittest.TestCase):
     def test_flag_is_opt_in(self):
