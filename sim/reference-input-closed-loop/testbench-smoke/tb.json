@@ -4,7 +4,7 @@
   "claim": "#499 pilot precondition -- check the applied stimulus and trace for each drive. The 1.5 us window cannot establish the 100 us lock verdict.",
   "methodology": [
     "WHAT THIS IS. sim/reference-input-closed-loop's deck (../testbench/tb_ref_drive_closed_loop.sp, referenced not copied) at typical/27 C/3.30 V on band 5 with detector trim 7, with tstop = 1.5 us instead of 101 us. The six REF drives run so the wworst and wlevel reduced-level starts and the 6.25 ns edges are exercised from Vctrl = 0, which is where a DC or release convergence problem would show.",
-    "WHAT IT ESTABLISHES. The deck converges from the Vctrl = 0 clamp on the batch image's ngspice. The trace must span 0 through tstop to printed precision, with identical REF, FB and CLK timestamps on each row, steps within the 100 ps ceiling and REF crossings at tmid + k*T. The applied stimulus must meet the contract and match the selected drive (both edges, mid-rail duty and levels). Read the per-point seconds and data volume for this 1.5 us smoke. The six-point pilot will measure current fleet runtime at 101 us.",
+    "WHAT IT ESTABLISHES. The deck converges from the Vctrl = 0 clamp on the batch image's ngspice. The trace must span 0 through tstop to printed precision, with identical REF, FB and CLK timestamps on each row, printed to 17 significant digits as in the full campaign, steps within the 100 ps ceiling and REF crossings at tmid + k*T. The applied stimulus must meet the contract and match the selected drive (both edges, mid-rail duty and levels). Read the per-point seconds and data volume for this 1.5 us smoke. The six-point pilot will measure current fleet runtime at 101 us.",
     "SCOPE. Only stim_ok and trace_valid determine the smoke point verdict. The shared reduction leaves lock_pass absent and returns verdict_code = 0 because the trace cannot cover every 20-cycle window starting before 100 us. The full campaign measures lock time, settled phase and the 65 drive comparisons."
   ],
   "dut": [
@@ -59,6 +59,7 @@
   "analyses": [
     "save v(ref) v(fb) v(clk) v(vctrl) v(lock) v(xdut.up) v(xdut.dn) v(xdut.vwin)",
     "tran {tstep} {tstop} 0 {tmax}",
+    "set numdgt=16",
     "wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)"
   ],
   "raw_files": {

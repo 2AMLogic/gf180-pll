@@ -11,7 +11,9 @@ function, so the regression tests can hand them a synthetic trace:
                      non-monotone time, a trace that does not span 0 .. ``tstop``, or an
                      internal step above the 100 ps ceiling (sim/README.md).
                      The only slack on the ceiling is the rounding of the two
-                     printed timestamps.
+                     printed timestamps.  Both manifests set ``numdgt=16``
+                     before ``wrdata``: 17 significant digits return every
+                     double exactly, so printing adds no error to a span.
 ``ref_edge_defect``  the reference is an ideal source, so every REF crossing
                      must sit at ``tmid + k*T``, to the precision of the
                      printed trace, and none may be missing at either end or in

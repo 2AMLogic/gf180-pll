@@ -530,6 +530,92 @@ class TestTraceValidity(unittest.TestCase):
         self.assertAlmostEqual(DERIVE.rising_crossings(t, v, 1.65)[0], 1.5e-10)
 
 
+class TestPrintedTracePrecision(unittest.TestCase):
+    """The limits, read back from the text ``wrdata`` prints.
+
+    Near 100 us one digit of ngspice's ``numdgt=10`` is 10 fs, 0.25 ppm of a
+    cycle: enough to move a cycle across an inclusive limit in either
+    direction. These traces go through the manifest's own print format.
+    """
+
+    HARNESS_DIGITS = 10    # sim/harness/runner.py, unless a manifest overrides it
+    CYCLES = 20
+    START = 99e-6          # a printed trace is coarsest at the end of the run
+    K0 = 2475              # the first REF edge after START, at 99.02 us
+    CASES = (              # (FB - REF at the first edge [s], CLK error [ppm], locks)
+        (0.0, 1000.0, True),
+        (0.0, -1000.0, True),
+        (0.0, 1000.0001, False),
+        (0.0, -1000.0001, False),
+        (1e-9, 0.0, True),
+        (-1e-9, 0.0, True),
+        (1e-9 + 1e-15, 0.0, False),
+        (-1e-9 - 1e-15, 0.0, False),
+    )
+
+    def printed_digits(self, directory):
+        """``numdgt`` in force when the trace is written."""
+        analyses = json.loads((CAMPAIGN / directory / "tb.json").read_text())["analyses"]
+        digits = self.HARNESS_DIGITS
+        for line in analyses:
+            if line.startswith("wrdata "):
+                return digits
+            if line.startswith("set numdgt="):
+                digits = int(line.split("=")[1])
+        self.fail(f"{directory} writes no trace")
+
+    def locks(self, phi, ppm, digits):
+        """Print one 20-cycle trace and take it through the campaign's reduction."""
+        first, edge, vdd = 20e-9 + self.K0 * T_REF, 200e-12, 3.3
+        t_fb = T_REF / (1 + ppm * 1e-6)
+
+        def wave(t, mid, period):
+            w = (t - mid + period / 2) % period - period / 2
+            return vdd * min(max(0.5 + w / edge, 0.0), 1.0) if w < period / 4 else 0.0
+
+        # An internal step that no short decimal represents, under the ceiling.
+        times = [self.START + i * 97.3137e-12 for i in range(int(0.83e-6 / 97.3137e-12))]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.csv"
+            with path.open("w") as out:
+                for t in times:
+                    row = (t, wave(t, first, T_REF), t, wave(t, first + phi, t_fb),
+                           t, wave(t, first + phi - 0.5e-9, t_fb / 4))
+                    out.write(" ".join(f"{v:.{digits}e}" for v in row) + "\n")
+            t, ref, fb, clk, stats = DERIVE.parse_trace(
+                path, tstart=self.START, tstop=times[-1], tmax=100e-12)
+        self.assertIsNone(stats["reason"])
+        ref_t, fb_t, clk_t = (DERIVE.rising_crossings(t, v, vdd / 2) for v in (ref, fb, clk))
+        self.assertIsNone(DERIVE.ref_edge_defect(
+            ref_t, T_REF, tmid=first, tstop=times[-1], tol=stats["t_digit"]))
+        edges = DERIVE.pair_cycles(ref_t, fb_t, clk_t, T_REF / 2)
+        self.assertEqual(len(edges), self.CYCLES + 1)
+        found = DERIVE.first_lock_window(edges, T_REF)
+        if found is not None:
+            self.assertEqual(found[0], 0)
+            self.assertEqual(DERIVE.divider_check(edges, 4), (4.0, 1.0))
+        return found is not None
+
+    def test_the_printed_trace_resolves_every_inclusive_limit(self):
+        for directory in ("testbench", "testbench-smoke"):
+            digits = self.printed_digits(directory)
+            for phi, ppm, expected in self.CASES:
+                with self.subTest(manifest=directory, phi=phi, ppm=ppm):
+                    self.assertEqual(self.locks(phi, ppm, digits), expected)
+
+    def test_both_manifests_print_every_double_exactly(self):
+        for directory in ("testbench", "testbench-smoke"):
+            digits = self.printed_digits(directory)
+            t = 99e-6
+            for _ in range(200):  # neighbouring doubles stay distinct and ordered
+                self.assertEqual(float(f"{t:.{digits}e}"), t)
+                t = math.nextafter(t, 1.0)
+
+    def test_the_harness_default_precision_would_misgrade_these_cases(self):
+        got = [self.locks(phi, ppm, self.HARNESS_DIGITS) for phi, ppm, _ in self.CASES]
+        self.assertNotEqual(got, [expected for _, _, expected in self.CASES])
+
+
 class TestVerdicts(unittest.TestCase):
     def test_dn_guard_dispositions_match_lock_time(self):
         self.assertEqual(DERIVE.dn_guard_code(0.05, 3.3, 1.0), 2.0)

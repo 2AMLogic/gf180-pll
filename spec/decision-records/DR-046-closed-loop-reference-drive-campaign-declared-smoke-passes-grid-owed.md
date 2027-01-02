@@ -105,6 +105,12 @@ cold start on the current fleet.
      over the final 20 cycles alongside `late_settled`. Only a settled
      control establishes settled scatter. The range alone cannot separate
      numerical error from loop dynamics or change the 1000 ppm limit.
+   - **Trace precision**: `set numdgt=16` precedes `wrdata`, so each value is
+     printed to 17 significant digits and reads back as the simulator's own
+     double. The harness default of 10 rounds a timestamp near 100 µs to
+     10 fs, 0.25 ppm of a cycle. On source-only ngspice-47 traces that turned
+     a −1000 ppm CLK error, which qualifies, into a `FAIL` and a
+     +1000.0001 ppm error, which does not, into a `PASS`.
    - **Window**: the earliest REF edge *j* whose 20 consecutive cycles all
      qualify — every phase sample inside 1 ns **and** every cycle's frequency
      inside 1000 ppm, both limits inclusive to within floating-point
@@ -174,11 +180,13 @@ cold start on the current fleet.
    **6 of 6 points, `Overall: PASS`** on the stimulus and trace checks, every
    drive converged from `Vctrl` = 0, `stim_ok` = 1, `trace_valid` = 1,
    `dt_int_max` = 100 ps, `dn_guard` = 2, 15.4k internal steps and a 1.1 MB
-   trace per point, 460 s wall with three in flight. It supersedes the 4-of-6
+   trace per point, 460 s wall with three in flight. The record prints neither
+   the trace size nor the wall time, so the re-run must report both.
+   It supersedes the 4-of-6
    first attempt (`20270101-223741-6b57f60`), whose fifth launch was refused
    for fleet capacity (`BATCH_MAX_VCPU=1024` held by other work). That record
-   predates Decision 3's CLK timing, divider and contract checks and the
-   `v(clk)` trace column they need, so **the
+   predates Decision 3's CLK timing, divider and contract checks, the
+   `v(clk)` trace column they need and its trace precision, so **the
    smoke is owed again, on the current manifest, before the pilot**; a re-run
    on 2027-01-01 found no fleet capacity. The six-point pilot and grid are
    **owed**. Use the pilot's measured runtimes to budget the grid.
@@ -228,6 +236,8 @@ cold start on the current fleet.
   and FB at twice REF, a wrong divider ratio, CLK moving under a steady FB,
   displaced REF edges, inconsistent time columns, a missing final sample,
   illegal and mislabelled drives, and a loop that locks and then leaves.
+  Equality and just-outside cases also run on traces printed at the
+  manifests' own precision near 100 µs.
   It also checks the rendered CSV and Markdown point verdicts.
 - The three open-loop checks DR-045 retained under #499 (near-pair charge
   convergence, REF-voltage perturbation, the unfloored duty recheck) are not

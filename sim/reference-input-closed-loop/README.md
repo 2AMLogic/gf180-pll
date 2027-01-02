@@ -34,7 +34,11 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 ## How the criterion is read
 
 Every number is reduced from `wrdata ref_drive_trace.csv v(ref) v(fb) v(clk)` —
-the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
+the two PFD inputs and `CLK` at every internal timestep. Both manifests put
+`set numdgt=16` immediately before it. That prints 17 significant digits, which
+return every double exactly. At the harness default of 10, a timestamp near
+100 µs is rounded to 10 fs, 0.25 ppm of a cycle, and that alone can reverse a
+verdict at an inclusive limit. `derive.py`:
 
 1. **pairs** each REF rising VDD/2 crossing with the *nearest* FB rising VDD/2
    crossing (a monotone cursor); a pair half a period or more apart is
@@ -109,9 +113,10 @@ threshold after rounding, but the final sample is always required.
 - **Smoke re-run: owed before the pilot.** That record was taken before the
   trace carried `v(clk)`, before the falling REF edge was measured, and before
   the CLK-timing, divider, settling, REF-placement, contract and
-  strict-ceiling checks existed. A re-run on 2027-01-01 found no fleet
-  capacity for any of its six launches. Local `--no-write` runs exercise the
-  current trace and reduction, but the fleet rerun remains outstanding.
+  strict-ceiling checks existed, and with the trace printed at `numdgt=10`.
+  A re-run on 2027-01-01 found no fleet capacity for any of its six launches.
+  Local `--no-write` runs exercise the current trace and reduction, but the
+  fleet rerun remains outstanding.
 - **Pilot and grid remain outstanding.** The estimate below exceeds a
   three-hour builder step.
 

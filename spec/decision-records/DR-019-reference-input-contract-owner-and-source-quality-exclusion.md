@@ -386,9 +386,10 @@ both campaigns against their respective decision records.
 ## Amendment A5 — the closed-loop deck that answers this record's own open question fired rule 5, and it is re-argued the same way (issue #499, DR-046)
 
 **Date**: 2027-01-01. **No decision, target, budget or verdict of this record
-moves.** `sim/reference-input-closed-loop` is the campaign this record's
-Decision assigned the closed-loop question to: `sim/lock-time`'s batch deck
-with the cold-start clamp at `Vctrl` = 0 and the REF source carrying
+moves.** `sim/reference-input-closed-loop` takes up the closed-loop question
+that [DR-045](DR-045-reference-input-contract-measured-over-the-grid-on-ngspice-47.md)
+Decisions 1, 2 and 6 left with #499: `sim/lock-time`'s batch deck with the
+cold-start clamp at `Vctrl` = 0 and the REF source carrying
 `sim/reference-input-contract`'s own (`vlo`, `vhi`, `trf`, `duty`) drive, so
 the six legal waveforms are the open-loop record's and the loop, not a clamped
 node, decides where the phase settles. Its 1.5 µs fleet smoke carries a
