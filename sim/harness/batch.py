@@ -80,6 +80,19 @@ the job id and the stage, with whatever partial output and downloaded files
 exist kept as evidence. A launch that overruns is never retried, because it
 may already have submitted a job (#727).
 
+Jobs outlive the process that submitted them
+---------------------------------------------
+A grid can outlast the host session that launched it, and a finished job's
+outputs stay in the layer's storage after the submitter is gone. A *ledger*
+(:class:`JobLedger`, ``--batch-ledger FILE``) records each job id against its
+deck's run id before launch, and a later invocation collects from it instead
+of paying for the point again. A ledger line is a claim, not evidence: a job is
+adopted only when the ``job.json`` command and every input it was given are
+byte-identical to what this invocation would upload for the same deck, and its
+instance reports the PDK revision this host resolved
+(:meth:`BatchBackend._adopt`). Anything else is refused with the reason, and the
+point is run afresh -- or, without ``apply``, reported as a failed point.
+
 Safety: nothing is submitted without ``apply``
 ----------------------------------------------
 Launching jobs spends real money from a shared budget. Mirroring the
@@ -99,14 +112,15 @@ import re
 import shlex
 import signal
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import siminit
-from .execution import BackendError, DeckRun, deck_dependencies
+from .execution import BackendError, CapacityRefused, DeckRun, deck_dependencies
 
 #: Placeholder the relocated deck carries in place of the submitting host's
 #: PDK variant directory. Resolved on the job instance, not here.
@@ -210,6 +224,12 @@ STAGE_COLLECT = "collect"
 DEFAULT_PROFILE = "batch-runner-submit"
 
 DEFAULT_JOBS_PREFIX = "jobs"
+
+#: A job id is one path component of the jobs prefix, and nothing else.
+JOB_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+#: The PDK revision line the instance's ``SOURCES`` file carries.
+_PDK_REVISION_RE = re.compile(r"^open_pdks\s+(\S+)\s*$", re.MULTILINE)
 
 
 def _default_runner(
@@ -452,6 +472,54 @@ def resolve_config(
     )
 
 
+class JobLedger:
+    """Which job ran which deck: one JSON object per line, appended only.
+
+    ``{"run_id": "<deck stem>", "job_id": "<id>"}``; other keys are ignored. A
+    run id may appear more than once (a point that was resubmitted), and the
+    newest entry is offered first.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._jobs: dict[str, list[str]] = {}
+        try:
+            text = self.path.read_text()
+        except FileNotFoundError:
+            text = ""
+        except OSError as exc:
+            raise BackendError(f"batch backend: job ledger: {exc}") from None
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+                run_id, job_id = entry["run_id"], entry["job_id"]
+            except (ValueError, KeyError, TypeError):
+                raise BackendError(
+                    f"batch backend: job ledger {self.path} line {lineno} is not "
+                    'a {"run_id": ..., "job_id": ...} object'
+                ) from None
+            if not (isinstance(run_id, str) and JOB_ID_RE.fullmatch(str(job_id))):
+                raise BackendError(
+                    f"batch backend: job ledger {self.path} line {lineno} does "
+                    "not name a run id and a job id"
+                )
+            self._jobs.setdefault(run_id, []).append(job_id)
+
+    def jobs_for(self, run_id: str) -> list[str]:
+        """Job ids recorded for ``run_id``, newest first, without repeats."""
+        with self._lock:
+            return list(dict.fromkeys(reversed(self._jobs.get(run_id, []))))
+
+    def append(self, run_id: str, job_id: str) -> None:
+        with self._lock:
+            self._jobs.setdefault(run_id, []).append(job_id)
+            with self.path.open("a") as handle:
+                handle.write(json.dumps({"run_id": run_id, "job_id": job_id}) + "\n")
+
+
 @dataclass
 class JobPlan:
     """One deck, shaped for submission -- and printable without submitting."""
@@ -509,6 +577,8 @@ class BatchBackend:
         collect_timeout_s: float = DEFAULT_COLLECT_TIMEOUT_S,
         stage_init: bool = True,
         capacity_wait_s: float = DEFAULT_CAPACITY_WAIT_S,
+        ledger: JobLedger | None = None,
+        pdk_version: str = "",
     ) -> None:
         self.pdk_variant_dir = Path(pdk_variant_dir)
         self.pdk_variant = pdk_variant
@@ -545,6 +615,14 @@ class BatchBackend:
         #: Every plan this backend shaped, in submission order -- the record's
         #: audit trail of which job id ran which point.
         self.jobs: list[JobPlan] = []
+        #: Job ids to collect from before submitting, and where new ones go.
+        self.ledger = ledger
+        #: The PDK revision an adopted job's instance must report ("" = the
+        #: host could not name one, and no job can be adopted against it).
+        self.pdk_version = pdk_version
+        #: ``{run id: {job_id, instance_type, seconds, pdk}}`` for every point
+        #: collected from the ledger -- the record's disclosure of them.
+        self.adopted: dict[str, dict] = {}
 
     # -- provenance ------------------------------------------------------ #
 
@@ -817,7 +895,7 @@ class BatchBackend:
                     f"(exit {proc.returncode}): {stderr}"
                 )
             if self._clock() + self.poll_interval_s > deadline:
-                raise BackendError(
+                raise CapacityRefused(
                     f"batch backend: launching {plan.job_id} was refused for "
                     f"want of capacity (a concurrency slot or vCPU budget) "
                     f"on all {attempt} attempt(s) within the "
@@ -971,6 +1049,103 @@ class BatchBackend:
             detail=f"{exc.describe()}; {consequence}",
         )
 
+    # -- collecting a job an earlier invocation launched ------------------- #
+
+    def _mismatch(self, plan: JobPlan, job_id: str, rundir: Path) -> str:
+        """Why ``job_id`` did not run exactly ``plan``'s deck; ``""`` if it did.
+
+        Everything that decides the result is compared as bytes: the job's
+        command and resources, and the deck, DUT, fragment and init file it was
+        given. Only ``timeout_seconds`` may differ, since a budget the job
+        finished inside had no effect on what it computed.
+        """
+        given = rundir / f".batch-{job_id}" / "submitted"
+        given.mkdir(parents=True, exist_ok=True)
+        uri = self.config.job_uri(job_id)
+        for argv in (
+            ("s3", "cp", f"{uri}/job.json", str(given / "job.json"), "--only-show-errors"),
+            ("s3", "cp", f"{uri}/inputs/", str(given / "inputs"), "--recursive",
+             "--only-show-errors"),
+        ):
+            try:
+                proc = self._bounded(
+                    STAGE_COLLECT, plan, self._aws_argv(*argv), self.transport_timeout_s
+                )
+            except StageTimeout:
+                return "reading what it was given timed out"
+            if proc.returncode != 0:
+                return "what it was given could not be read: " + " ".join(
+                    (proc.stderr or "").split())[:300]
+        try:
+            spec = json.loads((given / "job.json").read_text())
+        except (OSError, ValueError):
+            return "its job.json is unreadable"
+        drop = lambda doc: {k: v for k, v in doc.items() if k != "timeout_seconds"}  # noqa: E731
+        if not isinstance(spec, dict) or drop(spec) != drop(plan.spec):
+            return "its job.json is not this deck's"
+        inputs = given / "inputs"
+        names = {p.relative_to(inputs).as_posix() for p in inputs.rglob("*") if p.is_file()}
+        if names != set(plan.inputs):
+            return f"its inputs are {sorted(names)}, not {sorted(plan.inputs)}"
+        for name, source in plan.inputs.items():
+            if name == plan.deck_name:
+                want = plan.deck.encode()
+            elif source is None:
+                want = plan.init.encode()
+            else:
+                want = Path(source).read_bytes()
+            if (inputs / name).read_bytes() != want:
+                return f"its {name} differs from this tree's"
+        return ""
+
+    def _adopt(
+        self, deck_path: Path, rundir: Path, timeout_s: int
+    ) -> tuple[DeckRun | None, list[str]]:
+        """Collect this deck from a job the ledger names, or say why not.
+
+        A job still running is waited for. One that did not end ``done`` is
+        refused, so the point can be run again; its outputs are not evidence.
+        """
+        refusals: list[str] = []
+        for job_id in self.ledger.jobs_for(deck_path.stem):
+            plan = self.plan_deck(deck_path, timeout_s)
+            plan.job_id, plan.job_uri = job_id, self.config.job_uri(job_id)
+            why = self._mismatch(plan, job_id, rundir)
+            if not why:
+                run, status = self._await(plan, rundir, timeout_s, time.monotonic())
+                state = str(status.get("state") or "unknown")
+                collected = self._staging(plan, rundir) / "outputs"
+                if state != "done":
+                    why = f"it ended {state}"
+                elif run.execution_failed:
+                    why = run.detail
+                else:
+                    try:
+                        text = (collected / ENV_NAME).read_text(errors="replace")
+                    except OSError:
+                        text = ""
+                    found = _PDK_REVISION_RE.search(text)
+                    pdk = found.group(1) if found else ""
+                    if not pdk or pdk != self.pdk_version:
+                        why = (f"its instance reports PDK {pdk or 'nothing'}, "
+                               f"not {self.pdk_version or 'a known revision'}")
+            if why:
+                refusals.append(f"job {job_id}: {why}")
+                continue
+            # The collection took seconds; the deck took what the layer says.
+            try:
+                seconds = float(status.get("elapsed_seconds"))
+            except (TypeError, ValueError):
+                seconds = 0.0
+            self.adopted[deck_path.stem] = {
+                "job_id": job_id,
+                "instance_type": str(status.get("instance_type") or ""),
+                "seconds": seconds,
+                "pdk": pdk,
+            }
+            return replace(run, seconds=seconds), refusals
+        return None, refusals
+
     # -- the backend interface ------------------------------------------- #
 
     def run_deck(
@@ -988,6 +1163,17 @@ class BatchBackend:
         forwarding the submitting host's pin would misdescribe the run. The
         record says which of the two applied -- see ``report._execution_lines``.
         """
+        if self.ledger is not None:
+            adopted, refusals = self._adopt(deck_path, rundir, timeout_s)
+            if adopted is not None:
+                return adopted
+            if not self.apply:
+                return DeckRun(
+                    output="", returncode=-1, seconds=0.0, execution_failed=True,
+                    detail="no job in the ledger could be adopted and nothing was "
+                    "submitted (no --batch-apply): "
+                    + ("; ".join(refusals) or "the ledger names none for this deck"),
+                )
         if not self.apply:
             raise BackendError(
                 "batch backend: refusing to submit without --batch-apply. "
@@ -1008,6 +1194,9 @@ class BatchBackend:
             return self._stage_failure(
                 exc, started, "the job was not launched"
             )
+        if self.ledger is not None:
+            # Before the launch: a launch that stalls may still have submitted.
+            self.ledger.append(deck_path.stem, plan.job_id)
         try:
             self._launch(plan)
         except StageTimeout as exc:
@@ -1018,6 +1207,15 @@ class BatchBackend:
                 f"job {plan.job_id} before resubmitting this point",
             )
 
+        return self._await(plan, rundir, timeout_s, started)[0]
+
+    def _await(
+        self, plan: JobPlan, rundir: Path, timeout_s: int, started: float
+    ) -> tuple[DeckRun, dict]:
+        """Poll one launched job to its end and collect it.
+
+        Returns the run and the last ``status.json`` document read.
+        """
         # The polling budget is the deck's own timeout plus the provisioning
         # grace, measured from submission start on the monotonic clock. Each
         # status read is bounded by the smaller of its own budget and what is
@@ -1071,7 +1269,7 @@ class BatchBackend:
                 host=host,
                 timed_out=True,
                 detail=detail,
-            )
+            ), status
 
         # Read this job's own log/rc/host out of ITS OWN collect directory. A
         # concurrent point collecting into the same rundir writes only inside
@@ -1121,7 +1319,7 @@ class BatchBackend:
                 detail=_compose(
                     f"job {plan.job_id} hit the layer's {timeout_s}s budget"
                 ),
-            )
+            ), status
         if state in ("failed", "interrupted"):
             return DeckRun(
                 output=output,
@@ -1134,7 +1332,7 @@ class BatchBackend:
                     f"job {plan.job_id} ended {state}"
                     + (f": {status['detail']}" if status.get("detail") else "")
                 ),
-            )
+            ), status
         return DeckRun(
             output=output,
             log_bytes=log_bytes,
@@ -1143,4 +1341,4 @@ class BatchBackend:
             host=host,
             execution_failed=collect_failed,
             detail=collect_detail or f"job {plan.job_id}",
-        )
+        ), status

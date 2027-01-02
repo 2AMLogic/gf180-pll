@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .corners import PvtPoint
 from .derived import DerivedError, PointView, RawFile, derive_point_measures
-from .execution import LocalBackend, simulator_of, solver_of
+from .execution import CapacityRefused, DeckRun, LocalBackend, simulator_of, solver_of
 from .siminit import init_of
 from .omp import omp_env_overrides
 from .pdk import Pdk
@@ -960,6 +960,12 @@ def _run_phase(
         deck_run = backend.run_deck(deck_path, rundir, timeout_s, omp_env or None)
     except FileNotFoundError as exc:
         raise NgspiceMissing(str(exc)) from exc
+    except CapacityRefused as exc:
+        # One full fleet must not discard the points already measured.
+        deck_run = DeckRun(
+            output="", returncode=-1, seconds=0.0, execution_failed=True,
+            detail=str(exc),
+        )
     if deck_run.timed_out:
         # The marker comes first so a truncated log cannot be mistaken for a
         # completed run; whatever output the backend retained follows it.

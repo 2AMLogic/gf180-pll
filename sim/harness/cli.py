@@ -217,6 +217,17 @@ def build_parser() -> argparse.ArgumentParser:
         "launch, not per run (default %(default)gs)",
     )
     parser.add_argument(
+        "--batch-ledger",
+        default="",
+        metavar="FILE",
+        help="(--backend batch) JSON-lines file mapping each deck's run id to the "
+        "job that ran it. A listed job is collected instead of resubmitted "
+        "when its command, inputs and PDK revision are identical to this "
+        "run's; new submissions are appended to it. Without --batch-apply "
+        "the run only collects: nothing is submitted and a point with no "
+        "such job is recorded as failed",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=runner.DEFAULT_TIMEOUT_S,
@@ -538,6 +549,10 @@ def build_backend(args: argparse.Namespace, pdk):
         launch_timeout_s=args.batch_launch_timeout,
         collect_timeout_s=args.batch_collect_timeout,
         capacity_wait_s=args.batch_wait_for_capacity,
+        ledger=(
+            batch_mod.JobLedger(Path(args.batch_ledger)) if args.batch_ledger else None
+        ),
+        pdk_version=pdk.version,
     )
 
 
@@ -703,7 +718,11 @@ def run(args: argparse.Namespace) -> int:
     # logs into the tracked evidence tree, so sampling afterwards would mark
     # every record as taken against a dirty tree.
     git = report.git_provenance(REPO_ROOT)
-    plan_only = backend.name == "batch" and not args.batch_apply
+    # A ledger without --batch-apply is a collection: it submits nothing, but it
+    # measures, so it is a run and not a plan.
+    plan_only = (
+        backend.name == "batch" and not args.batch_apply and not args.batch_ledger
+    )
     # #720: the record id is *reserved* -- acquired by an exclusive mkdir --
     # before anything is written under it, so two invocations of this
     # experiment started in the same second at the same commit can never
@@ -1120,7 +1139,12 @@ def _run_reserved(
         git=git,
         derived_tables=derived_tables,
         conformance=conformance,
-        execution={"jobs": jobs, "omp": omp_pin, **backend.describe()},
+        execution={
+            "jobs": jobs,
+            "omp": omp_pin,
+            **backend.describe(),
+            **({"adopted": backend.adopted} if getattr(backend, "adopted", None) else {}),
+        },
         abort_reason=abort_reason,
         env_provenance_lines=env_provenance_lines,
         resume=(

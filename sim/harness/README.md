@@ -397,6 +397,34 @@ Three things are worth knowing before the second command:
   job id before resubmitting the point; a stalled status read is re-polled
   until the polling deadline; a stalled download keeps every file that did
   arrive as evidence, but the point cannot pass.
+- **A full fleet costs one point, not the run.** A launch still refused for
+  capacity after `--batch-wait-for-capacity` fails *that point*. Any other
+  launch or upload refusal would meet every point alike and stops the run.
+
+**Collecting jobs that outlived their submitter: `--batch-ledger FILE`.** A
+grid can take longer than the session that launched it, and a finished job's
+outputs stay in the layer's storage for a limited time afterwards. The ledger is
+a JSON-lines file, one `{"run_id": "<deck stem>", "job_id": "<id>"}` per line.
+Each submission is appended to it *before* launch, so a run that dies can
+be picked up from another host. A later run with the same ledger collects instead
+of paying again:
+
+```bash
+# collect only: submits nothing; a point with no usable job is a failed point
+python3 sim/run_corners.py <experiment> --backend batch --batch-ledger jobs.jsonl
+
+# collect what is there, submit the rest, and add the new jobs to the ledger
+python3 sim/run_corners.py <experiment> --backend batch --batch-ledger jobs.jsonl \
+    --batch-apply -j 8 --timeout 3600
+```
+
+A ledger line is a claim and proves nothing. A job is accepted only when its
+`job.json` (apart from the timeout) and every input it was given — deck, DUT,
+fragment, init file — are byte-identical to what this run would upload, it ended
+`done`, and its instance reports the PDK revision resolved here. Otherwise the
+point's message says which check failed. Everything after collection is the
+ordinary path: the same parser, reduction and checks. The record lists each
+collected job with its own run time and instance type.
 
 **Relocating the deck.** A composed deck names this host's absolute paths in
 its `.include`/`.lib` cards, which do not exist on a job instance. The batch
@@ -1310,8 +1338,8 @@ Both live in the repo's working tree, so a run inside a disposable
 checkout or worktree loses **both** the moment that checkout is removed.
 Resuming cannot recover evidence that no longer exists on any disk: in
 particular, a batch layer's already-submitted-but-unfetched jobs are
-separately unreachable, because their job ids are random and recorded
-nowhere durable. Run a campaign you expect to resume in a checkout that
+separately unreachable unless the run kept a `--batch-ledger`, because
+their job ids are random. Run a campaign you expect to resume in a checkout that
 outlives the process, or copy those two paths somewhere durable before the
 process ends.
 

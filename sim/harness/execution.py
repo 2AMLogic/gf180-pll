@@ -69,6 +69,16 @@ class BackendError(RuntimeError):
     ordinary :class:`DeckRun` with a non-zero ``returncode``."""
 
 
+class CapacityRefused(BackendError):
+    """The execution layer had no room for this deck within the wait budget.
+
+    Nothing ran and nothing is wrong with the submission, so the runner fails
+    the one point and lets the rest of the grid carry on. Any other
+    :class:`BackendError` (a bad configuration, a missing credential) would
+    meet every point alike and still stops the run.
+    """
+
+
 @dataclass(frozen=True)
 class DeckRun:
     """One deck's execution, as the runner needs to see it.
