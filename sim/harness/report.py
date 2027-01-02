@@ -404,13 +404,17 @@ def grid_fingerprint(tb: Testbench, points: list[PvtPoint]) -> str:
     reservation was taken for would replay logs produced by a *different*
     grid under this record id. The payload is the sorted per-deck run-ids
     (corner set, temperatures, supplies, sweep-axis points, phases) plus the
-    testbench provenance minus its prose annotations (``claim``,
-    ``description``) -- the netlist/manifest/DUT sha256s it carries are what
-    stop a changed manifest from slipping through under unchanged file
-    names.
+    testbench provenance minus its top-level prose annotations (``claim``,
+    ``description``) and report-only deck paths. The netlist, manifest and
+    DUT hashes detect changed content even under unchanged file names.
     """
-    prov = tb.provenance()
-    semantic = {k: v for k, v in prov.items() if k not in ("claim", "description")}
+    semantic = tb.provenance()
+    semantic.pop("claim", None)
+    semantic.pop("description", None)
+    # Keep existing reservations and per-point manifests reusable. The
+    # manifest already pins each deck reference, including sibling paths.
+    for deck in [semantic, *semantic.get("phases", ())]:
+        deck.pop("netlist_path", None)
     payload = json.dumps(
         {
             "experiment": tb.experiment,

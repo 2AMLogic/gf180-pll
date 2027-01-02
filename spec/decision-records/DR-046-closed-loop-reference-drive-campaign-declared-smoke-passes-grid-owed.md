@@ -99,6 +99,12 @@ cold start on the current fleet.
      window must hold exactly N = 4 CLK rising edges, counted from the
      trace's `v(clk)`: an apparent lock where that is missing or untrue is an
      `ERROR`, never a `PASS`.
+     Since the crossings are interpolated on steps up to 100 ps, the pilot
+     must report the observed range of signed per-cycle errors on each
+     `wideal` control before the grid is graded. Read `ferr_late_range_ppm`
+     over the final 20 cycles alongside `late_settled`. Only a settled
+     control establishes settled scatter. The range alone cannot separate
+     numerical error from loop dynamics or change the 1000 ppm limit.
    - **Window**: the earliest REF edge *j* whose 20 consecutive cycles all
      qualify — every phase sample inside 1 ns **and** every cycle's frequency
      inside 1000 ppm, both limits inclusive to within floating-point
@@ -151,10 +157,12 @@ cold start on the current fleet.
    limit; it holds the bias a linear drift puts on the 20-cycle mean to about
    0.05 ns per point. It is a limit of this reduction, not of the spec, and
    the per-cycle phases are retained (`phase_windows`) so that a different
-   value can be applied without re-running. The campaign verdict is `pass` only
-   when all 78 declared point ids are present and `PASS`; a lost point makes it
-   `incomplete`, and an intentional subset such as the pilot carries none unless
-   it measures a miss.
+   value can be applied without re-running. Coverage and comparisons match
+   the declared process, temperature, actual supply, drive and `op` (band and
+   detector trim). Only the drive differs between a variant and its control.
+   The campaign verdict is `pass` only when all 78 declared points are present
+   and `PASS`. A lost point makes it `incomplete`, and an intentional subset
+   such as the pilot carries no campaign verdict unless it measures a miss.
 
 5. **A 1.5 µs smoke precedes every fleet spend**:
    `sim/reference-input-closed-loop/testbench-smoke` runs the same deck at one
@@ -179,10 +187,11 @@ cold start on the current fleet.
    (`up_lvl`) over the last 10 % of the smoke is about 3.03 V. Assuming
    rail-to-rail switching with negligible transition time, 3.03 V / 3.30 V
    implies roughly 92 % high time. The smoke did not measure duty from
-   threshold crossings. The two late probes put `FB` ahead of `REF` by about
-   8.6 and 14.1 ns. `Vctrl` is still below the 0.9 V control-window edge, where
-   DR-025 located the pump's residual charge. The 101 µs run will show how
-   acquisition proceeds from there.
+   threshold crossings. The two late probes report FB−REF edge offsets of
+   about −8.6 and −14.1 ns. Cycle slipping aliases these offsets, so they
+   establish neither a phase lead nor a lag. `Vctrl` is still below the
+   0.9 V control-window edge, where DR-025 located the pump's residual
+   charge. The 101 µs run will show how acquisition proceeds from there.
 
 ## Alternatives considered
 

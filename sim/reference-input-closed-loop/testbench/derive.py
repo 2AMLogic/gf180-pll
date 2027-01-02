@@ -410,7 +410,8 @@ def late_window(cycles, period: float, needed: int = LOCK_CYCLES, *, nratio: int
     here.
     """
     out = {"phi_late_ns": None, "phi_late_drift_ns": None, "clk_late_ns": None,
-           "clk_late_drift_ns": None, "ferr_late_ppm": None, "late_settled": 0.0}
+           "clk_late_drift_ns": None, "ferr_late_ppm": None, "ferr_late_range_ppm": None,
+           "late_settled": 0.0}
     tail = cycles[-(needed + 1):]
     if len(tail) < needed + 1 or any(e.phi is None for e in tail):
         return out
@@ -425,11 +426,17 @@ def late_window(cycles, period: float, needed: int = LOCK_CYCLES, *, nratio: int
     out["clk_late_drift_ns"] = (last.clk_offset - first.clk_offset) * 1e9
     span = last.t_clk - first.t_clk
     out["ferr_late_ppm"] = (needed * period / span - 1.0) * 1e6 if span > 0 else None
+    late_cycles = per_cycle(tail, period)
+    if divider_check(tail, nratio)[1] != 1.0 or any(c.ferr is None for c in late_cycles):
+        return out
+    # Report scatter even if excursions prevent settling. The pilot uses
+    # this diagnostic alongside the unchanged per-cycle limit.
+    errors = [c.ferr for c in late_cycles]
+    out["ferr_late_range_ppm"] = (max(errors) - min(errors)) * 1e6
     still = drift_limit + rounding(last.t_ref)
-    if (all(cycle_qualifies(c) for c in per_cycle(tail, period))
+    if (all(cycle_qualifies(c) for c in late_cycles)
             and abs(last.phi - first.phi) <= still
-            and abs(last.clk_offset - first.clk_offset) <= still
-            and divider_check(tail, nratio)[1] == 1.0):
+            and abs(last.clk_offset - first.clk_offset) <= still):
         out["late_settled"] = 1.0
     return out
 
@@ -497,6 +504,13 @@ def stimulus_ok(measurements, params, vdd: float):
 _cache: dict = {}
 
 
+def _point_key(point):
+    """Exact grid coordinates. The display id rounds the supply to 0.01 V."""
+    # PvtPoint holds a Corner, PointView holds the corner's name.
+    process = point.corner if isinstance(point.corner, str) else point.corner.name
+    return process, point.temp_c, point.vdd, point.axes.get("w"), point.axes.get("op")
+
+
 def _reduce_point(point):
     try:
         raw = point.raw(TRACE)
@@ -511,7 +525,8 @@ def _reduce_point(point):
     t_release = seconds(p["t_force"]) + 10 * tmax
     stat = raw.path.stat()
     signature = (raw.path, stat.st_size, stat.st_mtime_ns)
-    cached = _cache.get(point.corner_id)
+    key = _point_key(point)
+    cached = _cache.get(key)
     if cached is not None and cached[0] == signature:
         return cached[1]
     t, ref, fb, clk, stats = parse_trace(raw.path, tstop=tstop, tmax=tmax)
@@ -530,7 +545,7 @@ def _reduce_point(point):
     result = {"stats": stats, "reason": stats["reason"], "cycles": cycles,
               "n_fb_periods": n_fb, "n_clk_edges": n_clk, "nratio": nratio, "period": period,
               "t_release": t_release, "tstop": tstop}
-    _cache[point.corner_id] = (signature, result)
+    _cache[key] = (signature, result)
     return result
 
 
@@ -574,6 +589,11 @@ def _fmt(value, pattern="%.6g"):
     return "" if value is None else pattern % value
 
 
+def _supply_text(vdd):
+    """Preserve the two-decimal rail labels without hiding finer overrides."""
+    return f"{vdd:.2f}" if vdd == round(vdd, 2) else str(vdd)
+
+
 def _window_rows(reduced, point, which, count=LOCK_CYCLES + 1):
     if reduced is None or reduced["reason"] is not None:
         return []
@@ -602,7 +622,7 @@ def lock_by_point(run) -> DerivedTable:
     columns = ("corner_id", "process", "temp_c", "vdd_v", "w", "op", "verdict",
                "lock_time_us", "phi_win_mean_ns", "ferr_win_max_ppm", "phi_late_ns",
                "phi_late_drift_ns", "clk_late_ns", "clk_late_drift_ns", "ferr_late_ppm",
-               "late_settled", "clk_late_mhz",
+               "ferr_late_range_ppm", "late_settled", "clk_late_mhz",
                "fb_late_mhz", "clk_per_fb", "div_ok",
                "dn_lvl", "dn_guard", "lock_at_end", "vctrl_final", "vctrl_max", "vctrl_min",
                "slew_ref_ns", "slew_ref_fall_ns", "duty_meas", "stim_ok", "trace_valid", "n_ref_cycles",
@@ -615,14 +635,15 @@ def lock_by_point(run) -> DerivedTable:
         reduced = _reduce_point(point)
         reason = "no trace file" if reduced is None else reduced["reason"] or ""
         rows.append((
-            point.corner_id, point.corner, _fmt(point.temp_c, "%g"), _fmt(point.vdd, "%.2f"),
+            point.corner_id, point.corner, _fmt(point.temp_c, "%g"), _supply_text(point.vdd),
             point.axes.get("w", ""), point.axes.get("op", ""),
             VERDICT_WORD.get(int(code), "not measured") if code is not None else "not measured",
             _fmt(m["lock_time_s"] * 1e6 if m.get("lock_time_s") is not None else None, "%.4f"),
             _fmt(m.get("phi_win_mean_ns"), "%.4f"), _fmt(m.get("ferr_win_max_ppm"), "%.1f"),
             _fmt(m.get("phi_late_ns"), "%.4f"), _fmt(m.get("phi_late_drift_ns"), "%.4f"),
             _fmt(m.get("clk_late_ns"), "%.4f"), _fmt(m.get("clk_late_drift_ns"), "%.4f"),
-            _fmt(m.get("ferr_late_ppm"), "%.1f"), _fmt(m.get("late_settled"), "%g"),
+            _fmt(m.get("ferr_late_ppm"), "%.1f"), _fmt(m.get("ferr_late_range_ppm"), "%.1f"),
+            _fmt(m.get("late_settled"), "%g"),
             _fmt(m.get("clk_late_mhz"), "%.4f"), _fmt(m.get("fb_late_mhz"), "%.4f"),
             _fmt(m.get("clk_per_fb"), "%.4f"), _fmt(m.get("div_ok"), "%g"), _fmt(m.get("dn_lvl"), "%.3e"),
             _fmt(m.get("dn_guard"), "%g"), _fmt(m.get("lock_at_end"), "%.3f"),
@@ -645,6 +666,7 @@ def lock_by_point(run) -> DerivedTable:
             "over the same cycles (CLK's rising edge is the one that launched each FB edge), and the "
             "two *_drift_ns their end-to-end changes; ferr_*_ppm are CLK's frequency error from those "
             "CLK edges' timestamps, per cycle for ferr_win_max_ppm and over all 20 for ferr_late_ppm. "
+            "ferr_late_range_ppm is the maximum minus minimum signed error over those 20 cycles. "
             "late_settled is 1 when every one of those cycles meets the Lock criterion, neither drift "
             "exceeds 0.1 in magnitude and "
             "the divider ratio holds; the verdict grades the FIRST window, so PASS with "
@@ -660,25 +682,17 @@ def lock_by_point(run) -> DerivedTable:
     )
 
 
-def declared_ids():
-    """The 78 corner ids the manifest's grid promises."""
+def declared_points():
+    """Index the manifest's grid by coordinates, retaining ids for reporting."""
     from harness import testbench
-    return sorted(p.corner_id for p in testbench.load(HERE).declared_grid())
+    return {_point_key(p): p.corner_id for p in testbench.load(HERE).declared_grid()}
 
 
 def declared_comparisons():
     """The 65 (corner, drive) pairs the manifest's grid promises: every non-ideal
     drive at each of the 13 corners, read from tb.json so a point that never
     completed is still accounted for rather than silently absent."""
-    keys = []
-    for pid in declared_ids():
-        bundle, rest = pid.split("_", 1)
-        temp, rest = rest.split("c_", 1)
-        vdd, rest = rest.split("v_", 1)
-        w, op = rest.rsplit("_", 1)
-        if w != "wideal":
-            keys.append((bundle, float(temp), float(vdd), w, op))
-    return keys
+    return sorted(key for key in declared_points() if key[3] != "wideal")
 
 
 def drive_shift(run) -> DerivedTable:
@@ -686,13 +700,11 @@ def drive_shift(run) -> DerivedTable:
     columns = ("process", "temp_c", "vdd_v", "w", "op", "control_verdict", "drive_verdict",
                "status", "clk_control_ns", "clk_drive_ns", "shift_ns",
                "phi_control_ns", "phi_drive_ns")
-    by = {}
-    for point in list(run.points) + list(run.failed_points):
-        by[(point.corner, point.temp_c, point.vdd, point.axes.get("w", ""))] = point
+    by = {_point_key(point): point for point in (*run.points, *run.failed_points)}
     rows = []
     for bundle, temp, vdd, w, op in declared_comparisons():
-        control = by.get((bundle, temp, vdd, "wideal"))
-        drive = by.get((bundle, temp, vdd, w))
+        control = by.get((bundle, temp, vdd, "wideal", op))
+        drive = by.get((bundle, temp, vdd, w, op))
         cv = control.measurements.get("verdict_code") if control is not None else None
         dv = drive.measurements.get("verdict_code") if drive is not None else None
         late = lambda q, name: q.measurements.get(name) if q is not None else None  # noqa: E731
@@ -717,7 +729,7 @@ def drive_shift(run) -> DerivedTable:
         else:
             status = "settled"
         rows.append((
-            bundle, _fmt(temp, "%g"), _fmt(vdd, "%.2f"), w, op, word(cv), word(dv), status,
+            bundle, _fmt(temp, "%g"), _supply_text(vdd), w, op, word(cv), word(dv), status,
             _fmt(cp, "%.4f"), _fmt(dp, "%.4f"),
             _fmt(dp - cp, "%.4f") if status == "settled" else "",
             _fmt(late(control, "phi_late_ns"), "%.4f"), _fmt(late(drive, "phi_late_ns"), "%.4f"),
@@ -769,27 +781,36 @@ def phase_windows(run) -> DerivedTable:
 def campaign_verdict(run):
     """``(verdict, note)`` for the whole campaign, over the DECLARED grid.
 
-    ``pass`` needs every one of the 78 declared points, by id. A point the run
+    ``pass`` needs every one of the 78 declared operating points. A point the run
     planned and did not deliver makes it ``incomplete``, and so does a run that
     does not say what it planned and is short of the grid. An intentional
     subset -- the pilot, which planned fewer points and delivered them all --
     reads ``fail`` on a measured miss and otherwise carries NO campaign verdict:
     it is neither a pass of the campaign nor a defect of the run.
     """
-    declared = set(declared_ids())
-    done = {p.corner_id for p in run.points}
-    lost = (set(run.planned_ids) or declared) - done
-    codes = [p.measurements.get("verdict_code") for p in run.points]
-    note = f"Coverage: {len(declared & done)} of {len(declared)} declared points completed"
+    declared = declared_points()
+    results = {_point_key(p): p for p in run.points}
+    done = declared.keys() & results.keys()
+    # Planned ids distinguish a subset from an interrupted run. Only an
+    # exact match above can complete a point or contribute a verdict.
+    planned = set(run.planned_ids)
+    missing = declared.keys() - done
+    lost = [declared[k] for k in missing if not planned or declared[k] in planned]
+    codes = [results[k].measurements.get("verdict_code") for k in done]
+    note = f"Coverage: {len(done)} of {len(declared)} declared points completed"
+    if len(results) > len(done):
+        note += f"; excluded {len(results) - len(done)} off-grid results"
     if lost:
         note += f"; planned and not delivered: {', '.join(sorted(lost))}"
-    elif declared - done:
+    elif missing and done:
         note += "; an intentional subset, which cannot pass the campaign"
-    if not codes or lost or run.failed_points or any(c in (None, 0.0, 2.0) for c in codes):
+    if not codes or lost or any(_point_key(p) in declared for p in run.failed_points):
+        return "incomplete", note + "."
+    if any(c not in (1.0, 3.0, 4.0) for c in codes):
         return "incomplete", note + "."
     if any(c in (1.0, 3.0) for c in codes):
         return "fail", note + "."
-    return (None if declared - done else "pass"), note + "."
+    return (None if missing else "pass"), note + "."
 
 
 def derive_tables(run):

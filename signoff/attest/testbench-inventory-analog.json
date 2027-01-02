@@ -341,11 +341,11 @@
       "experiment": "reference-input-closed-loop",
       "testbenches": [
         {
-          "content_hash": "sha256:af2a2d71a19d4868c7dc1717babd559ead47e2867fd8c7aec20c6a400a08818d",
+          "content_hash": "sha256:e02b4b275b7fee848c2b1651037346a8423dccf8201100ba611a010f2436114f",
           "path": "sim/reference-input-closed-loop/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:2acbc70b31e31af4a3a07f00e0a8b82e9c2f4ee54b23c15b2042938503f346fe",
+          "content_hash": "sha256:35609a3f44e12e570250f5aba1bcd4fca8b9663ffc0dddddcd2e97bb3ca382a1",
           "path": "sim/reference-input-closed-loop/testbench/tb.json"
         },
         {
@@ -357,7 +357,7 @@
           "path": "sim/reference-input-closed-loop/testbench-smoke/derive.py"
         },
         {
-          "content_hash": "sha256:7713d0dc3da4e84b3cdd1c5f5601ebb1c8df921db054149b94637e4316911895",
+          "content_hash": "sha256:d249b8725f18f122036c74f7e659f305a916a793424da31b5c5a0fd21e73e975",
           "path": "sim/reference-input-closed-loop/testbench-smoke/tb.json"
         }
       ]

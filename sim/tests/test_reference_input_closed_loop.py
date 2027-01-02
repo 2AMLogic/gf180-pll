@@ -23,12 +23,13 @@ import math
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_DIR))
 
-from harness import cli, raw_measures, report, runner, testbench  # noqa: E402
+from harness import cli, corners, raw_measures, report, runner, testbench  # noqa: E402
 from harness.derived import PointView, RawFile, RunView, derive_point_measures, load_module  # noqa: E402
 from harness.pdk import Pdk  # noqa: E402
 
@@ -317,6 +318,17 @@ class TestPerCycleFrequency(unittest.TestCase):
 
 
 class TestLateWindow(unittest.TestCase):
+    def test_pilot_scatter_sees_alternating_errors_hidden_by_the_mean(self):
+        for delta, settled in ((20e-12, 1.0), (50e-12, 0.0)):
+            cs = cycles(21, lead=lambda k: 2e-9 + (k % 2) * delta)
+            late = DERIVE.late_window(cs, T_REF)
+            span = T_REF / (T_REF - delta) - T_REF / (T_REF + delta)
+            self.assertAlmostEqual(late["ferr_late_range_ppm"], span * 1e6, places=5)
+            self.assertAlmostEqual(late["ferr_late_ppm"], 0.0)
+            self.assertEqual(late["late_settled"], settled)
+        for cs in (cycles(21, holes=(7,)), cycles(21, counts=5), no_clk(cycles(21))):
+            self.assertIsNone(DERIVE.late_window(cs, T_REF)["ferr_late_range_ppm"])
+
     def test_settled_phase_drift_and_frequency(self):
         cs = cycles(100, phi=0.8e-9, drift=-0.0005 * T_REF)
         late = DERIVE.late_window(cs, T_REF)
@@ -732,6 +744,7 @@ class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
         for point in (good, bad, gone):
             point.measurements.update(DERIVE.derive_point(point))
         rows = {r["w"]: r for r in self.table("lock_by_point", good, bad, gone)}
+        self.assertEqual(rows["wideal"]["vdd_v"], "3.30")
         self.assertEqual((rows["wideal"]["dt_int_mean_ps"], rows["wideal"]["dt_int_max_ps"]),
                          ("100.00", "100.00"))
         self.assertEqual(rows["wideal"]["trace_reason"], "")
@@ -868,6 +881,64 @@ class TestCoverageCounts(unittest.TestCase):
         self.assertIn("fs_-40c_3.63v_wideal_b6ldt6", self.ids)
         self.assertIn("fs_-40c_3.30v_wideal_b5ldt6", self.ids)
         self.assertEqual(sum(1 for i in self.ids if i.startswith("fs_")), 54)
+
+    def test_supply_overrides_can_only_select_declared_rails_and_bands(self):
+        def select(process, temp, vdd, drives, op=None):
+            axes = {"w": drives}
+            if op:
+                axes["op"] = [op]
+            return corners.build_sweep_grid(
+                corners.resolve_corners([process]), [temp], corners.supply_points(vdd, 0),
+                axes=self.tb.sweeps, blocks=self.tb.grid_blocks, axis_filter=axes,
+            )
+
+        pair = ["wideal", "wd30"]
+        self.assertEqual([p.axes["op"] for p in select("fs", -40, 2.97, pair)], ["b5ldt6"] * 2)
+        self.assertEqual(select("fs", -40, 3.30, pair, "b6ldt6"), [])
+        self.assertEqual(select("fs", 125, 3.301, pair), [])
+        # Both documented pilot commands still select three jobs.
+        for proc, temp, vdd, op, middle in (("ff", -40, 3.63, "b6ldt11", "wedge"),
+                                            ("fs", 125, 3.30, "b5ldt6", "wlevel")):
+            drives = ["wideal", middle, "wworst"]
+            self.assertEqual([p.axes["w"] for p in select(proc, temp, vdd, drives, op)], drives)
+
+    def test_matching_display_ids_cannot_turn_other_voltages_into_coverage(self):
+        rails = dict(zip(corners.supply_points(), corners.supply_points(3.301)))
+        grid = self.tb.declared_grid()
+        shifted = [replace(p, vdd=rails[p.vdd]) for p in grid]
+        self.assertEqual(sorted(p.corner_id for p in shifted), self.ids)
+        results = [runner.PointResult(p, "ok", {"verdict_code": 4.0, "clk_late_ns": 0.2,
+                                                "late_settled": 1.0}) for p in shifted]
+        locks, shifts, _ = cli.build_derived_tables(self.tb, results, [], grid)
+        self.assertEqual(locks.verdict, "incomplete")
+        self.assertIn("Coverage: 0 of 78", locks.notes[-1])
+        self.assertEqual({float(row[3]) for row in locks.rows}, set(rails.values()))
+        self.assertEqual(len(shifts.rows), 65)
+        self.assertEqual({row[7] for row in shifts.rows}, {"missing-evidence"})
+
+    def test_another_band_neither_supplies_nor_overwrites_a_comparison(self):
+        def pair(op, code, shift):
+            return tuple(PointView(
+                corner="fs", temp_c=-40, vdd=3.3, corner_id=f"fs_-40c_3.30v_{w}_{op}",
+                axes={"w": w, "op": op},
+                measurements={"verdict_code": code, "clk_late_ns": offset, "late_settled": 1.0},
+            ) for w, offset in (("wideal", 0.0), ("wd30", shift)))
+
+        declared = pair("b5ldt6", 4.0, 0.3)
+        other = pair("b6ldt6", 4.0, 0.1)
+        for points, count, expected in (
+            (other, 0, ("absent", "absent", "missing-evidence", "")),
+            ((declared[0], other[1]), 1, ("PASS", "absent", "missing-evidence", "")),
+            (declared + pair("b6ldt6", 3.0, 0.1), 2, ("PASS", "PASS", "settled", "0.3000")),
+        ):
+            run = RunView(experiment="x", measure_names=(), points=points,
+                          planned_ids=tuple(p.corner_id for p in points))
+            verdict, note = DERIVE.campaign_verdict(run)
+            self.assertIn(f"Coverage: {count} of 78", note)
+            self.assertEqual(verdict, None if count else "incomplete")
+            row, = (r for r in DERIVE.drive_shift(run).rows
+                    if r[:5] == ("fs", "-40", "3.30", "wd30", "b5ldt6"))
+            self.assertEqual((*row[5:8], row[10]), expected)
 
     def test_every_op_point_encodes_its_band_and_the_trim_rule(self):
         points = self.manifest["sweeps"]["op"]["points"]
@@ -1020,6 +1091,20 @@ class TestCoverageCounts(unittest.TestCase):
             provenance = testbench.load(CAMPAIGN / directory).provenance()
             self.assertEqual(provenance["netlist_path"], deck)
         self.assertTrue((SIM_DIR.parent / deck).is_file())
+
+    def test_both_smoke_manifests_cover_the_recorded_points(self):
+        manifests = SIM_DIR.parent / "manifests" / "artifacts"
+        for run, count in (("20270101-223741-6b57f60", 4), ("20270101-230227-8a29f8f", 6)):
+            record = (CAMPAIGN / "records" / f"{run}.md").read_text()
+            ids = [line.split("`")[1] for line in record.splitlines() if line.startswith("  | `typical_")]
+            self.assertEqual(len(ids), count)
+            prefix = f"sim/{CAMPAIGN.name}/corners/{run}/"
+            manifest = manifests / f"{CAMPAIGN.name}-{run}.manifest.json"
+            entries = json.loads(manifest.read_text())["entries"]
+            self.assertCountEqual(
+                [entry["name"] for entry in entries],
+                [prefix + "raw_measures.csv", *(prefix + pid + ".log" for pid in ids)],
+            )
 
     def test_both_manifests_write_clk_and_declare_the_same_measures(self):
         smoke = json.loads((CAMPAIGN / "testbench-smoke" / "tb.json").read_text())

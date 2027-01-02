@@ -27,7 +27,8 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 | `testbench/tb.json` | the manifest: the 78-point `grid`, the stimulus checks, the late-window `.measure` cross-checks and the methodology |
 | `testbench/derive.py` | the reduction: pairing, per-cycle frequency, the first 20-cycle qualifying window, the 100 µs bound, the DN guard, the three tables |
 | `testbench-smoke/` | the 1.5 µs **smoke**: the same deck at one corner, for the fleet path and the cost |
-| `corners/`, `records/`, `netlist-snapshots/` | append-only evidence, as everywhere under `sim/` |
+| `records/`, `netlist-snapshots/`, `corners/` | append-only summaries, composed decks and derived tables |
+| [Artifact manifests](../../manifests/artifacts/) | SHA-256 and size of each stored log and raw measurement table |
 | `sim/tests/test_reference_input_closed_loop.py` | Simulator-free regression tests cover the lock window and limits, wrapping, FB at twice REF, divider errors, CLK movement, loss of lock, invalid traces, illegal and mislabelled drives, grid coverage and the rendered CSV and Markdown verdicts. |
 
 ## How the criterion is read
@@ -99,13 +100,18 @@ threshold after rounding, but the final sample is always required.
   they ran is the shared `testbench/tb_ref_drive_closed_loop.sp` as committed in
   `8a29f8f1`: its sha256, `903a86b1…`, is the one both records give. Records are
   append-only, so the correction is here; the harness now writes the real path.
+- **Raw output for both records.** The original `Raw logs` paths under
+  `corners/<record-id>/` are the entry names in the artifact store manifests.
+  The [first attempt](../../manifests/artifacts/reference-input-closed-loop-20270101-223741-6b57f60.manifest.json)
+  has four logs and `raw_measures.csv`. The [complete smoke](../../manifests/artifacts/reference-input-closed-loop-20270101-230227-8a29f8f.manifest.json)
+  has six logs and its own `raw_measures.csv`. Both manifests were verified
+  against the store with `klt artifact verify`.
 - **Smoke re-run: owed before the pilot.** That record was taken before the
   trace carried `v(clk)`, before the falling REF edge was measured, and before
   the CLK-timing, divider, settling, REF-placement, contract and
   strict-ceiling checks existed. A re-run on 2027-01-01 found no fleet
-  capacity for any of its six launches. One local debug point (`wworst`,
-  `--no-write`, 2027-01-02) has written and reduced the current trace; it is
-  not evidence.
+  capacity for any of its six launches. Local `--no-write` runs exercise the
+  current trace and reduction, but the fleet rerun remains outstanding.
 - **Pilot and grid remain outstanding.** The estimate below exceeds a
   three-hour builder step.
 
@@ -120,7 +126,11 @@ would take **about 1.9 days** before queueing and transfer overhead. The
 12-hour `--timeout 43200` is a per-job limit. Measure the actual fleet rate
 in the pilot before budgeting the grid.
 
-Run from the repository root.
+Run from the repository root. The smoke and grid use
+[`--artifact-store`](../harness/README.md#the-pvt-grid)
+and require a configured `KLT_ARTIFACT_BROKER`. Before committing each record,
+run `klt artifact verify` on its run and per-point manifests under
+`manifests/artifacts/`. Keep both manifests with the summary and snapshot.
 
 ```sh
 # 0. the arithmetic, off any simulator
@@ -134,7 +144,7 @@ python3 sim/run_corners.py reference-input-closed-loop --backend batch
 #    valid traces and the per-point cost. Stop here on any failure.
 python3 sim/run_corners.py reference-input-closed-loop/testbench-smoke \
     --backend batch --batch-apply -j 6 --timeout 1800 --batch-wait-for-capacity 600 \
-    --subset-reason "the #499 pilot precondition at one corner; not a lock result"
+    --artifact-store --subset-reason "the #499 pilot precondition at one corner"
 
 # 3. the six-point pilot (estimated 4.50-4.59 h with both submissions in
 #    parallel, twice that in sequence, before overhead)
@@ -153,13 +163,22 @@ python3 sim/run_corners.py reference-input-closed-loop \
 
 # 4. the grid -- 78 jobs, estimated ~1.9 days at 8 in flight before overhead
 python3 sim/run_corners.py reference-input-closed-loop \
-    --backend batch --batch-apply -j 8 --timeout 43200 --batch-wait-for-capacity 600
+    --backend batch --batch-apply -j 8 --timeout 43200 --batch-wait-for-capacity 600 \
+    --artifact-store
 ```
 
 The pilot is two submissions because the issue's six points are three drives
 at one corner and three at another; the harness thins an axis per
 invocation. Neither pilot run writes evidence (`--no-write`): the pilot is the
 gate, the grid is the record.
+
+Before grading the grid, report `late_settled` and `ferr_late_range_ppm`
+from the pilot console for each `wideal` control. The range is the maximum
+minus minimum signed CLK frequency error over the final 20 REF cycles.
+An unsettled control cannot establish settled scatter. A missing pair or
+invalid divider count leaves the range unavailable. The 1000 ppm limit
+corresponds to about 40 ps over 40 ns, so inspect the scatter before
+interpreting a marginal cycle on the 100 ps timestep ceiling.
 
 `--batch-wait-for-capacity 600` is the host rule (`CLAUDE.md`): the fleet is
 vCPU-budgeted and a burst without it is refused rather than queued. If a
@@ -175,10 +194,14 @@ running the grid locally.
   (`late_settled`), the late CLK and FB frequencies,
   `clk_per_fb` and `div_ok`, `dn_lvl` and `dn_guard`, `Vctrl` at the end
   and its extremes, the measured stimulus and the trace statistics. The
-  table's verdict is the campaign's, over the 78 declared point ids: `pass`
-  only when every one is present and `PASS`; `incomplete` on any
+  table grades the 78 declared points by process, temperature, actual VDD,
+  drive and `op` (band and detector trim). Only the drive changes between
+  the control and variant. The two-decimal voltage in a corner id is for
+  display. Voltage overrides select among the fixed rails in `tb.json`.
+  Off-grid results contribute neither coverage nor shifts. The verdict is `pass`
+  only when every point is present and `PASS`. It is `incomplete` on any
   `SUSPECT`/`ERROR`, an empty run, or a point that was planned and not
-  delivered; otherwise `fail` on any `FAIL`/`REJECTED`. An intentional subset
+  delivered. Otherwise any `FAIL`/`REJECTED` gives `fail`. An intentional subset
   such as the pilot carries no campaign verdict unless it measures a miss. The
   table's last note states the coverage and names any lost point.
 - `drive_shift` — the **65** drive/control comparisons, always 13 × 5 rows

@@ -171,6 +171,7 @@
       "clk_late_ns",
       "clk_late_drift_ns",
       "ferr_late_ppm",
+      "ferr_late_range_ppm",
       "late_settled",
       "clk_late_mhz",
       "fb_late_mhz",
@@ -277,7 +278,7 @@
         27
       ],
       "supplies": [
-        "nom"
+        3.30
       ],
       "axes": {
         "op": [

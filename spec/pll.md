@@ -533,11 +533,12 @@ time).
 The electrical limits below apply to the driving system. DR-045 tested the
 waveform at 25 MHz in open loop over the 2.97/3.30/3.63 V supplies, with
 10–90 % edge times and duty measured between mid-rail crossings. Closed-loop
-lock and phase under those drives remain open under #499:
-`sim/reference-input-closed-loop` (DR-046, proposed) declares the 78-point
-cold-start grid — 13 corners × the six drives at 25 MHz / N = 4 / 100 MHz —
-and has measured its 1.5 µs fleet smoke (6 of 6 points, `Overall: PASS` on
-the stimulus and trace checks); the grid is owed.
+lock and phase under those drives remain open under #499.
+The 1.5 µs fleet smoke for `sim/reference-input-closed-loop` (DR-046, proposed)
+passed its stimulus and trace checks at all six points. It predates the
+`v(clk)` trace and the current checks. The smoke rerun, six-point pilot and
+78-point cold-start grid (13 corners × six drives at 25 MHz / N = 4 / 100 MHz)
+are still owed.
 
 | Item | v1 requirement | Basis |
 |---|---|---|

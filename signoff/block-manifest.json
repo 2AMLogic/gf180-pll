@@ -93,7 +93,7 @@
       }
     },
     "9.analog": {
-      "content_hash": "sha256:6515da6380b958ea4eae904bcc473d16d1f7027ea2702c8a0cd55cf92e83617a",
+      "content_hash": "sha256:eba327f542838294c98e859fb63bd0407b718027be6fc4dba81415bc8d351238",
       "file": "signoff/attest/item-9.analog.evidence.json"
     },
     "9.digital": {

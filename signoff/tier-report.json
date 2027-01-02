@@ -546,7 +546,7 @@
         "command": null,
         "kind": "generic",
         "check_status": "pass",
-        "content_hash": "sha256:6515da6380b958ea4eae904bcc473d16d1f7027ea2702c8a0cd55cf92e83617a",
+        "content_hash": "sha256:eba327f542838294c98e859fb63bd0407b718027be6fc4dba81415bc8d351238",
         "input_verified": true,
         "exit_status": 0,
         "artifact_binding": {
@@ -555,7 +555,7 @@
             "path": "signoff/attest/testbench-inventory-analog.json",
             "scope": "repo"
           },
-          "content_hash": "sha256:6515da6380b958ea4eae904bcc473d16d1f7027ea2702c8a0cd55cf92e83617a",
+          "content_hash": "sha256:eba327f542838294c98e859fb63bd0407b718027be6fc4dba81415bc8d351238",
           "input_verified": true,
           "summary": "analog partition: every claimed measurement's testbench and declared reduction module committed with a cold-start command; PDK revision and tool pins recorded",
           "source": "signoff/attest/testbench-inventory-analog.json"

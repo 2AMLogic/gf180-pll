@@ -2034,6 +2034,42 @@ class CliResumeTests(ManifestFixture):
         self.assertIn("does not match", err)
         backend.run_deck.assert_not_called()
 
+    def test_resume_accepts_fingerprints_from_before_reported_deck_paths(self):
+        # Captured from these fixtures at 6b57f605. Keep the composed
+        # snapshot's source names independent of the temporary directory.
+        with mock.patch.object(testbench, "REPO_ROOT", self.root.resolve()):
+            for phased, fingerprint in (
+                (False, "c7af9cc0bd0c5fd9d0cb5fc16efbe9c6c78ba0d8f9b56b1d1845cff4436cf6da"),
+                (True, "a938ac95a2872a647af52700857e635f2a639a0d258179822be14a1a381d8b00"),
+            ):
+                with self.subTest(phased=phased):
+                    if phased:
+                        (self.root / "dut.spice").write_text("* DUT\n")
+                        self.tb = self._write_phased({"dut": ["dut.spice"]})
+                    points = self._points()
+                    reservation = self._reserve(points, fingerprint)
+                    self._interrupt(reservation)
+                    _, info = self._adopt(points, reservation.record_id)
+                    self.assertEqual(info["grid_sha256"], fingerprint)
+                    provenance = self.tb.provenance()
+                    for deck in [provenance, *provenance.get("phases", ())]:
+                        self.assertEqual(deck["netlist_path"], f"sim/{self.slug}/testbench/x.spice")
+
+    def test_changed_deck_dut_or_manifest_still_refuses_resume(self):
+        dut = self.root / "dut.spice"
+        dut.write_text("* DUT\n")
+        self.tb = self._write_phased({"dut": [str(dut)]})
+        points = self._points()
+        reservation = self._reserve(points)
+        self._interrupt(reservation)
+        for path in (self.tb.netlist, dut, self.tb_dir / "tb.json"):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                with self.assertRaisesRegex(report.ResumeRefused, "does not match"):
+                    self._adopt(points, reservation.record_id)
+                path.write_bytes(original)
+
     def test_a_reservation_without_a_grid_fingerprint_is_refused(self):
         reservation = self._reserve(self._points(), fingerprint=None)
         self._interrupt(reservation)
