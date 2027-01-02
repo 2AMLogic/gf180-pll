@@ -80,6 +80,19 @@ the job id and the stage, with whatever partial output and downloaded files
 exist kept as evidence. A launch that overruns is never retried, because it
 may already have submitted a job (#727).
 
+Jobs outlive the process that submitted them
+---------------------------------------------
+A grid can outlast the host session that launched it, and a finished job's
+outputs stay in the layer's storage after the submitter is gone. A *ledger*
+(:class:`JobLedger`, ``--batch-ledger FILE``) records each job id against its
+deck's run id before launch, and a later invocation collects from it instead
+of paying for the point again. A ledger line is a claim, not evidence: a job is
+adopted only when the ``job.json`` command and every input it was given are
+byte-identical to what this invocation would upload for the same deck, and its
+instance reports the PDK revision this host resolved. Only an accepted job
+publishes its files. An unresolved read prevents a new submission even with
+``apply`` (:meth:`BatchBackend._adopt`).
+
 Safety: nothing is submitted without ``apply``
 ----------------------------------------------
 Launching jobs spends real money from a shared budget. Mirroring the
@@ -93,20 +106,26 @@ deliberate second step.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import siminit
-from .execution import BackendError, DeckRun, deck_dependencies
+from .execution import BackendError, CapacityRefused, DeckRun, deck_dependencies
+
+_LOG = logging.getLogger(__name__)
 
 #: Placeholder the relocated deck carries in place of the submitting host's
 #: PDK variant directory. Resolved on the job instance, not here.
@@ -204,12 +223,21 @@ STAGE_LAUNCH = "launch"
 STAGE_STATUS = "status"
 STAGE_COLLECT = "collect"
 
+#: Each attempt reads into a clean directory. Only downloads are retried here.
+_LEDGER_READ_ATTEMPTS = 3
+
 #: Default ``aws`` CLI profile name. A profile *name* is not a secret -- the
 #: credential it resolves to lives in the operator's own AWS config, and a
 #: host without that profile gets a clean CLI error naming it.
 DEFAULT_PROFILE = "batch-runner-submit"
 
 DEFAULT_JOBS_PREFIX = "jobs"
+
+#: A job id is one path component of the jobs prefix, and nothing else.
+JOB_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+#: The PDK revision line the instance's ``SOURCES`` file carries.
+_PDK_REVISION_RE = re.compile(r"^open_pdks\s+(\S+)\s*$", re.MULTILINE)
 
 
 def _default_runner(
@@ -307,15 +335,27 @@ class StageTimeout(Exception):
         super().__init__(self.describe())
 
     def describe(self) -> str:
-        text = (
-            f"job {self.job_id} {self.stage} stage timed out after "
-            f"{self.budget_s:g}s"
-        )
-        for label, stream in (("stdout", self.stdout), ("stderr", self.stderr)):
-            flat = " ".join(stream.split())
-            if flat:
-                text += f" (partial {label}: {flat[-500:]})"
-        return text
+        return f"job {self.job_id} {self.reason}"
+
+    @property
+    def reason(self) -> str:
+        return f"{self.stage} stage timed out after {self.budget_s:g}s"
+
+
+def _transport_error(proc: subprocess.CompletedProcess) -> str:
+    """Only fixed categories may reach the record. stderr can contain site paths."""
+    for category in ("NoSuchKey", "AccessDenied", "connection reset", "subnet"):
+        if category in (proc.stderr or ""):
+            return f"{category}, exit {proc.returncode}"
+    return f"exit {proc.returncode}"
+
+
+class _LedgerReadError(Exception):
+    """A read did not establish whether the ledger job is usable."""
+
+
+class _Incomplete(str):
+    """Why a job that did run this deck is not preferred: an output is missing."""
 
 
 def _env_file_value(path: Path, key: str) -> str:
@@ -452,6 +492,100 @@ def resolve_config(
     )
 
 
+class JobLedger:
+    """Which job ran which deck: one JSON object per line, appended only.
+
+    ``{"run_id": "<deck stem>", "job_id": "<id>"}`` is written before a launch.
+    A second line with ``"outcome": "refused"`` records that the layer turned
+    that job away, so it never ran. Other keys are ignored. A run id may appear
+    more than once (a point that was resubmitted), and the newest entry is
+    offered first.
+
+    Several runs on one host may share a ledger, so the file is the only state:
+    every read and append goes back to it under an advisory lock.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._read()  # refuse a malformed ledger before anything runs
+
+    def _read(self) -> tuple[dict[str, list[str]], set[str]]:
+        try:
+            with self.path.open() as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH)
+                return self._parse(handle.read())
+        except FileNotFoundError:
+            return {}, set()
+        except OSError as exc:
+            raise BackendError(f"batch backend: job ledger: {exc}") from None
+
+    def _parse(self, text: str) -> tuple[dict[str, list[str]], set[str]]:
+        """``({run id: [job id, ...]}, {refused job id, ...})``, oldest first."""
+        jobs: dict[str, list[str]] = {}
+        refused: set[str] = set()
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+                run_id, job_id = entry["run_id"], entry["job_id"]
+            except (ValueError, KeyError, TypeError):
+                raise BackendError(
+                    f"batch backend: job ledger {self.path} line {lineno} is not "
+                    'a {"run_id": ..., "job_id": ...} object'
+                ) from None
+            if not (
+                isinstance(run_id, str) and isinstance(job_id, str) and JOB_ID_RE.fullmatch(job_id)
+            ):
+                raise BackendError(
+                    f"batch backend: job ledger {self.path} line {lineno} does "
+                    "not name a run id and a job id"
+                )
+            jobs.setdefault(run_id, []).append(job_id)
+            if entry.get("outcome") == "refused":
+                refused.add(job_id)
+        return jobs, refused
+
+    @staticmethod
+    def _launched(run_id: str, jobs: dict[str, list[str]], refused: set[str]) -> list[str]:
+        newest_first = dict.fromkeys(reversed(jobs.get(run_id, [])))
+        return [job_id for job_id in newest_first if job_id not in refused]
+
+    def jobs_for(self, run_id: str) -> list[str]:
+        """Jobs that ran or may have run ``run_id``, newest first, no repeats."""
+        return self._launched(run_id, *self._read())
+
+    def refused(self, job_id: str) -> bool:
+        """Whether the layer is on record as having turned ``job_id`` away."""
+        return job_id in self._read()[1]
+
+    def append(
+        self, run_id: str, job_id: str, *, outcome: str = "",
+        considered: Sequence[str] | None = None,
+    ) -> bool:
+        """Append one entry; ``False``, writing nothing, if a peer got in first.
+
+        ``considered`` names the jobs the caller has already ruled out. Any
+        other job for ``run_id`` was added by another run since, and launching
+        as well would pay for the point twice. The check and the append share
+        one exclusive lock.
+        """
+        entry = {"run_id": run_id, "job_id": job_id}
+        if outcome:
+            entry["outcome"] = outcome
+        with self.path.open("a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle.seek(0)
+            text = handle.read()
+            if considered is not None and (
+                set(self._launched(run_id, *self._parse(text))) - set(considered)
+            ):
+                return False
+            separator = "\n" if text and not text.endswith("\n") else ""
+            handle.write(separator + json.dumps(entry) + "\n")
+        return True
+
+
 @dataclass
 class JobPlan:
     """One deck, shaped for submission -- and printable without submitting."""
@@ -485,9 +619,9 @@ class JobPlan:
 class BatchBackend:
     """Run each composed deck as one job on an external batch execution layer.
 
-    ``apply=False`` (the default) is a hard refusal to submit, not a quiet
-    no-op: :meth:`run_deck` raises :class:`BackendError`. Callers that want a
-    plan use :meth:`plan_deck` directly, which never touches the network.
+    With ``apply=False`` (the default), :meth:`run_deck` can only collect
+    existing jobs and raises :class:`BackendError` without a ledger. Callers
+    that want a plan use :meth:`plan_deck` directly, which never touches the network.
     """
 
     name = "batch"
@@ -509,6 +643,8 @@ class BatchBackend:
         collect_timeout_s: float = DEFAULT_COLLECT_TIMEOUT_S,
         stage_init: bool = True,
         capacity_wait_s: float = DEFAULT_CAPACITY_WAIT_S,
+        ledger: JobLedger | None = None,
+        pdk_version: str = "",
     ) -> None:
         self.pdk_variant_dir = Path(pdk_variant_dir)
         self.pdk_variant = pdk_variant
@@ -545,6 +681,16 @@ class BatchBackend:
         #: Every plan this backend shaped, in submission order -- the record's
         #: audit trail of which job id ran which point.
         self.jobs: list[JobPlan] = []
+        #: Job ids to collect from before submitting, and where new ones go.
+        self.ledger = ledger
+        #: The PDK revision an adopted job's instance must report ("" = the
+        #: host could not name one, and no job can be adopted against it).
+        self.pdk_version = pdk_version
+        #: ``{run id: {job_id, instance_type, seconds, pdk}}`` for every point
+        #: collected from the ledger -- the record's disclosure of them.
+        self.adopted: dict[str, dict] = {}
+        #: ``{run id: output files its manifest declares}``.
+        self._declared: dict[str, tuple[str, ...]] = {}
 
     # -- provenance ------------------------------------------------------ #
 
@@ -553,11 +699,20 @@ class BatchBackend:
             "backend": self.name,
             "submitted": bool(self.apply),
             "cores_per_job": self.cores_per_job,
+            **({"adopted": self.adopted} if self.ledger is not None else {}),
             **self.config.as_dict(),
         }
 
     def prepare(self, points: int) -> None:  # noqa: D401 - no-op hook
         """Nothing to set up: each deck carries its own job."""
+
+    def declare_outputs(self, run_id: str, names: Sequence[str]) -> None:
+        """Name the files ``run_id``'s reduction needs beyond the log.
+
+        A ledger job that lacks one is collected only when no other job for
+        the deck has them all.
+        """
+        self._declared[run_id] = tuple(names)
 
     # -- shaping (no network) -------------------------------------------- #
 
@@ -719,11 +874,15 @@ class BatchBackend:
         issued without a budget (#727).
         """
         try:
-            return self._run(list(argv), timeout=timeout_s)
+            proc = self._run(list(argv), timeout=timeout_s)
         except subprocess.TimeoutExpired as exc:
+            _LOG.debug("job %s %s timed out: %s", plan.job_id, stage, exc.stderr)
             raise StageTimeout(
                 stage, plan.job_id, timeout_s, exc.stdout, exc.stderr
             ) from None
+        if proc.returncode:
+            _LOG.debug("job %s %s failed: %s", plan.job_id, stage, proc.stderr)
+        return proc
 
     def _upload(self, plan: JobPlan, staging: Path) -> None:
         staging.mkdir(parents=True, exist_ok=True)
@@ -748,8 +907,7 @@ class BatchBackend:
         )
         if proc.returncode != 0:
             raise BackendError(
-                f"batch backend: uploading {plan.job_uri} failed "
-                f"(aws s3 cp exit {proc.returncode}): {(proc.stderr or '').strip()}"
+                f"batch backend: job {plan.job_id} upload failed ({_transport_error(proc)})"
             )
 
     def _launch(self, plan: JobPlan) -> None:
@@ -814,16 +972,16 @@ class BatchBackend:
             if not CAPACITY_REFUSAL_RE.search(stderr):
                 raise BackendError(
                     f"batch backend: launching {plan.job_id} failed "
-                    f"(exit {proc.returncode}): {stderr}"
+                    f"({_transport_error(proc)})"
                 )
             if self._clock() + self.poll_interval_s > deadline:
-                raise BackendError(
+                raise CapacityRefused(
                     f"batch backend: launching {plan.job_id} was refused for "
                     f"want of capacity (a concurrency slot or vCPU budget) "
                     f"on all {attempt} attempt(s) within the "
                     f"{self.capacity_wait_s:g}s capacity-wait budget; the "
                     f"layer's fleet-wide limits are held by other work, not "
-                    f"by this run's -j. Last refusal: {stderr}"
+                    "by this run's -j."
                 )
             self._sleep(self.poll_interval_s)
 
@@ -846,9 +1004,10 @@ class BatchBackend:
         if proc.returncode != 0:
             return {}
         try:
-            return json.loads(proc.stdout or "{}")
+            status = json.loads(proc.stdout or "{}")
         except json.JSONDecodeError:
             return {}
+        return status if isinstance(status, dict) else {}
 
     @staticmethod
     def _staging(plan: JobPlan, rundir: Path) -> Path:
@@ -863,7 +1022,7 @@ class BatchBackend:
 
     def _collect(
         self, plan: JobPlan, rundir: Path
-    ) -> tuple[Path, subprocess.CompletedProcess]:
+    ) -> tuple[Path, str]:
         """Download one job's outputs into a directory only that job writes.
 
         **The download target must be job-scoped, not the rundir itself.** A
@@ -877,16 +1036,9 @@ class BatchBackend:
         ngspice log, exit code and executing host (#507). The upload side was
         already isolated this way; this is the same isolation on the way back.
 
-        Returns the directory the outputs landed in, which is what
-        :meth:`run_deck` reads the three contract files from, together with
-        the download's own result. A nonzero download is **not** raised here:
-        whatever files did arrive are still evidence, and :meth:`run_deck`
-        turns the failure into a failed point (#714).
-
-        A download that exceeds :attr:`collect_timeout_s` is reported the same
-        way, as a failed download whose stderr names the stage and budget: the
-        files that had arrived when it was stopped stay where they landed and
-        are still read and published as partial evidence (#727).
+        Return the directory and a record-safe failure reason (empty on
+        success). A fresh submission keeps partial evidence even on failure
+        (#714, #727). A ledger candidate must pass all checks before publishing.
         """
         collected = self._staging(plan, rundir) / "outputs"
         collected.mkdir(parents=True, exist_ok=True)
@@ -901,10 +1053,8 @@ class BatchBackend:
         try:
             proc = self._bounded(STAGE_COLLECT, plan, argv, self.collect_timeout_s)
         except StageTimeout as exc:
-            proc = subprocess.CompletedProcess(
-                argv, -1, exc.stdout, exc.describe()
-            )
-        return collected, proc
+            return collected, exc.reason
+        return collected, _transport_error(proc) if proc.returncode else ""
 
     def _publish(self, plan: JobPlan, collected: Path, rundir: Path) -> None:
         """Copy what the *deck* produced out of the job directory into rundir.
@@ -959,9 +1109,8 @@ class BatchBackend:
         Reported as an *execution failure*, not a simulator timeout: the deck
         may never have run, and ``timed_out`` would have the point's log say
         ``TIMEOUT after <--timeout>s``, which is a claim about ngspice. The
-        partial transport output is diagnostics, not simulator output, so it
-        goes in ``detail`` (and from there the point's message) rather than in
-        ``output``, where the measurement parser would read it.
+        partial transport output stays local. Only the job id, stage, budget
+        and consequence go in the point's message.
         """
         return DeckRun(
             output="",
@@ -969,6 +1118,172 @@ class BatchBackend:
             seconds=time.monotonic() - started,
             execution_failed=True,
             detail=f"{exc.describe()}; {consequence}",
+        )
+
+    # -- collecting a job an earlier invocation launched ------------------- #
+
+    def _mismatch(self, plan: JobPlan, rundir: Path) -> str:
+        """Why the ledger job did not run exactly ``plan``'s deck; ``""`` if it did.
+
+        Everything that decides the result is compared as bytes: the job's
+        command and resources, and the deck, DUT, fragment and init file it was
+        given. Only ``timeout_seconds`` may differ, since a budget the job
+        finished inside had no effect on what it computed.
+        """
+        given = self._staging(plan, rundir) / "submitted"
+        given.mkdir(parents=True, exist_ok=True)
+        for name, flags in (
+            ("job.json", ()),
+            ("inputs/", ("--recursive",)),
+        ):
+            argv = self._aws_argv(
+                "s3", "cp", f"{plan.job_uri}/{name}", str(given / name),
+                *flags, "--only-show-errors",
+            )
+            try:
+                proc = self._bounded(STAGE_COLLECT, plan, argv, self.transport_timeout_s)
+            except StageTimeout:
+                raise _LedgerReadError(f"{name} download timed out") from None
+            if proc.returncode != 0:
+                raise _LedgerReadError(f"{name} download failed ({_transport_error(proc)})")
+        try:
+            spec = json.loads((given / "job.json").read_text())
+        except (OSError, ValueError):
+            raise _LedgerReadError("its job.json is unreadable") from None
+        if isinstance(spec, dict):
+            spec["timeout_seconds"] = plan.spec["timeout_seconds"]
+        if spec != plan.spec:
+            return "its job.json is not this deck's"
+        inputs = given / "inputs"
+        names = {p.relative_to(inputs).as_posix() for p in inputs.rglob("*") if p.is_file()}
+        if names != set(plan.inputs):
+            return "its inputs are different from this deck's"
+        for name, source in plan.inputs.items():
+            if name == plan.deck_name:
+                want = plan.deck.encode()
+            elif source is None:
+                want = plan.init.encode()
+            else:
+                want = Path(source).read_bytes()
+            if (inputs / name).read_bytes() != want:
+                return f"its {name} differs from this tree's"
+        return ""
+
+    def _candidate(
+        self, plan: JobPlan, scratch: Path, rundir: Path, timeout_s: int, started: float,
+        partial: bool,
+    ) -> DeckRun | str:
+        """Return an accepted run or a definite rejection. Uncertain reads raise.
+
+        ``partial`` accepts a job that lacks a declared output.
+        """
+        why = self._mismatch(plan, scratch)
+        if why:
+            return why
+        run, status = self._await(
+            plan, scratch, timeout_s, started,
+            abandoned=lambda: self.ledger.refused(plan.job_id),
+        )
+        state = status.get("state")
+        if state not in TERMINAL_STATES:
+            if self.ledger.refused(plan.job_id):
+                return "its launch was refused for want of capacity"
+            raise _LedgerReadError("status polling deadline expired")
+        if state != "done":
+            return f"it ended {state}"
+        if run.execution_failed:
+            raise _LedgerReadError(run.detail.removeprefix(f"job {plan.job_id} "))
+        if not run.output.strip():
+            return f"missing or empty {LOG_NAME}"
+
+        staged = self._staging(plan, scratch)
+        try:
+            text = (staged / "outputs" / ENV_NAME).read_text(errors="replace")
+        except FileNotFoundError:
+            text = ""
+        except OSError:
+            raise _LedgerReadError(f"could not read {ENV_NAME}") from None
+        found = _PDK_REVISION_RE.search(text)
+        pdk = found.group(1) if found else ""
+        if not pdk or pdk != self.pdk_version:
+            return (f"its instance reports PDK {pdk or 'nothing'}, "
+                    f"not {self.pdk_version or 'a known revision'}")
+        absent = [
+            name for name in self._declared.get(Path(plan.deck_name).stem, ())
+            if not (staged / "outputs" / name).is_file()
+        ]
+        if absent and not partial:
+            return _Incomplete(f"missing declared output {', '.join(absent)}")
+
+        # Keep the chosen job's private log and environment for provenance.
+        # Replace a previous staging directory as a unit, never merge files.
+        selected = self._staging(plan, rundir)
+        if selected.exists():
+            selected.rename(scratch / "previous")
+        staged.rename(selected)
+        self._publish(plan, selected / "outputs", rundir)
+        try:
+            seconds = float(status.get("elapsed_seconds"))
+        except (TypeError, ValueError):
+            seconds = 0.0
+        self.adopted[Path(plan.deck_name).stem] = {
+            "job_id": plan.job_id,
+            "instance_type": str(status.get("instance_type") or ""),
+            "seconds": seconds,
+            "pdk": pdk,
+        }
+        return replace(run, seconds=seconds)
+
+    def _adopt(
+        self, deck_path: Path, rundir: Path, timeout_s: int, job_ids: Sequence[str]
+    ) -> DeckRun | None:
+        """Try newest first. Only confirmed rejections permit a paid fallback.
+
+        A job that ran this deck but lacks a declared output is still its
+        result, so the newest such job is collected once no complete one is
+        found.
+        """
+        refusals: list[str] = []
+        unresolved = False
+        rundir.mkdir(parents=True, exist_ok=True)
+        queue = [(job_id, False) for job_id in job_ids]
+        incomplete = ""
+        while queue or incomplete:
+            if not queue:
+                queue, incomplete = [(incomplete, True)], ""
+            job_id, partial = queue.pop(0)
+            plan = self.plan_deck(deck_path, timeout_s)
+            plan.job_id, plan.job_uri = job_id, self.config.job_uri(job_id)
+            started = time.monotonic()
+            deadline = started + timeout_s + self.provision_grace_s
+            for attempt in range(1, _LEDGER_READ_ATTEMPTS + 1):
+                try:
+                    # A recursive download can leave partial files behind even
+                    # on timeout. Give each attempt an empty staging directory.
+                    with tempfile.TemporaryDirectory(dir=rundir) as tmp:
+                        result = self._candidate(
+                            plan, Path(tmp), rundir, timeout_s, started, partial
+                        )
+                except _LedgerReadError as exc:
+                    if (attempt < _LEDGER_READ_ATTEMPTS
+                            and time.monotonic() + self.poll_interval_s < deadline):
+                        self._sleep(self.poll_interval_s)
+                        continue
+                    unresolved = True
+                    refusals.append(f"job {job_id} unresolved: {exc}")
+                else:
+                    if isinstance(result, DeckRun):
+                        return result
+                    if isinstance(result, _Incomplete):
+                        incomplete = incomplete or job_id
+                    refusals.append(f"job {job_id}: {result}")
+                break
+        if self.apply and not unresolved:
+            return None
+        return DeckRun(
+            output="", returncode=-1, seconds=0.0, execution_failed=True,
+            detail="no job in the ledger could be adopted and nothing was submitted: "
+            + ("; ".join(refusals) or "the ledger names none for this deck"),
         )
 
     # -- the backend interface ------------------------------------------- #
@@ -988,28 +1303,50 @@ class BatchBackend:
         forwarding the submitting host's pin would misdescribe the run. The
         record says which of the two applied -- see ``report._execution_lines``.
         """
-        if not self.apply:
-            raise BackendError(
-                "batch backend: refusing to submit without --batch-apply. "
-                "Run `sim/run_corners.py <experiment> --backend batch` first to "
-                "print the submission plan, then re-run with --batch-apply."
-            )
-        plan = self.plan_deck(deck_path, timeout_s)
-        self.jobs.append(plan)
-        staging = self._staging(plan, rundir)
-        started = time.monotonic()
-        # Upload and launch are bounded per command (`_bounded`). A timeout in
-        # either is a failed point, never an exception out of `run_grid`
-        # (#727). Neither is retried here: a re-upload is pointless without a
-        # launch, and a launch that timed out may already have submitted.
-        try:
-            self._upload(plan, staging)
-        except StageTimeout as exc:
-            return self._stage_failure(
-                exc, started, "the job was not launched"
-            )
+        while True:
+            considered: list[str] = []
+            if self.ledger is not None:
+                considered = self.ledger.jobs_for(deck_path.stem)
+                adopted = self._adopt(deck_path, rundir, timeout_s, considered)
+                if adopted is not None:
+                    return adopted
+            if not self.apply:
+                raise BackendError(
+                    "batch backend: refusing to submit without --batch-apply. "
+                    "Run `sim/run_corners.py <experiment> --backend batch` first to "
+                    "print the submission plan, then re-run with --batch-apply."
+                )
+            plan = self.plan_deck(deck_path, timeout_s)
+            self.jobs.append(plan)
+            staging = self._staging(plan, rundir)
+            started = time.monotonic()
+            # Upload and launch are bounded per command (`_bounded`). A timeout
+            # in either is a failed point, never an exception out of `run_grid`
+            # (#727). Neither is retried here: a re-upload is pointless without
+            # a launch, and a launch that timed out may already have submitted.
+            try:
+                self._upload(plan, staging)
+            except StageTimeout as exc:
+                return self._stage_failure(
+                    exc, started, "the job was not launched"
+                )
+            # Recorded before the launch, because a launch that stalls may still
+            # have submitted. A job another run recorded meanwhile is
+            # collected instead of launching a second one.
+            if self.ledger is None or self.ledger.append(
+                deck_path.stem, plan.job_id, considered=considered
+            ):
+                break
+            self.jobs.remove(plan)
+            shutil.rmtree(staging, ignore_errors=True)
         try:
             self._launch(plan)
+        except CapacityRefused:
+            # Every attempt was turned away, so nothing is running under this
+            # id and a later run may launch the point again.
+            if self.ledger is not None:
+                self.ledger.append(deck_path.stem, plan.job_id, outcome="refused")
+            raise
         except StageTimeout as exc:
             return self._stage_failure(
                 exc, started,
@@ -1018,6 +1355,21 @@ class BatchBackend:
                 f"job {plan.job_id} before resubmitting this point",
             )
 
+        run, status = self._await(plan, rundir, timeout_s, started)
+        # Fresh jobs keep partial evidence even on failure (#714, #727).
+        if status.get("state") in TERMINAL_STATES:
+            self._publish(plan, staging / "outputs", rundir)
+        return run
+
+    def _await(
+        self, plan: JobPlan, rundir: Path, timeout_s: int, started: float,
+        abandoned=lambda: False,
+    ) -> tuple[DeckRun, dict]:
+        """Poll one launched job and collect it without publishing any files.
+
+        Returns the run and the last ``status.json`` document read. Polling
+        stops early once ``abandoned()`` says the job will never start.
+        """
         # The polling budget is the deck's own timeout plus the provisioning
         # grace, measured from submission start on the monotonic clock. Each
         # status read is bounded by the smaller of its own budget and what is
@@ -1046,7 +1398,7 @@ class BatchBackend:
             if state in TERMINAL_STATES:
                 break
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if remaining <= 0 or abandoned():
                 break
             time.sleep(min(self.poll_interval_s, remaining))
 
@@ -1071,13 +1423,13 @@ class BatchBackend:
                 host=host,
                 timed_out=True,
                 detail=detail,
-            )
+            ), status
 
         # Read this job's own log/rc/host out of ITS OWN collect directory. A
         # concurrent point collecting into the same rundir writes only inside
         # its own `.batch-<job-id>/`, so nothing it does can reach these three
         # reads (#507).
-        collected, download = self._collect(plan, rundir)
+        collected, download_error = self._collect(plan, rundir)
         log_path = collected / LOG_NAME
         log_bytes = log_path.read_bytes() if log_path.is_file() else None
         output = (log_bytes or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -1089,22 +1441,12 @@ class BatchBackend:
             returncode = int((rc_path.read_text() or "").strip())
         except (OSError, ValueError):
             returncode = -1
-        # Whatever the deck itself wrote belongs in the rundir the harness
-        # resolves `raw_files` against -- for every terminal state, since a
-        # timed-out or failed point's partial output is still evidence.
-        self._publish(plan, collected, rundir)
-
         # A download that exited nonzero is a known-incomplete collection: the
         # point must not read as a success just because the files that did
         # arrive happen to hold every measurement (#714). The files stay.
-        collect_failed = download.returncode != 0
         collect_detail = ""
-        if collect_failed:
-            err = " ".join((download.stderr or "").split())
-            collect_detail = (
-                f"job {plan.job_id} output collection failed "
-                f"(exit {download.returncode})" + (f": {err[:500]}" if err else "")
-            )
+        if download_error:
+            collect_detail = f"job {plan.job_id} output collection failed ({download_error})"
             if not (log_path.is_file() or rc_path.is_file()):
                 collect_detail += "; no job outputs were downloaded"
 
@@ -1121,7 +1463,7 @@ class BatchBackend:
                 detail=_compose(
                     f"job {plan.job_id} hit the layer's {timeout_s}s budget"
                 ),
-            )
+            ), status
         if state in ("failed", "interrupted"):
             return DeckRun(
                 output=output,
@@ -1130,17 +1472,14 @@ class BatchBackend:
                 seconds=seconds,
                 host=host,
                 execution_failed=True,
-                detail=_compose(
-                    f"job {plan.job_id} ended {state}"
-                    + (f": {status['detail']}" if status.get("detail") else "")
-                ),
-            )
+                detail=_compose(f"job {plan.job_id} ended {state}"),
+            ), status
         return DeckRun(
             output=output,
             log_bytes=log_bytes,
             returncode=returncode,
             seconds=seconds,
             host=host,
-            execution_failed=collect_failed,
+            execution_failed=bool(download_error),
             detail=collect_detail or f"job {plan.job_id}",
-        )
+        ), status

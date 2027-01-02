@@ -787,7 +787,7 @@ def phase_windows(run) -> DerivedTable:
                "period or more); clk_ns is the signed CLK-minus-REF offset of the CLK edge that "
                "launched that FB edge; ferr_ppm is T/(t_clk,k - t_clk,k-1) - 1 between those CLK "
                "edges, for the cycle ending at k. The first edge starts the window and has no "
-               "frequency. Later rows require consecutive FB edges spanning exactly N CLK periods."),
+               "frequency. Later rows require consecutive FB edges spanning exactly N CLK periods.",),
     )
 
 

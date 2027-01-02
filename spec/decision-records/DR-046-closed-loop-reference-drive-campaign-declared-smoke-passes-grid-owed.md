@@ -6,6 +6,8 @@
   `proposed` until that approval and merge.
 - **Date**: 2027-01-01
 - **Decided by**: Builder agent, issue #499
+- **Amended**: 2027-01-02, [A1](#amendment-a1--the-ideal-drive-misses-row-9-at-all-13-corners-so-no-settled-shift-can-be-read). Read it first: it replaces this
+  record's cost estimate and its account of what is owed.
 - **Extends**: DR-045 (Decisions 1 and 2 assigned closed-loop verification to
   #499 and said the open-loop delay shift cannot establish lock or output
   phase). Does not revise any DR-045 decision; the open-loop checks DR-045
@@ -253,3 +255,52 @@ cold start on the current fleet.
 - The three open-loop checks DR-045 retained under #499 (near-pair charge
   convergence, REF-voltage perturbation, the unfloored duty recheck) are not
   touched and remain owed.
+
+## Amendment A1 — the ideal drive misses row 9 at all 13 corners, so no settled shift can be read
+
+**Date**: 2027-01-02. **No limit, criterion or definition of this record moves.**
+
+**What ran.** Record `sim/reference-input-closed-loop/records/20270102-090220-4c79986.md` grades 35 of the 78
+declared points: 13 `wideal`, 13 `wworst`, 8 `wedge`, 1 `wlevel`. It includes the six pilot points, collected from
+their original jobs and regraded with the reduction Decision 3 defines. The smoke Decision 5
+says is owed passed 6 of 6 on the current deck on 2027-01-02, without a record.
+
+**Result.** All 35 points are FAIL. Each has a valid trace, the stimulus it is labelled
+with and a DN guard above the floor, so none is SUSPECT or ERROR. No point has a
+20-cycle qualifying window.
+
+| Ideal-drive control | `CLK`, 200-cycle mean from 90 µs | `Vctrl` at 101 µs |
+|---|---|---|
+| `ff`/-40 °C/3.63 V | 85.7 MHz | 1.390 V |
+| `fs`/-40 °C/2.97 V | 57.5 MHz | 1.069 V |
+| `fs`/-40 °C/3.30 V | 54.1 MHz | 1.234 V |
+| `fs`/-40 °C/3.63 V | 74.9 MHz | 1.039 V |
+| `fs`/27 °C/2.97 V | 61.5 MHz | 1.042 V |
+| `fs`/27 °C/3.30 V | 54.8 MHz | 1.111 V |
+| `fs`/27 °C/3.63 V | 50.1 MHz | 1.145 V |
+| `fs`/125 °C/2.97 V | 66.9 MHz | 1.003 V |
+| `fs`/125 °C/3.30 V | 60.4 MHz | 1.065 V |
+| `fs`/125 °C/3.63 V | 55.0 MHz | 1.111 V |
+| `sf`/125 °C/2.97 V | 66.7 MHz | 0.956 V |
+| `ss`/125 °C/2.97 V | 48.7 MHz | 1.131 V |
+| `typical`/27 °C/3.30 V | 54.2 MHz | 1.107 V |
+
+**What follows.**
+
+1. **The cold-start miss is present with an ideal `REF`.** It therefore cannot be charged to
+   the Reference input contract. It is a Lock time finding at this operating
+   point (25 MHz, N = 4, Icp code 00). The traces end at 101 µs, so the lock time itself
+   is unknown.
+2. **No settled REF-to-CLK shift is available at any of the 13 corners.** 22 of the 65
+   comparisons read `control-failed` and 43 read `missing-evidence`. Running the
+   remaining drives cannot change that while the controls miss.
+3. **The remaining 43 points are still owed for their lock verdicts** (5 `wedge`, 12 `wlevel`, 13 `wd30`, 13 `wd70`). A failed
+   control does not establish how a variant behaves. Across the measured pairs the
+   `CLK` average from 90 µs differs from its control by at most 0.55 MHz.
+4. **The cost estimate in Context and Consequences is withdrawn.** A point took
+   1230 – 1663 s on the fleet, against the 4.50–4.59 h extrapolated from Darwin arm64. The
+   layer's default profile ends any job at 3600 s, so Decision 5's long timeouts had no effect.
+5. **No repair is chosen here.** Changing the circuit, the Icp rule at 25 MHz or the
+   acquisition method needs its own scope decision.
+
+The three open-loop checks DR-045 retained under #499 remain owed.

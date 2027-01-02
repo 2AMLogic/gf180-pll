@@ -217,6 +217,16 @@ def build_parser() -> argparse.ArgumentParser:
         "launch, not per run (default %(default)gs)",
     )
     parser.add_argument(
+        "--batch-ledger",
+        default="",
+        metavar="FILE",
+        help="(--backend batch) JSON-lines file mapping each deck's run id to the "
+        "job that ran it. Collect matching completed jobs with usable logs. "
+        "Without --batch-apply the run only collects. With --batch-apply "
+        "new submissions are appended to the ledger. An unresolved job "
+        "blocks resubmission of its point",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=runner.DEFAULT_TIMEOUT_S,
@@ -538,6 +548,10 @@ def build_backend(args: argparse.Namespace, pdk):
         launch_timeout_s=args.batch_launch_timeout,
         collect_timeout_s=args.batch_collect_timeout,
         capacity_wait_s=args.batch_wait_for_capacity,
+        ledger=(
+            batch_mod.JobLedger(Path(args.batch_ledger)) if args.batch_ledger else None
+        ),
+        pdk_version=pdk.version,
     )
 
 
@@ -582,6 +596,9 @@ def print_batch_plan(tb, pdk, points, workdir, backend, timeout_s) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.batch_ledger and args.backend != "batch":
+        print("error: --batch-ledger requires --backend batch", file=sys.stderr)
+        return EXIT_ENVIRONMENT
     if args.resume and args.no_write:
         print(
             "error: --resume re-adopts an evidence reservation; --no-write "
@@ -703,7 +720,11 @@ def run(args: argparse.Namespace) -> int:
     # logs into the tracked evidence tree, so sampling afterwards would mark
     # every record as taken against a dirty tree.
     git = report.git_provenance(REPO_ROOT)
-    plan_only = backend.name == "batch" and not args.batch_apply
+    # A ledger without --batch-apply is a collection: it submits nothing, but it
+    # measures, so it is a run and not a plan.
+    plan_only = (
+        backend.name == "batch" and not args.batch_apply and not args.batch_ledger
+    )
     # #720: the record id is *reserved* -- acquired by an exclusive mkdir --
     # before anything is written under it, so two invocations of this
     # experiment started in the same second at the same commit can never

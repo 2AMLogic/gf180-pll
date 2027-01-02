@@ -341,11 +341,11 @@
       "experiment": "reference-input-closed-loop",
       "testbenches": [
         {
-          "content_hash": "sha256:049589c8358da72c6d7a4784fb422b97a23506e59877c3fee61473651bdf828d",
+          "content_hash": "sha256:0f35c6789a212e4efa408bc81dd290e8d5866e9f02d3ec7df220455eed456172",
           "path": "sim/reference-input-closed-loop/testbench/derive.py"
         },
         {
-          "content_hash": "sha256:3ae894c930e4aecf36a89b34309ab21cf50fe62ad2cd19f6dc1595f11d81192f",
+          "content_hash": "sha256:218645ab3ed90a6ac98af7419843a2c0c0ce023885ce4df22b54863a119249d4",
           "path": "sim/reference-input-closed-loop/testbench/tb.json"
         },
         {

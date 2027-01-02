@@ -16,6 +16,7 @@ provenance.
 from __future__ import annotations
 
 import inspect
+import io
 import json
 import os
 import signal
@@ -774,6 +775,566 @@ class LaunchCeilingTests(SubmissionTests):
 
 
 # ===========================================================================
+# 6a. Collecting jobs an earlier invocation launched (`--batch-ledger`)
+# ===========================================================================
+
+class _StoredJobs(_FakeTransport):
+    """A store holding earlier jobs, with optional outputs for fresh launches."""
+
+    def __init__(self):
+        super().__init__([])
+        self.stored: dict[str, dict] = {}
+
+    def put(self, plan, *, state="done", log="m_vout = 1.65\n", pdk="rev1", **extra):
+        inputs = {n: (Path(src).read_text() if src else None)
+                  for n, src in plan.inputs.items()}
+        inputs[plan.deck_name] = plan.deck
+        if plan.init:
+            inputs[batch.siminit.UPLOAD_NAME] = plan.init
+        self.stored[plan.job_id] = {
+            "job.json": json.dumps(plan.spec), "inputs": inputs,
+            "status": {"state": state, "instance_id": "i-0abc",
+                       "instance_type": "c7i.4xlarge", "elapsed_seconds": 1468},
+            "outputs": {batch.LOG_NAME: log, batch.RC_NAME: "0",
+                        batch.HOST_NAME: "ip-10-0-0-7\n",
+                        batch.ENV_NAME: f"== pdk\nopen_pdks {pdk}\n", **extra},
+        }
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        self.calls.append(argv)
+        ok = subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] != "aws":
+            self.stored[argv[argv.index("--job") + 1]] = {
+                "status": {"state": "done"}, "outputs": self.outputs,
+            }
+            return ok
+        source, dest = argv[argv.index("cp") + 1 : argv.index("cp") + 3]
+        if not source.startswith("s3://"):
+            return ok  # an upload
+        job_id, _, rest = source.split("/jobs/", 1)[1].partition("/")
+        job = self.stored.get(job_id)
+        if job is None:
+            return subprocess.CompletedProcess(argv, 1, "", "NoSuchKey")
+        if rest == "status.json":
+            return subprocess.CompletedProcess(argv, 0, json.dumps(job["status"]), "")
+        if rest == "job.json":
+            Path(dest).write_text(job["job.json"])
+            return ok
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        for name, text in job[rest.strip("/")].items():
+            (Path(dest) / name).write_text(text)
+        return ok
+
+
+class JobLedgerTests(SubmissionTests):
+    """#499: a finished job is evidence after its submitter is gone, and only
+    when it is proven to have run exactly this deck."""
+
+    def setUp(self):
+        super().setUp()
+        self.fragment = self.root / "frag.sp"
+        self.fragment.write_text("* fragment\n")
+        self.deck.write_text(f'* deck\n.include "{self.fragment}"\n.end\n')
+        self.ledger_path = self.root / "jobs.jsonl"
+        self.store = _StoredJobs()
+
+    def _ledgered(self, apply=False, pdk_version="rev1"):
+        backend = self._backend(self.store, apply=apply)
+        backend.ledger = batch.JobLedger(self.ledger_path)
+        backend.pdk_version = pdk_version
+        return backend
+
+    def _store_job(self, timeout=60, **kwargs):
+        plan = self._backend(self.store).plan_deck(self.deck, timeout)
+        self.store.put(plan, **kwargs)
+        batch.JobLedger(self.ledger_path).append(self.deck.stem, plan.job_id)
+        return plan.job_id
+
+    def _refused(self, **kwargs):
+        backend = self._ledgered(**kwargs)
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertTrue(got.execution_failed)
+        self.assertEqual(backend.adopted, {})
+        self.assertEqual(self.store.launched(), [])
+        return got.detail
+
+    def test_an_identical_finished_job_is_collected_and_nothing_is_launched(self):
+        job_id = self._store_job(timeout=43200, **{"jit.dat": "0 1\n"})
+        backend = self._ledgered()
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertFalse(got.execution_failed)
+        self.assertEqual(got.output, "m_vout = 1.65\n")
+        self.assertEqual(got.host, "ip-10-0-0-7")
+        # The deck's own run time, not how long the download took.
+        self.assertEqual(got.seconds, 1468)
+        self.assertEqual((self.rundir / "jit.dat").read_text(), "0 1\n")
+        self.assertEqual(self.store.launched(), [])
+        self.assertEqual(backend.adopted, {self.deck.stem: {
+            "job_id": job_id, "instance_type": "c7i.4xlarge", "seconds": 1468.0,
+            "pdk": "rev1"}})
+        self.assertEqual(backend.describe()["adopted"], backend.adopted)
+        self.assertNotIn("adopted", self._backend(self.store).describe())
+
+    def test_a_job_given_different_bytes_is_refused_by_name(self):
+        for change, expected in (
+            (lambda job: job["inputs"].update({"frag.sp": "* edited\n"}), "frag.sp differs"),
+            (lambda job: job["inputs"].update({self.deck.name: "* other\n"}), "differs"),
+            (lambda job: job["inputs"].update({batch.siminit.UPLOAD_NAME: ""}), "differs"),
+            (lambda job: job["inputs"].update({"extra.sp": ""}), "its inputs are"),
+            (lambda job: job["inputs"].pop("frag.sp"), "its inputs are"),
+            (lambda job: job.update({"job.json": '{"cmd": "true"}'}), "job.json"),
+            (lambda job: job.update({"job.json": "{"}), "unreadable"),
+        ):
+            with self.subTest(expected=expected):
+                self.ledger_path.unlink(missing_ok=True)
+                job_id = self._store_job()
+                change(self.store.stored[job_id])
+                detail = self._refused()
+                self.assertIn(job_id, detail)
+                self.assertIn(expected, detail)
+
+    def test_a_job_that_did_not_finish_or_ran_another_pdk_is_refused(self):
+        self._store_job(state="failed")
+        self.assertIn("ended failed", self._refused())
+        self.ledger_path.unlink()
+        self._store_job(pdk="rev0")
+        self.assertIn("rev0", self._refused())
+        # A host that cannot name its own revision has nothing to compare with.
+        self.assertIn("a known revision", self._refused(pdk_version=""))
+
+    def test_an_expired_or_unlisted_job_is_a_failed_point_when_only_collecting(self):
+        self.assertIn("names none", self._refused())
+        job_id = self._store_job()
+        del self.store.stored[job_id]
+        self.assertIn("NoSuchKey", self._refused())
+
+    def test_an_older_failure_does_not_clear_a_newer_unresolved_job(self):
+        self._store_job(state="failed")
+        unknown = self._store_job()
+        del self.store.stored[unknown]
+        detail = self._refused(apply=True)
+        self.assertIn(unknown, detail)
+        self.assertIn("unresolved", detail)
+        self.assertIn("ended failed", detail)
+
+    def test_status_timeout_and_boot_gap_are_repolled_without_a_new_launch(self):
+        job_id = self._store_job()
+        backend = self._ledgered(apply=True)
+        backend._status = mock.Mock(side_effect=[
+            batch.StageTimeout("status", job_id, 1), {}, {"state": "running"},
+            self.store.stored[job_id]["status"],
+        ])
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertEqual(self.store.launched(), [])
+        self.assertEqual(got.output, "m_vout = 1.65\n")
+        self.assertEqual(backend.adopted[self.deck.stem]["job_id"], job_id)
+
+    def test_polling_deadline_leaves_an_unresolved_job_even_with_apply(self):
+        job_id = self._store_job()
+        for status in ({}, {"state": "running"}, None, ["bad status"]):
+            with self.subTest(status=status):
+                self.store.stored[job_id]["status"] = status
+                backend = self._ledgered(apply=True)
+                backend.provision_grace_s = 0.05
+                backend.poll_interval_s = 0.01
+                got = backend.run_deck(self.deck, self.rundir, 0, None)
+                self.assertTrue(got.execution_failed)
+                self.assertFalse(got.timed_out)  # no evidence of simulator timeout
+                self.assertIn(job_id, got.detail)
+                self.assertIn("unresolved", got.detail)
+                self.assertEqual(self.store.launched(), [])
+                self.assertEqual(backend.ledger.jobs_for(self.deck.stem), [job_id])
+                self.assertEqual(backend.adopted, {})
+
+    def _failed_download(self, job_id, name, apply):
+        failures = []
+
+        def transport(argv, **kwargs):
+            result = self.store(argv, **kwargs)
+            if any(arg.endswith(f"/{job_id}/{name}") for arg in argv):
+                failures.append(argv)
+                result.returncode = 1
+                result.stderr = "download failed: s3://private/path to /local/dir"
+            return result
+
+        backend = self._ledgered(apply=apply)
+        backend._run = transport
+        run = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertTrue(run.execution_failed)
+        self.assertEqual(self.store.launched(), [])
+        self.assertEqual(len(failures), 3)
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        return report._point_verdict(
+            {"corner_id": self.deck.stem, "status": "failed", "message": run.detail}, {}
+        )
+
+    def test_unreadable_ledger_download_is_retried_and_stays_private(self):
+        job_id = self._store_job(**{"trace.csv": "partial trace"})
+        for name in ("job.json", "inputs/", "outputs/"):
+            for apply in (False, True):
+                with self.subTest(name=name, apply=apply):
+                    verdict = self._failed_download(job_id, name, apply)
+                    self.assertIn(job_id, verdict)
+                    self.assertIn("exit 1", verdict)
+                    self.assertNotIn("s3://", verdict)
+                    self.assertNotIn("/local/", verdict)
+
+    def test_failed_download_cannot_supply_a_trace_to_its_retry(self):
+        job_id = self._store_job(**{"trace.csv": "partial trace"})
+        backend = self._ledgered(apply=True)
+
+        def transport(argv, **kwargs):
+            result = self.store(argv, **kwargs)
+            if (any(arg.endswith("/outputs/") for arg in argv)
+                    and self.store.stored[job_id]["outputs"].pop("trace.csv", None)):
+                raise subprocess.TimeoutExpired(argv, 1, stderr=b"s3://private")
+            return result
+
+        backend._run = transport
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertEqual(got.output, "m_vout = 1.65\n")
+        self.assertEqual(self.store.launched(), [])
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertEqual(backend.adopted[self.deck.stem]["job_id"], job_id)
+
+    def test_the_newest_usable_entry_wins(self):
+        older = self._store_job(log="m_vout = 1\n")
+        self._store_job(state="interrupted", **{"partial.dat": "interrupted"})
+        self._store_job(pdk="other", **{"trace.csv": "wrong PDK"})
+        backend = self._ledgered()
+        self.assertEqual(backend.run_deck(self.deck, self.rundir, 60, None).output, "m_vout = 1\n")
+        self.assertEqual(backend.adopted[self.deck.stem]["job_id"], older)
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertFalse((self.rundir / "partial.dat").exists())
+        # The producing job's private files remain available to job_provenance.py.
+        outputs, = self.rundir.glob(".batch-*/outputs")
+        self.assertEqual(outputs.parent.name, f".batch-{older}")
+        self.assertEqual((outputs / batch.LOG_NAME).read_text(), "m_vout = 1\n")
+        self.assertIn("open_pdks rev1", (outputs / batch.ENV_NAME).read_text())
+
+    def test_missing_or_empty_log_does_not_mask_an_older_complete_job(self):
+        older = self._store_job(log="older\n", **{"older.dat": "accepted"})
+        self._store_job(log="")
+        self._store_job(log=" \n")
+        newer = self._store_job(**{"newer.dat": "reject"})
+        del self.store.stored[newer]["outputs"][batch.LOG_NAME]
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                backend = self._ledgered(apply=apply)
+                got = backend.run_deck(self.deck, self.rundir, 60, None)
+                self.assertEqual(got.output, "older\n")
+                self.assertEqual(backend.adopted[self.deck.stem]["job_id"], older)
+                self.assertEqual((self.rundir / "older.dat").read_text(), "accepted")
+                self.assertFalse((self.rundir / "newer.dat").exists())
+                self.assertEqual(self.store.launched(), [])
+
+    def test_with_apply_a_refused_entry_is_resubmitted_and_the_new_job_recorded(self):
+        failed = self._store_job(state="failed")
+        stale = self._store_job(pdk="rev0", **{"trace.csv": "wrong PDK"})
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0", "fresh.dat": "ok"}
+        backend = self._ledgered(apply=True)
+        self.assertEqual(backend.run_deck(self.deck, self.rundir, 60, None).output, "ran\n")
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertEqual((self.rundir / "fresh.dat").read_text(), "ok")
+        self.assertEqual(len(self.store.launched()), 1)
+        new = backend.jobs[0].job_id
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem), [new, stale, failed]
+        )
+        self.assertEqual(backend.adopted, {})
+
+    def test_append_to_unterminated_ledger_can_be_reopened(self):
+        self.ledger_path.write_text('{"run_id": "point", "job_id": "first"}')
+        ledger = batch.JobLedger(self.ledger_path)
+        ledger.append("point", "second")
+        ledger.append("point", "third")
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for("point"), ["third", "second", "first"]
+        )
+
+    def test_the_job_is_in_the_ledger_before_it_is_launched(self):
+        """A launch that stalls may have submitted; its id must survive that."""
+        seen = []
+
+        def transport(argv, **kwargs):
+            if argv[0] != "aws":
+                seen.append(batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem))
+                raise subprocess.TimeoutExpired(argv, 1)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        backend = self._backend(transport)
+        backend.ledger = batch.JobLedger(self.ledger_path)
+        backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertEqual(seen, [[backend.jobs[0].job_id]])
+
+    def test_an_older_complete_job_wins_over_a_newer_one_without_the_trace(self):
+        older = self._store_job(log="older\n", **{"trace.csv": "0 1\n"})
+        newer = self._store_job(log="newer\n", **{"other.dat": "x"})
+        newest = self._store_job(log="newest\n")
+        for stored, want in ((3, older), (2, newest)):
+            with self.subTest(want=want):
+                if stored == 2:
+                    self.store.stored[older]["status"]["state"] = "failed"
+                    (self.rundir / "trace.csv").unlink()
+                backend = self._ledgered(apply=True)
+                backend.declare_outputs(self.deck.stem, ["trace.csv"])
+                got = backend.run_deck(self.deck, self.rundir, 60, None)
+                self.assertEqual(backend.adopted[self.deck.stem]["job_id"], want)
+                self.assertFalse(got.execution_failed)
+                self.assertEqual((self.rundir / "trace.csv").exists(), want == older)
+                self.assertFalse((self.rundir / "other.dat").exists())
+        self.assertNotIn(newer, backend.adopted[self.deck.stem].values())
+        # The deck ran to completion without the file; running it again is not owed.
+        self.assertEqual(self.store.launched(), [])
+
+    def test_a_capacity_refusal_is_recorded_and_the_point_launches_later(self):
+        full = _CeilingRefusingTransport([], refusals=10**6)
+        backend = self._backend(full)
+        backend.ledger = batch.JobLedger(self.ledger_path)
+        backend.capacity_wait_s = 0
+        backend.poll_interval_s = 1
+        with self.assertRaises(execution.CapacityRefused):
+            backend.run_deck(self.deck, self.rundir, 60, None)
+        refused = backend.jobs[0].job_id
+        self.assertTrue(batch.JobLedger(self.ledger_path).refused(refused))
+
+        self.assertIn("names none", self._refused())  # collect-only: nothing to poll
+        self.store.calls.clear()
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0"}
+        reopened = self._ledgered(apply=True)
+        self.assertEqual(reopened.run_deck(self.deck, self.rundir, 60, None).output, "ran\n")
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertFalse(any(refused in arg for call in self.store.calls for arg in call))
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem),
+            [reopened.jobs[0].job_id],
+        )
+
+    def test_an_ambiguous_launch_is_not_recorded_as_refused(self):
+        for failure in (
+            subprocess.TimeoutExpired(["launch"], 1),
+            subprocess.CompletedProcess([], 1, "", "error: connection reset"),
+        ):
+            with self.subTest(failure=failure):
+                self.ledger_path.unlink(missing_ok=True)
+
+                def transport(argv, **kwargs):
+                    if argv[0] == "aws":
+                        return subprocess.CompletedProcess(argv, 0, "", "")
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+
+                backend = self._backend(transport)
+                backend.ledger = batch.JobLedger(self.ledger_path)
+                try:
+                    backend.run_deck(self.deck, self.rundir, 60, None)
+                except execution.BackendError:
+                    pass
+                self.assertEqual(
+                    batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem),
+                    [backend.jobs[0].job_id],
+                )
+
+    def test_a_second_reader_collects_the_job_the_first_one_launched(self):
+        first, second = self._ledgered(apply=True), self._ledgered(apply=True)
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0"}
+        first.run_deck(self.deck, self.rundir, 60, None)
+        self.store.put(first.jobs[0], log="ran\n")
+        got = second.run_deck(self.deck, self.root / "second", 60, None)
+        self.assertEqual(got.output, "ran\n")
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertEqual(second.adopted[self.deck.stem]["job_id"], first.jobs[0].job_id)
+
+    def _race(self, launch):
+        """Two readers reach the upload together; ``launch`` serves the script."""
+        together = threading.Barrier(2, timeout=10)
+        uploads = []
+
+        def transport(argv, **kwargs):
+            if argv[0] != "aws":
+                return launch(argv)
+            if "cp" in argv and not argv[argv.index("cp") + 1].startswith("s3://"):
+                uploads.append(argv)
+                if len(uploads) <= 2:
+                    together.wait()
+            return self.store(argv, **kwargs)
+
+        backends = [self._ledgered(apply=True) for _ in range(2)]
+        results = [None, None]
+
+        def go(i):
+            backends[i]._run = transport
+            backends[i].poll_interval_s = 0.01
+            backends[i].capacity_wait_s = 0
+            try:
+                results[i] = backends[i].run_deck(
+                    self.deck, self.root / f"run{i}", 60, None
+                )
+            except execution.CapacityRefused as exc:
+                results[i] = exc
+
+        threads = [threading.Thread(target=go, args=(i,)) for i in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+            self.assertFalse(thread.is_alive())
+        return backends, results
+
+    def test_overlapping_runs_launch_a_point_once(self):
+        launches = []
+
+        def launch(argv):
+            job_id = argv[argv.index("--job") + 1]
+            launches.append(job_id)
+            plan = self._backend(self.store).plan_deck(self.deck, 60)
+            plan.job_id = job_id
+            self.store.put(plan, log="ran\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        backends, results = self._race(launch)
+        self.assertEqual(len(launches), 1)
+        self.assertEqual([r.output for r in results], ["ran\n", "ran\n"])
+        self.assertEqual(sorted(len(b.jobs) for b in backends), [0, 1])
+        self.assertEqual(sorted(len(b.adopted) for b in backends), [0, 1])
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem), launches
+        )
+
+    def test_a_waiting_run_launches_once_the_others_launch_is_refused(self):
+        launches = []
+
+        def launch(argv):
+            job_id = argv[argv.index("--job") + 1]
+            launches.append(job_id)
+            plan = self._backend(self.store).plan_deck(self.deck, 60)
+            plan.job_id = job_id
+            self.store.put(plan, log="ran\n")
+            if len(launches) == 1:
+                # Uploaded, so its inputs read back, but it never has a status.
+                self.store.stored[job_id]["status"] = {}
+                time.sleep(0.1)
+                return subprocess.CompletedProcess(
+                    argv, 1, "", _CeilingRefusingTransport.REFUSAL
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        _, results = self._race(launch)
+        self.assertEqual(len(launches), 2)
+        self.assertEqual(
+            sorted(type(r).__name__ for r in results), ["CapacityRefused", "DeckRun"]
+        )
+        ledger = batch.JobLedger(self.ledger_path)
+        self.assertEqual(ledger.jobs_for(self.deck.stem), [launches[1]])
+
+    def test_a_malformed_ledger_is_refused_before_anything_runs(self):
+        for line in ("nonsense", "[]", '{"run_id": "a"}', '{"run_id": "a", "job_id": "../b"}',
+                     '{"run_id": "a", "job_id": null}', '{"run_id": "a", "job_id": 42}'):
+            with self.subTest(line=line):
+                self.ledger_path.write_text(line + "\n")
+                with self.assertRaises(execution.BackendError) as caught:
+                    batch.JobLedger(self.ledger_path)
+                self.assertIn("line 1", str(caught.exception))
+
+    def test_the_record_names_each_collected_job(self):
+        lines = report._execution_ledger_lines({"ss_27c": {
+            "job_id": "job-1", "instance_type": "", "seconds": 1468.0, "pdk": "rev1"}})
+        text = "\n".join(lines)
+        for part in ("1 deck(s)", "`rev1`", "`ss_27c`: job `job-1`, 1468 s", "not reported"):
+            self.assertIn(part, text)
+        self.assertEqual(report._execution_ledger_lines({}), [])
+
+
+class ResumedPointTests(ManifestFixture):
+    """#499: a point re-run in an interrupted attempt's directories is graded on
+    the selected job's files, never on what that attempt left there."""
+
+    def setUp(self):
+        super().setUp()
+        self.pdk = fake_pdk(self.root / "pdk")
+        self.write({"raw_files": {"trace.csv": {"retain": True}, "wave.dat": {}}})
+        self.tb = testbench.load(self.tb_dir)
+        self.point, = corners.build_sweep_grid(
+            corners.resolve_corners(["typical"]), [27.0], [3.3]
+        )
+        self.run_id = self.point.corner_id
+        self.work, self.logs = self.root / "work", self.root / "logs"
+        self.store = _StoredJobs()
+        self.ledger_path = self.root / "jobs.jsonl"
+
+    def _resume(self):
+        """Leave a complete earlier attempt behind, then run the point again."""
+        rundir = self.work / f"{self.run_id}.d"
+        rundir.mkdir(parents=True, exist_ok=True)
+        self.logs.mkdir(exist_ok=True)
+        for path in (rundir / "trace.csv", rundir / "wave.dat",
+                     self.logs / f"{self.run_id}-trace.csv"):
+            path.write_text("stale")
+        backend = batch.BatchBackend(
+            pdk_variant_dir=self.pdk.path, pdk_variant=self.pdk.variant,
+            config=_config(self.root), apply=True, runner=self.store, poll_interval_s=0,
+            ledger=batch.JobLedger(self.ledger_path), pdk_version=self.pdk.version,
+        )
+        return backend, runner.run_point(
+            self.tb, self.pdk, self.point, self.work, timeout_s=60,
+            log_dir=self.logs, backend=backend,
+        )
+
+    def _assert_no_trace(self, result):
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        self.assertEqual(sorted(result.raw_files_missing), ["trace.csv", "wave.dat"])
+        self.assertFalse((self.logs / f"{self.run_id}-trace.csv").exists())
+
+    def test_a_fresh_job_without_a_trace_has_no_trace(self):
+        self.store.outputs = {batch.LOG_NAME: "m_vout = 1.65\n", batch.RC_NAME: "0"}
+        backend, result = self._resume()
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertEqual(backend.adopted, {})
+        self._assert_no_trace(result)
+
+    def test_a_collected_job_without_a_trace_has_no_trace(self):
+        self.test_a_fresh_job_without_a_trace_has_no_trace()
+        backend, result = self._collect_stored()
+        self.assertEqual(list(backend.adopted), [self.run_id])
+        self._assert_no_trace(result)
+
+    def test_the_manifests_raw_files_decide_which_job_is_complete(self):
+        self.test_a_fresh_job_without_a_trace_has_no_trace()
+        backend, result = self._collect_stored(**{"trace.csv": "new", "wave.dat": "new"})
+        self.assertEqual(result.raw_files_missing, [])
+        self.assertEqual(result.raw_files["trace.csv"].text(), "new")
+        self.assertEqual((self.logs / f"{self.run_id}-trace.csv").read_text(), "new")
+
+    def _collect_stored(self, **older_outputs):
+        """Resume against a ledger whose newest job has a log and no trace."""
+        self.ledger_path.unlink()
+        self.store.calls.clear()
+        deck = self.work / f"{self.run_id}.spice"
+        ledger = batch.JobLedger(self.ledger_path)
+        shaper = batch.BatchBackend(
+            pdk_variant_dir=self.pdk.path, pdk_variant=self.pdk.variant,
+            config=_config(self.root),
+        )
+        for outputs in ([older_outputs] if older_outputs else []) + [{}]:
+            plan = shaper.plan_deck(deck, 60)
+            self.store.put(plan, pdk=self.pdk.version, **outputs)
+            ledger.append(self.run_id, plan.job_id)
+        got = self._resume()
+        self.assertEqual(self.store.launched(), [])
+        return got
+
+    def test_a_stale_file_that_cannot_be_removed_stops_the_point(self):
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
+            _, result = self._resume()
+        self.assertEqual(result.status, "error")
+        self.assertIn("read-only", result.message)
+        self.assertEqual(result.raw_files, {})
+        self.assertEqual(self.store.calls, [])
+
+
+# ===========================================================================
 # 6b. The default runner: the one seam an injected `runner=` cannot cover
 # ===========================================================================
 
@@ -1052,14 +1613,17 @@ class TransportTimeoutTests(SubmissionTests):
             partial_stderr="upload: inputs/deck.spice to s3://...",
         )
         backend = self._backend(transport, transport_timeout_s=7)
-        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        with self.assertLogs(batch.__name__, level="DEBUG") as local:
+            got = backend.run_deck(self.deck, self.rundir, 60, None)
         job_id = backend.jobs[0].job_id
         self.assertTrue(got.execution_failed)
         self.assertFalse(got.timed_out)
         self.assertEqual(got.output, "")
-        for text in (job_id, "upload stage timed out after 7s",
-                     "upload: inputs/deck.spice", "not launched"):
+        for text in (job_id, "upload stage timed out after 7s", "not launched"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("inputs/deck.spice", got.detail)
+        self.assertNotIn("s3://", got.detail)
+        self.assertIn("upload: inputs/deck.spice", "\n".join(local.output))
         self.assertEqual(transport.launched(), [])
 
     # -- launch ----------------------------------------------------------- #
@@ -1075,9 +1639,9 @@ class TransportTimeoutTests(SubmissionTests):
         job_id = backend.jobs[0].job_id
         self.assertTrue(got.execution_failed)
         self.assertFalse(got.timed_out)
-        for text in (job_id, "launch stage timed out after 9s",
-                     "requesting spot instance", "not relaunched"):
+        for text in (job_id, "launch stage timed out after 9s", "not relaunched"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("requesting spot instance", got.detail)
         self.assertEqual(len(transport.launched()), 1)
         # Nothing after the launch ran: no polling, no collection.
         self.assertEqual(transport.stage_calls(batch.STAGE_STATUS), [])
@@ -1174,10 +1738,9 @@ class TransportTimeoutTests(SubmissionTests):
         # The partial evidence is read and published, not discarded.
         self.assertEqual(got.output, "m_vout = 1.65\n")
         self.assertEqual((self.rundir / "wave.dat").read_text(), "0 1\n")
-        for text in (job_id, "output collection failed",
-                     "collect stage timed out after 13s",
-                     "download: outputs/wave.dat"):
+        for text in (job_id, "output collection failed", "collect stage timed out after 13s"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("download: outputs/wave.dat", got.detail)
 
     def test_a_stalled_download_after_a_layer_timeout_stays_a_timeout(self):
         transport = _HangingTransport(
@@ -1295,6 +1858,28 @@ class TransportTimeoutGridTests(ManifestFixture):
         return results, backend, transport
 
 
+    def test_an_exhausted_capacity_wait_fails_one_point_and_the_siblings_stand(self):
+        """#499: a full fleet costs the refused point, not the measured ones."""
+        inner = _FakeTransport([], outputs={
+            batch.LOG_NAME: "m_vout = 1.65\n", batch.RC_NAME: "0", "jit.dat": "0 1\n"})
+
+        def transport(argv, **kwargs):
+            if argv[0] != "aws" and "_27c_" in " ".join(argv):
+                return subprocess.CompletedProcess(
+                    argv, 75, "", _CeilingRefusingTransport.REFUSAL)
+            return inner(argv, **kwargs)
+
+        backend = batch.BatchBackend(
+            pdk_variant_dir=self.pdk.path, pdk_variant=self.pdk.variant,
+            config=_config(self.root), apply=True, runner=transport,
+            poll_interval_s=1, capacity_wait_s=0,
+        )
+        results = runner.run_grid(
+            self.tb, self.pdk, self.points, self.root / "work", jobs=1, backend=backend)
+        self.assertEqual([r.status for r in results], ["ok", "failed", "ok"])
+        self.assertIn("want of capacity", results[1].message)
+
+
 class TransportTimeoutCliTests(unittest.TestCase):
     """The three budgets are configurable from `sim/run_corners.py` (#727)."""
 
@@ -1328,6 +1913,16 @@ class TransportTimeoutCliTests(unittest.TestCase):
         self.assertEqual(backend.transport_timeout_s, batch.DEFAULT_TRANSPORT_TIMEOUT_S)
         self.assertEqual(backend.launch_timeout_s, batch.DEFAULT_LAUNCH_TIMEOUT_S)
         self.assertEqual(backend.collect_timeout_s, batch.DEFAULT_COLLECT_TIMEOUT_S)
+
+    def test_ledger_requires_batch_before_any_environment_or_grid_work(self):
+        from harness import cli
+
+        with mock.patch.object(cli, "_resolve_tb_path") as resolve, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            result = cli.main(["some-experiment", "--batch-ledger", "jobs.jsonl"])
+        self.assertEqual(result, cli.EXIT_ENVIRONMENT)
+        resolve.assert_not_called()
+        self.assertIn("--batch-ledger requires --backend batch", stderr.getvalue())
 
 
 @unittest.skipUnless(hasattr(os, "killpg"), "process groups are POSIX-only")

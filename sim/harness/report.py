@@ -1279,6 +1279,33 @@ def _execution_lines(
     )
     lines += _execution_init_lines(execution.get("inits") or {})
     lines += _execution_solver_lines(execution.get("solvers") or {})
+    lines += _execution_ledger_lines(execution.get("adopted") or {})
+    return lines
+
+
+def _execution_ledger_lines(adopted: dict) -> list[str]:
+    """Which jobs supplied the points an earlier invocation submitted.
+
+    Nothing unless the run collected from a ledger (``--batch-ledger``). A
+    record whose points were not launched by the process that minted it must
+    say so, and naming each job is what lets a reader trace the point.
+    """
+    if not adopted:
+        return []
+    lines = [
+        f"  - Collected from earlier submissions: {len(adopted)} deck(s) ran as jobs "
+        "launched before this record was minted (`--batch-ledger`). Each was accepted "
+        "only after its command, deck, DUT, fragment and init file compared "
+        "byte-identical to this tree's and its instance reported PDK revision "
+        + ", ".join(f"`{v}`" for v in sorted({a["pdk"] for a in adopted.values()}))
+        + ". The wall clock above covers collection and reduction. Each job's own "
+        "run time and instance type:",
+    ]
+    for run_id, job in sorted(adopted.items()):
+        lines.append(
+            f"    - `{run_id}`: job `{job['job_id']}`, {job['seconds']:g} s, "
+            f"{job['instance_type'] or 'instance type not reported'}"
+        )
     return lines
 
 
