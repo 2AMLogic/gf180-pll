@@ -165,7 +165,7 @@ python3 sim/run_corners.py reference-input-closed-loop/testbench-smoke \
     --backend batch --batch-apply -j 2 --timeout 1800 --batch-launch-timeout 1800 \
     --batch-wait-for-capacity 600 --no-write
 
-# 3. the grid: collect every job the ledger names, launch the rest, record all 78
+# 3. collect first, then launch points with no usable or unresolved job
 python3 sim/run_corners.py reference-input-closed-loop \
     --backend batch --batch-ledger sim/reference-input-closed-loop/jobs.jsonl \
     --batch-apply -j 8 --timeout 3600 --batch-launch-timeout 1800 \
@@ -174,9 +174,11 @@ python3 sim/run_corners.py reference-input-closed-loop \
 #    the same without --batch-apply only collects, and names every gap
 ```
 
-A ledger job is accepted only if its command, deck, DUT, fragment, init file and PDK
-revision match this tree's ([how](../harness/README.md#the-pvt-grid)). Editing the deck,
-the DUT or the manifest's parameters therefore retires the earlier jobs.
+The [batch backend](../harness/README.md#the-pvt-grid) accepts a completed
+job with a nonblank log only if its command, deck, DUT, fragment, init file
+and PDK revision match this tree's. Editing the deck, the DUT or the manifest's
+parameters therefore retires the earlier jobs. If a job's status or files
+remain unreadable, check its ID before attempting another submission.
 
 Report `late_settled` and `ferr_late_range_ppm` for each `wideal` control.
 No control has settled so far, so no settled scatter is established. The range is the maximum

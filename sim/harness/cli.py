@@ -221,11 +221,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         metavar="FILE",
         help="(--backend batch) JSON-lines file mapping each deck's run id to the "
-        "job that ran it. A listed job is collected instead of resubmitted "
-        "when its command, inputs and PDK revision are identical to this "
-        "run's; new submissions are appended to it. Without --batch-apply "
-        "the run only collects: nothing is submitted and a point with no "
-        "such job is recorded as failed",
+        "job that ran it. Collect matching completed jobs with usable logs. "
+        "Without --batch-apply the run only collects. With --batch-apply "
+        "new submissions are appended to the ledger. An unresolved job "
+        "blocks resubmission of its point",
     )
     parser.add_argument(
         "--timeout",
@@ -597,6 +596,9 @@ def print_batch_plan(tb, pdk, points, workdir, backend, timeout_s) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.batch_ledger and args.backend != "batch":
+        print("error: --batch-ledger requires --backend batch", file=sys.stderr)
+        return EXIT_ENVIRONMENT
     if args.resume and args.no_write:
         print(
             "error: --resume re-adopts an evidence reservation; --no-write "
@@ -1139,12 +1141,7 @@ def _run_reserved(
         git=git,
         derived_tables=derived_tables,
         conformance=conformance,
-        execution={
-            "jobs": jobs,
-            "omp": omp_pin,
-            **backend.describe(),
-            **({"adopted": backend.adopted} if args.batch_ledger else {}),
-        },
+        execution={"jobs": jobs, "omp": omp_pin, **backend.describe()},
         abort_reason=abort_reason,
         env_provenance_lines=env_provenance_lines,
         resume=(

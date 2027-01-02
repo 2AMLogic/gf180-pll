@@ -413,18 +413,26 @@ of paying again:
 # collect only: submits nothing; a point with no usable job is a failed point
 python3 sim/run_corners.py <experiment> --backend batch --batch-ledger jobs.jsonl
 
-# collect what is there, submit the rest, and add the new jobs to the ledger
+# collect first and submit only points with no usable or unresolved job
 python3 sim/run_corners.py <experiment> --backend batch --batch-ledger jobs.jsonl \
     --batch-apply -j 8 --timeout 3600
 ```
 
-A ledger line is a claim and proves nothing. A job is accepted only when its
-`job.json` (apart from the timeout) and every input it was given — deck, DUT,
-fragment, init file — are byte-identical to what this run would upload, it ended
-`done`, and its instance reports the PDK revision resolved here. A job still
-running is waited for. Otherwise the point's message says which check failed. Everything after collection is the
-ordinary path: the same parser, reduction and checks. The record lists each
-collected job with its own run time and instance type.
+The batch backend checks the newest entry first. The job specification
+(except the timeout) must match, and the deck, DUT, fragment and init file
+must match byte for byte. The job must end `done`, report the local PDK
+revision and supply a nonblank `ngspice.log`. Each download attempt gets a
+clean directory. Only the accepted job supplies files to the parser and
+reduction. If a check fails, the backend tries older entries. The record
+lists each collected job with its own run time and instance type.
+
+A booting job may have no status yet. The backend polls until a terminal
+state or the usual polling deadline. It makes up to three attempts to read
+the submitted files and outputs. If a read remains unresolved and no older
+job qualifies, the point fails with its job ID and the failed stage.
+**Even with `--batch-apply`, the backend submits no replacement in this case.**
+Check that job before resubmitting. Raw transport diagnostics stay in local
+debug logging.
 
 **Relocating the deck.** A composed deck names this host's absolute paths in
 its `.include`/`.lib` cards, which do not exist on a job instance. The batch

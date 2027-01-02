@@ -16,6 +16,7 @@ provenance.
 from __future__ import annotations
 
 import inspect
+import io
 import json
 import os
 import signal
@@ -778,11 +779,7 @@ class LaunchCeilingTests(SubmissionTests):
 # ===========================================================================
 
 class _StoredJobs(_FakeTransport):
-    """A store holding finished jobs: ``{job id: {"job.json"|"inputs"|...}}``.
-
-    Jobs launched through it are stored too, so what one backend submitted
-    another can collect.
-    """
+    """A store holding earlier jobs, with optional outputs for fresh launches."""
 
     def __init__(self):
         super().__init__([])
@@ -808,6 +805,9 @@ class _StoredJobs(_FakeTransport):
         self.calls.append(argv)
         ok = subprocess.CompletedProcess(argv, 0, "", "")
         if argv[0] != "aws":
+            self.stored[argv[argv.index("--job") + 1]] = {
+                "status": {"state": "done"}, "outputs": self.outputs,
+            }
             return ok
         source, dest = argv[argv.index("cp") + 1 : argv.index("cp") + 3]
         if not source.startswith("s3://"):
@@ -873,6 +873,8 @@ class JobLedgerTests(SubmissionTests):
         self.assertEqual(backend.adopted, {self.deck.stem: {
             "job_id": job_id, "instance_type": "c7i.4xlarge", "seconds": 1468.0,
             "pdk": "rev1"}})
+        self.assertEqual(backend.describe()["adopted"], backend.adopted)
+        self.assertNotIn("adopted", self._backend(self.store).describe())
 
     def test_a_job_given_different_bytes_is_refused_by_name(self):
         for change, expected in (
@@ -907,32 +909,149 @@ class JobLedgerTests(SubmissionTests):
         del self.store.stored[job_id]
         self.assertIn("NoSuchKey", self._refused())
 
-    def test_a_job_that_never_started_is_refused_without_waiting_for_it(self):
+    def test_an_older_failure_does_not_clear_a_newer_unresolved_job(self):
+        self._store_job(state="failed")
+        unknown = self._store_job()
+        del self.store.stored[unknown]
+        detail = self._refused(apply=True)
+        self.assertIn(unknown, detail)
+        self.assertIn("unresolved", detail)
+        self.assertIn("ended failed", detail)
+
+    def test_status_timeout_and_boot_gap_are_repolled_without_a_new_launch(self):
         job_id = self._store_job()
-        self.store.stored[job_id]["status"] = {}
-        backend = self._ledgered()
-        backend._await = lambda *a: self.fail("must not poll a job with no status")
+        backend = self._ledgered(apply=True)
+        backend._status = mock.Mock(side_effect=[
+            batch.StageTimeout("status", job_id, 1), {}, {"state": "running"},
+            self.store.stored[job_id]["status"],
+        ])
         got = backend.run_deck(self.deck, self.rundir, 60, None)
-        self.assertIn("never have started", got.detail)
+        self.assertEqual(self.store.launched(), [])
+        self.assertEqual(got.output, "m_vout = 1.65\n")
+        self.assertEqual(backend.adopted[self.deck.stem]["job_id"], job_id)
+
+    def test_polling_deadline_leaves_an_unresolved_job_even_with_apply(self):
+        job_id = self._store_job()
+        for status in ({}, {"state": "running"}, None, ["bad status"]):
+            with self.subTest(status=status):
+                self.store.stored[job_id]["status"] = status
+                backend = self._ledgered(apply=True)
+                backend.provision_grace_s = 0.05
+                backend.poll_interval_s = 0.01
+                got = backend.run_deck(self.deck, self.rundir, 0, None)
+                self.assertTrue(got.execution_failed)
+                self.assertFalse(got.timed_out)  # no evidence of simulator timeout
+                self.assertIn(job_id, got.detail)
+                self.assertIn("unresolved", got.detail)
+                self.assertEqual(self.store.launched(), [])
+                self.assertEqual(backend.ledger.jobs_for(self.deck.stem), [job_id])
+                self.assertEqual(backend.adopted, {})
+
+    def _failed_download(self, job_id, name, apply):
+        failures = []
+
+        def transport(argv, **kwargs):
+            result = self.store(argv, **kwargs)
+            if any(arg.endswith(f"/{job_id}/{name}") for arg in argv):
+                failures.append(argv)
+                result.returncode = 1
+                result.stderr = "download failed: s3://private/path to /local/dir"
+            return result
+
+        backend = self._ledgered(apply=apply)
+        backend._run = transport
+        run = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertTrue(run.execution_failed)
+        self.assertEqual(self.store.launched(), [])
+        self.assertEqual(len(failures), 3)
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        return report._point_verdict(
+            {"corner_id": self.deck.stem, "status": "failed", "message": run.detail}, {}
+        )
+
+    def test_unreadable_ledger_download_is_retried_and_stays_private(self):
+        job_id = self._store_job(**{"trace.csv": "partial trace"})
+        for name in ("job.json", "inputs/", "outputs/"):
+            for apply in (False, True):
+                with self.subTest(name=name, apply=apply):
+                    verdict = self._failed_download(job_id, name, apply)
+                    self.assertIn(job_id, verdict)
+                    self.assertIn("exit 1", verdict)
+                    self.assertNotIn("s3://", verdict)
+                    self.assertNotIn("/local/", verdict)
+
+    def test_failed_download_cannot_supply_a_trace_to_its_retry(self):
+        job_id = self._store_job(**{"trace.csv": "partial trace"})
+        backend = self._ledgered(apply=True)
+
+        def transport(argv, **kwargs):
+            result = self.store(argv, **kwargs)
+            if (any(arg.endswith("/outputs/") for arg in argv)
+                    and self.store.stored[job_id]["outputs"].pop("trace.csv", None)):
+                raise subprocess.TimeoutExpired(argv, 1, stderr=b"s3://private")
+            return result
+
+        backend._run = transport
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertEqual(got.output, "m_vout = 1.65\n")
+        self.assertEqual(self.store.launched(), [])
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertEqual(backend.adopted[self.deck.stem]["job_id"], job_id)
 
     def test_the_newest_usable_entry_wins(self):
         older = self._store_job(log="m_vout = 1\n")
-        self._store_job(state="interrupted")
+        self._store_job(state="interrupted", **{"partial.dat": "interrupted"})
+        self._store_job(pdk="other", **{"trace.csv": "wrong PDK"})
         backend = self._ledgered()
         self.assertEqual(backend.run_deck(self.deck, self.rundir, 60, None).output, "m_vout = 1\n")
         self.assertEqual(backend.adopted[self.deck.stem]["job_id"], older)
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertFalse((self.rundir / "partial.dat").exists())
+        # The producing job's private files remain available to job_provenance.py.
+        outputs, = self.rundir.glob(".batch-*/outputs")
+        self.assertEqual(outputs.parent.name, f".batch-{older}")
+        self.assertEqual((outputs / batch.LOG_NAME).read_text(), "m_vout = 1\n")
+        self.assertIn("open_pdks rev1", (outputs / batch.ENV_NAME).read_text())
+
+    def test_missing_or_empty_log_does_not_mask_an_older_complete_job(self):
+        older = self._store_job(log="older\n", **{"older.dat": "accepted"})
+        self._store_job(log="")
+        self._store_job(log=" \n")
+        newer = self._store_job(**{"newer.dat": "reject"})
+        del self.store.stored[newer]["outputs"][batch.LOG_NAME]
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                backend = self._ledgered(apply=apply)
+                got = backend.run_deck(self.deck, self.rundir, 60, None)
+                self.assertEqual(got.output, "older\n")
+                self.assertEqual(backend.adopted[self.deck.stem]["job_id"], older)
+                self.assertEqual((self.rundir / "older.dat").read_text(), "accepted")
+                self.assertFalse((self.rundir / "newer.dat").exists())
+                self.assertEqual(self.store.launched(), [])
 
     def test_with_apply_a_refused_entry_is_resubmitted_and_the_new_job_recorded(self):
-        stale = self._store_job(state="failed")
+        failed = self._store_job(state="failed")
+        stale = self._store_job(pdk="rev0", **{"trace.csv": "wrong PDK"})
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0", "fresh.dat": "ok"}
         backend = self._ledgered(apply=True)
-        backend._await = lambda *a: (execution.DeckRun("ran\n", 0, 1.0), {"state": "done"})
         self.assertEqual(backend.run_deck(self.deck, self.rundir, 60, None).output, "ran\n")
+        self.assertFalse((self.rundir / "trace.csv").exists())
+        self.assertEqual((self.rundir / "fresh.dat").read_text(), "ok")
         self.assertEqual(len(self.store.launched()), 1)
         new = backend.jobs[0].job_id
         self.assertEqual(
-            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem), [new, stale]
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem), [new, stale, failed]
         )
         self.assertEqual(backend.adopted, {})
+
+    def test_append_to_unterminated_ledger_can_be_reopened(self):
+        self.ledger_path.write_text('{"run_id": "point", "job_id": "first"}')
+        ledger = batch.JobLedger(self.ledger_path)
+        ledger.append("point", "second")
+        ledger.append("point", "third")
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for("point"), ["third", "second", "first"]
+        )
 
     def test_the_job_is_in_the_ledger_before_it_is_launched(self):
         """A launch that stalls may have submitted; its id must survive that."""
@@ -950,7 +1069,8 @@ class JobLedgerTests(SubmissionTests):
         self.assertEqual(seen, [[backend.jobs[0].job_id]])
 
     def test_a_malformed_ledger_is_refused_before_anything_runs(self):
-        for line in ("nonsense", "[]", '{"run_id": "a"}', '{"run_id": "a", "job_id": "../b"}'):
+        for line in ("nonsense", "[]", '{"run_id": "a"}', '{"run_id": "a", "job_id": "../b"}',
+                     '{"run_id": "a", "job_id": null}', '{"run_id": "a", "job_id": 42}'):
             with self.subTest(line=line):
                 self.ledger_path.write_text(line + "\n")
                 with self.assertRaises(execution.BackendError) as caught:
@@ -1245,14 +1365,17 @@ class TransportTimeoutTests(SubmissionTests):
             partial_stderr="upload: inputs/deck.spice to s3://...",
         )
         backend = self._backend(transport, transport_timeout_s=7)
-        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        with self.assertLogs(batch.__name__, level="DEBUG") as local:
+            got = backend.run_deck(self.deck, self.rundir, 60, None)
         job_id = backend.jobs[0].job_id
         self.assertTrue(got.execution_failed)
         self.assertFalse(got.timed_out)
         self.assertEqual(got.output, "")
-        for text in (job_id, "upload stage timed out after 7s",
-                     "upload: inputs/deck.spice", "not launched"):
+        for text in (job_id, "upload stage timed out after 7s", "not launched"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("inputs/deck.spice", got.detail)
+        self.assertNotIn("s3://", got.detail)
+        self.assertIn("upload: inputs/deck.spice", "\n".join(local.output))
         self.assertEqual(transport.launched(), [])
 
     # -- launch ----------------------------------------------------------- #
@@ -1268,9 +1391,9 @@ class TransportTimeoutTests(SubmissionTests):
         job_id = backend.jobs[0].job_id
         self.assertTrue(got.execution_failed)
         self.assertFalse(got.timed_out)
-        for text in (job_id, "launch stage timed out after 9s",
-                     "requesting spot instance", "not relaunched"):
+        for text in (job_id, "launch stage timed out after 9s", "not relaunched"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("requesting spot instance", got.detail)
         self.assertEqual(len(transport.launched()), 1)
         # Nothing after the launch ran: no polling, no collection.
         self.assertEqual(transport.stage_calls(batch.STAGE_STATUS), [])
@@ -1367,10 +1490,9 @@ class TransportTimeoutTests(SubmissionTests):
         # The partial evidence is read and published, not discarded.
         self.assertEqual(got.output, "m_vout = 1.65\n")
         self.assertEqual((self.rundir / "wave.dat").read_text(), "0 1\n")
-        for text in (job_id, "output collection failed",
-                     "collect stage timed out after 13s",
-                     "download: outputs/wave.dat"):
+        for text in (job_id, "output collection failed", "collect stage timed out after 13s"):
             self.assertIn(text, got.detail)
+        self.assertNotIn("download: outputs/wave.dat", got.detail)
 
     def test_a_stalled_download_after_a_layer_timeout_stays_a_timeout(self):
         transport = _HangingTransport(
@@ -1543,6 +1665,16 @@ class TransportTimeoutCliTests(unittest.TestCase):
         self.assertEqual(backend.transport_timeout_s, batch.DEFAULT_TRANSPORT_TIMEOUT_S)
         self.assertEqual(backend.launch_timeout_s, batch.DEFAULT_LAUNCH_TIMEOUT_S)
         self.assertEqual(backend.collect_timeout_s, batch.DEFAULT_COLLECT_TIMEOUT_S)
+
+    def test_ledger_requires_batch_before_any_environment_or_grid_work(self):
+        from harness import cli
+
+        with mock.patch.object(cli, "_resolve_tb_path") as resolve, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            result = cli.main(["some-experiment", "--batch-ledger", "jobs.jsonl"])
+        self.assertEqual(result, cli.EXIT_ENVIRONMENT)
+        resolve.assert_not_called()
+        self.assertIn("--batch-ledger requires --backend batch", stderr.getvalue())
 
 
 @unittest.skipUnless(hasattr(os, "killpg"), "process groups are POSIX-only")
