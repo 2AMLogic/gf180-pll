@@ -403,3 +403,7 @@ number and no spur number. The surviving claim is unchanged: no record that
 reports a jitter or spur number was measured against a varied reference.
 `sim/lib/check-ref-drive-claims.sh`'s `REARGUED` table names the campaign
 against DR-046.
+
+**Update, 2027-01-02.** The grid now has a 35-of-78-point record, `20270102-090220-4c79986`. Every
+point misses row 9, the ideal-drive controls included (DR-046 Amendment A1). It reports
+no jitter or spur number, so the argument above is unchanged.

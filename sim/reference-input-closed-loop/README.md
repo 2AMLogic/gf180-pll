@@ -117,32 +117,41 @@ threshold after rounding, but the final sample is always required.
   has four logs and `raw_measures.csv`. The [complete smoke](../../manifests/artifacts/reference-input-closed-loop-20270101-230227-8a29f8f.manifest.json)
   has six logs and its own `raw_measures.csv`. Both manifests were verified
   against the store with `klt artifact verify`.
-- **Smoke re-run: owed before the pilot.** That record was taken before the
-  trace carried `v(clk)`, before the falling REF edge was measured, and before
-  the CLK-timing, divider, settling, REF-placement, contract and
-  strict-ceiling checks existed, and with the trace printed at `numdgt=10`.
-  A re-run on 2027-01-01 found no fleet capacity for any of its six launches.
-  Local `--no-write` runs exercise the current trace and reduction, but the
-  fleet rerun remains outstanding.
-- **Pilot and grid remain outstanding.** The estimate below exceeds a
-  three-hour builder step.
+- **Smoke re-run: passed, no record.** The current deck ran 6 of 6 on the fleet on
+  2027-01-02 with `--no-write`
+  ([report](https://github.com/2AMLogic/gf180-pll/issues/499#issuecomment-8300805567)).
+- **Grid: 35 of 78 points measured, all FAIL.** Record
+  [`20270102-090220-4c79986`](records/20270102-090220-4c79986.md) holds 13 `wideal`, 13 `wworst`, 8 `wedge`, 1 `wlevel`. The six pilot points are among them,
+  collected from their original jobs and regraded. Every trace is valid, every
+  stimulus is its label's, and every DN guard is resolved.
+  - **All 13 ideal-drive controls miss row 9.** `CLK` averages 48.7 – 85.7 MHz over
+    the 200 cycles from 90 µs, and no control is settled at 101 µs.
+  - **No drive comparison is available.** 22 of the 65 pairs read `control-failed`
+    and 43 read `missing-evidence`. Completing the grid adds lock verdicts, and no
+    shift, unless the controls acquire.
+  - **The measured drives track their controls.** The largest difference in that `CLK`
+    average is 0.55 MHz (`wedge` at `ff`/-40 °C/3.63 V). Neither loop has
+    settled there, so this is a comparison of acquisition progress and not a
+    settled result.
+- **Owed: 5 `wedge`, 12 `wlevel`, 13 `wd30`, 13 `wd70`.** [`jobs.jsonl`](jobs.jsonl) lists every job launched so far,
+  including any that finished after this record. Collect from it before launching
+  anything; the layer keeps outputs for 30 days.
+- **Raw output.** The record's logs and `raw_measures.csv` are in its
+  [artifact manifest](../../manifests/artifacts/reference-input-closed-loop-20270102-090220-4c79986.manifest.json),
+  and its gzipped traces in
+  [a second one](../../manifests/artifacts/reference-input-closed-loop-traces-20270102.manifest.json).
 
-## Running it — in this order
+## Running it
 
-For planning, [DR-046](../../spec/decision-records/DR-046-closed-loop-reference-drive-campaign-declared-smoke-passes-grid-owed.md#context)
-uses two historical `supply-sensitivity` transients on Darwin arm64,
-ngspice-46 and open_pdks `c6d73a3`. Each ran for 55.5 µs at the 100 ps ceiling.
-Analysis times of 8893.2 and 9070.19 s give 160–163 s/µs, or **4.50–4.59 h
-per 101 µs point** by linear extrapolation. Ten rounds at eight instances
-would take **about 1.9 days** before queueing and transfer overhead. The
-12-hour `--timeout 43200` is a per-job limit. Measure the actual fleet rate
-in the pilot before budgeting the grid.
+A point takes 1230 – 1663 s on the fleet (mean 1430 s over 35 jobs), and the
+layer's default profile ends any job at 3600 s whatever `--timeout` says. A point that
+locks may run slower, and none has been timed. Each launch also costs the submitting
+host two minutes or more of one core. On a CPU-limited host, launch one or two at a time: eight
+at once started nothing in over 30 minutes.
 
-Run from the repository root. The smoke and grid use
-[`--artifact-store`](../harness/README.md#the-pvt-grid)
-and require a configured `KLT_ARTIFACT_BROKER`. Before committing each record,
-run `klt artifact verify` on its run and per-point manifests under
-`manifests/artifacts/`. Keep both manifests with the summary and snapshot.
+Run from the repository root. `--artifact-store` requires a configured
+`KLT_ARTIFACT_BROKER`. Before committing a record, run `klt artifact verify` on its
+run and per-point manifests and keep both with the summary and snapshot.
 
 ```sh
 # 0. the arithmetic, off any simulator
@@ -151,41 +160,26 @@ python3 -m unittest discover -s sim/tests -p 'test_reference_input_closed_loop.p
 # 1. the plan -- 78 shaped jobs, nothing submitted, no record minted
 python3 sim/run_corners.py reference-input-closed-loop --backend batch
 
-# 2. the 1.5 us smoke on the fleet: 6 jobs of minutes, not hours. Shows the
-#    simulator build, the PDK, convergence from Vctrl = 0, valid stimuli,
-#    valid traces and the per-point cost. Stop here on any failure.
+# 2. after any change to the deck, the 1.5 us smoke: 6 jobs of minutes
 python3 sim/run_corners.py reference-input-closed-loop/testbench-smoke \
-    --backend batch --batch-apply -j 6 --timeout 1800 --batch-wait-for-capacity 600 \
-    --artifact-store --subset-reason "the #499 pilot precondition at one corner"
+    --backend batch --batch-apply -j 2 --timeout 1800 --batch-launch-timeout 1800 \
+    --batch-wait-for-capacity 600 --no-write
 
-# 3. the six-point pilot (estimated 4.50-4.59 h with both submissions in
-#    parallel, twice that in sequence, before overhead)
+# 3. the grid: collect every job the ledger names, launch the rest, record all 78
 python3 sim/run_corners.py reference-input-closed-loop \
-    --backend batch --batch-apply -j 6 --timeout 43200 --batch-wait-for-capacity 600 \
-    --corners ff --temps -40 --supply 3.63 --supply-tol 0 --axis op=b6ldt11 \
-    --axis w=wideal,wedge,wworst --no-write
-python3 sim/run_corners.py reference-input-closed-loop \
-    --backend batch --batch-apply -j 3 --timeout 43200 --batch-wait-for-capacity 600 \
-    --corners fs --temps 125 --supply 3.3 --supply-tol 0 --axis op=b5ldt6 \
-    --axis w=wideal,wlevel,wworst --no-write
-#    Read: six job ids, the executing ngspice and PDK per point, dn_guard = 2
-#    on every point, stim_ok = 1, trace_valid = 1, and the seconds and
-#    ref_drive_trace.csv size per point. A measured electrical miss is a
-#    valid result; an infrastructure or measurement failure is a stop.
+    --backend batch --batch-ledger sim/reference-input-closed-loop/jobs.jsonl \
+    --batch-apply -j 8 --timeout 3600 --batch-launch-timeout 1800 \
+    --batch-wait-for-capacity 600 --artifact-store
 
-# 4. the grid -- 78 jobs, estimated ~1.9 days at 8 in flight before overhead
-python3 sim/run_corners.py reference-input-closed-loop \
-    --backend batch --batch-apply -j 8 --timeout 43200 --batch-wait-for-capacity 600 \
-    --artifact-store
+#    the same without --batch-apply only collects, and names every gap
 ```
 
-The pilot is two submissions because the issue's six points are three drives
-at one corner and three at another; the harness thins an axis per
-invocation. Neither pilot run writes evidence (`--no-write`): the pilot is the
-gate, the grid is the record.
+A ledger job is accepted only if its command, deck, DUT, fragment, init file and PDK
+revision match this tree's ([how](../harness/README.md#the-pvt-grid)). Editing the deck,
+the DUT or the manifest's parameters therefore retires the earlier jobs.
 
-Before grading the grid, report `late_settled` and `ferr_late_range_ppm`
-from the pilot console for each `wideal` control. The range is the maximum
+Report `late_settled` and `ferr_late_range_ppm` for each `wideal` control.
+No control has settled so far, so no settled scatter is established. The range is the maximum
 minus minimum signed CLK frequency error over the final 20 REF cycles.
 An unsettled control cannot establish settled scatter. A missing pair or
 invalid divider count leaves both the late mean error and range unavailable.

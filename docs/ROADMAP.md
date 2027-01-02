@@ -102,12 +102,12 @@ This page says what comes next and why. It does not restate status: the machine 
    pilot and 15 of those points were reused. The ruling calls for the pilot first on future
    runs. DR-045 Decision 7 explains the startup behavior at the two missing points (#1260).
    #499 owns the closed-loop lock and phase decision under legal reference drives.
-   `sim/reference-input-closed-loop` (DR-046, proposed) declares the 78-point cold-start
-   grid and its 1.5 µs fleet smoke passed 6 of 6 points from a clean tree (the first attempt
-   lost one launch to fleet capacity and is superseded). Repeat the smoke on the
-   current deck before the six-point pilot. DR-046 extrapolates 4.50–4.59 h per
-   101 µs point from historical supply-sensitivity runs. Use the pilot to measure
-   current fleet runtime before scheduling the grid.
+   `sim/reference-input-closed-loop` (DR-046 Amendment A1, proposed) has measured 35 of its
+   78 cold-start points. **None locks within 100 µs, including the ideal-drive control at
+   all 13 corners**, so no settled phase shift can be read and the miss is not
+   attributable to the waveform. Still owed: 5 `wedge`, 12 `wlevel`, 13 `wd30`, 13 `wd70`, then the three
+   open-loop checks. Whether to address cold-start acquisition at 25 MHz / N = 4 is a
+   separate scope decision.
 4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
