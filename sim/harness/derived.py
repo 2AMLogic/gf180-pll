@@ -99,6 +99,10 @@ class DerivedTable:
     verdict: str | None = None
 
     def __post_init__(self):
+        # A one-entry tuple missing its comma is a string, and would render as
+        # one note per character.
+        if isinstance(self.notes, str):
+            raise DerivedError(f"{self.name}: notes must be a sequence of strings")
         if self.verdict not in (None, "pass", "fail", "incomplete"):
             raise DerivedError(f"{self.name}: invalid campaign verdict {self.verdict!r}")
 

@@ -33,7 +33,8 @@ SIM_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_DIR))
 
 from harness import cli, corners, raw_measures, report, runner, testbench  # noqa: E402
-from harness.derived import PointView, RawFile, RunView, derive_point_measures, load_module  # noqa: E402
+from harness.derived import (  # noqa: E402
+    DerivedError, DerivedTable, PointView, RawFile, RunView, derive_point_measures, load_module)
 from harness.pdk import Pdk  # noqa: E402
 
 CAMPAIGN = SIM_DIR / "reference-input-closed-loop"
@@ -894,6 +895,15 @@ class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
         rows = self.table("phase_windows", point)
         self.assertEqual(len(rows), 42)
         self.assertTrue(all(row["ferr_ppm"] == "" for row in rows))
+
+    def test_every_table_note_is_a_whole_sentence(self):
+        """A bare string here rendered as one record line per character."""
+        for table in DERIVE.derive_tables(RunView("x", (), ())):
+            with self.subTest(table=table.name):
+                self.assertIsInstance(table.notes, tuple)
+                self.assertTrue(all(len(note) > 20 for note in table.notes))
+        with self.assertRaisesRegex(DerivedError, "sequence of strings"):
+            DerivedTable(name="t", columns=("a",), notes=("one note"))
 
     def test_each_window_only_reports_its_own_twenty_intervals(self):
         # The large frequency excursion at 249 -> 250 precedes the lock window.
