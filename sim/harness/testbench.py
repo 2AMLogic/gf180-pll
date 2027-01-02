@@ -91,6 +91,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import posixpath
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -667,6 +669,16 @@ class Testbench:
     def composed_sha256(self) -> str:
         return hashlib.sha256(self.compose_netlist().encode()).hexdigest()
 
+    def _deck_path(self, netlist: Path) -> str:
+        """Where a deck is, from the repository root.
+
+        A manifest may reference a sibling's deck (``../testbench/x.sp``), so
+        the manifest's own directory plus the file name is not a path to it.
+        """
+        here = f"sim/{self.experiment}/{self.directory.name}"
+        relative = Path(os.path.relpath(netlist, self.directory)).as_posix()
+        return posixpath.normpath(f"{here}/{relative}")
+
     def provenance(self) -> dict:
         record = {
             "name": self.name,
@@ -675,6 +687,7 @@ class Testbench:
             "experiment": self.experiment,
             "directory": self.directory.name,
             "netlist": self.netlist.name,
+            "netlist_path": self._deck_path(self.netlist),
             "netlist_sha256": self.netlist_sha256,
             "manifest_sha256": self.manifest_sha256,
             "nominal_supply_v": self.nominal_supply_v,
@@ -689,6 +702,7 @@ class Testbench:
                     "name": p.name,
                     "description": p.description,
                     "netlist": p.netlist.name,
+                    "netlist_path": self._deck_path(p.netlist),
                     "netlist_sha256": p.netlist_sha256,
                     "measures": p.measure_names,
                 }

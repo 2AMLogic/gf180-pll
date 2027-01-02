@@ -457,7 +457,7 @@ def parse_axis_filters(entries: list[str]) -> dict[str, list[str]]:
     }
 
 
-def build_derived_tables(tb, results, join_args: list[str]) -> list:
+def build_derived_tables(tb, results, join_args: list[str], planned=()) -> list:
     """Run the campaign's ``derive_tables()``, if the manifest declares any.
 
     Join inputs come from the manifest's ``derived.joins`` map, overridden per
@@ -515,6 +515,7 @@ def build_derived_tables(tb, results, join_args: list[str]) -> list:
         points=tuple(points),
         joins=joins,
         failed_points=tuple(failed_points),
+        planned_ids=tuple(point.corner_id for point in planned),
     )
     return derived_mod.derive_run_tables(spec, view)
 
@@ -1096,7 +1097,7 @@ def _run_reserved(
     # is what its record actually claims. Run before the record is built so a
     # broken reduction fails the run rather than minting a record without it.
     try:
-        derived_tables = build_derived_tables(tb, results, args.join)
+        derived_tables = build_derived_tables(tb, results, args.join, points)
     except (derived_mod.DerivedError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_SIM_ERROR

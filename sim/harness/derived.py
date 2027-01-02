@@ -305,6 +305,10 @@ class RunView:
     #: Planned points that failed, for reductions that grade coverage.
     #: Scalars may be present when only a required measurement was missing.
     failed_points: tuple[PointView, ...] = ()
+    #: The corner id of every point this invocation planned, run or not, so a
+    #: reduction that grades coverage can tell an intentional subset from a
+    #: point that was lost. Empty when the caller did not say.
+    planned_ids: tuple[str, ...] = ()
 
     def join(self, alias: str) -> JoinTable:
         if alias not in self.joins:

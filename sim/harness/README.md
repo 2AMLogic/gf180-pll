@@ -1184,6 +1184,8 @@ def derive_tables(run):
   criterion holds, `fail` for a measured violation, and `incomplete` when the
   required data are missing. A failure makes the record FAIL and an incomplete
   comparison makes it ERROR. The runner returns the corresponding exit code.
+  `run.planned_ids` lists the corner id of every point the invocation planned,
+  so a coverage verdict can tell an intentional subset from a lost point.
 - Returning an **undeclared** name, or failing to return a **declared** table,
   is an error — a record that silently omits a declared derived quantity is
   weaker than the record it replaces, and a name the record has no column for
