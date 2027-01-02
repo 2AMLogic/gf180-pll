@@ -16,7 +16,8 @@
     "WHY 101 us. The last eligible window must START before 100 us and spans 20 cycles = 0.8 us, so the transient runs to 101 us: every window that could start before 100 us is fully inside the trace.",
     "DN GUARD. sim/README.md's closed-loop internal-timestep bound: .tran's 4th argument is the 100 ps ceiling (SIMENV_CLOSED_LOOP_TMAX). The standing guard is the mean PFD DN level over the last 10 % of the run against 3e-4 * VDD of the point: above -- detector resolved, the row's verdict means what it says; below on a lock PASS -- the apparent pass is REJECTED (FAIL); below on a row that did not lock -- SUSPECT, the failure to acquire cannot be attributed to the design or the window; not measured -- a measurement error. derive.py also reads the internal timestep out of the trace the deck actually wrote (dt_int_max, dt_int_mean) so a run above the ceiling is visible as such.",
     "STIMULUS CHECKS. slew_ref (10-90 % over the APPLIED swing), thigh_ref / period (mid-rail duty) and vhi_meas / vlo_meas measure the waveform the DUT saw, not the one the manifest asked for. slew_ref_fall is the same measure on the falling edge. stim_ok requires BOTH the Reference input contract (both edges <= 5 ns, duty 30-70 %, V_IH >= 0.8*VDD, V_IL <= 0.2*VDD) and the selected drive's own edges, duty and levels, so neither an illegal waveform nor a legal one under the wrong label passes. The drives sit on the contract's limits by design, so the only allowance is the rounding of a six-digit .measure value and the simulator's breakpoint resolution: 0.1 ps and 10 uV. A point that fails is an infrastructure failure, and the record-level check requires stim_ok on every point.",
-    "COST, STATED BEFORE THE RUN. 101 us of closed-loop transient at the 100 ps ceiling is ~1.0-1.5 M internal timesteps on a DUT that has measured 225 s/us on the fleet (sim/supply-sensitivity/testbench-dyn's 40 us holds took 8893-9070 s): 225 s/us x 101 us = 6.3 h per point, --timeout 43200, and 78 points at the layer's 8-instance ceiling is ten rounds of that, ~2.6 days of wall clock. Plan first (--backend batch without --batch-apply), run the six-point pilot, and only then the grid.",
+    "POINT VERDICTS. The Markdown and raw_measures.csv point checks require verdict_code >= 4. Only a timely lock with a valid divider, resolved DN guard, correct stimulus and valid trace passes. lock_by_point reports the specific disposition. Each trace row must contain REF, FB and CLK on the same time axis, and the final sample must match tstop to printed precision.",
+    "COST ESTIMATE (DR-046). Two 55.5 us transients at the 100 ps ceiling in sim/supply-sensitivity record 20260901-155456-46b92f8 took 8893.2 and 9070.19 s of analysis time on Darwin arm64, ngspice-46 and open_pdks c6d73a3. These historical rates of 160-163 s/us extrapolate to 4.50-4.59 h per 101 us point, about 1.9 days for 78 jobs in ten rounds at eight instances before overhead. Plan first (--backend batch without --batch-apply), repeat the smoke and measure the current fleet rate in the six-point pilot before budgeting the grid.",
     "LIMITATIONS. (1) MOS-only: res_typical / moscap_typical / mimcap_typical at every point. (2) Nominal skew: no device mismatch. (3) One operating point of the ratified space; the Reference input row's duty, level and edge limits are evaluated at 25 MHz only. (4) Schematic level, no layout parasitics, no supply or substrate coupling of REF into the VCO rail. (5) The settled phase is where the loop parks under the ideal 4x-unit-leg bias sources every closed-loop campaign here uses, not under a real bias block."
   ],
   "dut": [
@@ -159,6 +160,9 @@
     },
     "trace_valid": {
       "min": 1
+    },
+    "verdict_code": {
+      "min": 4
     }
   },
   "derived": {
@@ -328,7 +332,7 @@
   },
   "grid": [
     {
-      "description": "fs at -40 C on the low and nominal supplies, where band 5 reaches 100 MHz over 0.9-2.7 V. fs is the bundle with all seven negative open-loop REF-to-UP delays (every one on wworst), so all nine of its (temperature, supply) cells run; -40 C / 2.97 V is also the shift's negative extreme (-0.5198 ns): 18 points",
+      "description": "fs at -40 C on the low and nominal supplies, where band 5 reaches 100 MHz over 0.9-2.7 V. All seven negative open-loop REF-to-UP delays occur on fs with wworst, so all nine fs (temperature, supply) cells run across three grid blocks. This block covers 2 supplies x 6 drives = 12 points, including the negative shift extreme at -40 C / 2.97 V (-0.5198 ns).",
       "corners": ["fs"],
       "temperatures_c": [-40],
       "supplies": ["low", "nom"],

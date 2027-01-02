@@ -28,7 +28,7 @@ loop**, with `Vctrl` clamped and `FB` driven independently. This campaign
 | `testbench/derive.py` | the reduction: pairing, per-cycle frequency, the first 20-cycle qualifying window, the 100 µs bound, the DN guard, the three tables |
 | `testbench-smoke/` | the 1.5 µs **smoke**: the same deck at one corner, for the fleet path and the cost |
 | `corners/`, `records/`, `netlist-snapshots/` | append-only evidence, as everywhere under `sim/` |
-| `sim/tests/test_reference_input_closed_loop.py` | 88 regression tests off any simulator: 19 vs 20 cycles, interrupted windows, equality at each inclusive limit, a start exactly at 100 µs, wrapping, FB at twice REF, a wrong divider ratio, CLK moving under a steady FB, a loop that locks and then leaves, displaced REF edges and other invalid traces, illegal and mislabelled drives, coverage |
+| `sim/tests/test_reference_input_closed_loop.py` | Simulator-free regression tests cover the lock window and limits, wrapping, FB at twice REF, divider errors, CLK movement, loss of lock, invalid traces, illegal and mislabelled drives, grid coverage and the rendered CSV and Markdown verdicts. |
 
 ## How the criterion is read
 
@@ -71,15 +71,20 @@ the two PFD inputs and `CLK` at every internal timestep. `derive.py`:
 | 1 | `REJECTED` | an apparent lock with the detector below the floor |
 | 0 | `ERROR` | invalid trace, a stimulus that breaks the contract or is not the point's drive, missing guard data, or an apparent lock without `div_ok` = 1 |
 
-A trace is **invalid** (never a number) when it does not start at 0 or end at
-`tstop`, has a non-numeric or short row, a non-finite value, non-monotone
-time, an internal step above the ceiling (the only slack is the rounding of
-the two printed timestamps; the zero origin is exact and has none), or a REF
-edge that is missing or not at `tmid + k·T` to the last printed digit of the
-trace's timestamps — first and last included, since the source is ideal. The
-`trace_reason` column of `lock_by_point` says which. A trace that cannot host a full window starting before
-100 µs carries **no** lock verdict in either direction — which is what makes
-the smoke a smoke.
+The full manifest requires `stim_ok` = 1, `trace_valid` = 1 and
+`verdict_code` ≥ 4 for a point to pass in both Markdown and `raw_measures.csv`.
+For a failed check, read `lock_by_point` for the specific disposition above.
+The 1.5 µs smoke checks only `stim_ok` and `trace_valid`. It cannot cover
+the full acquisition interval and carries **no** lock verdict.
+
+Each trace row must contain exactly three finite (time, voltage) pairs.
+REF, FB and CLK must share one timestamp on every row. Time must increase
+from exactly zero to `tstop` within half the last printed digit of the final
+timestamp. The 100 ps step ceiling allows only rounding of the two printed
+timestamps. Every ideal REF edge at `tmid + k·T` must be present to the last
+printed digit. A crossing exactly at `tstop` can fall on either side of the
+threshold after rounding, but the final sample is always required.
+`lock_by_point.trace_reason` explains any rejection.
 
 ## Status
 
@@ -101,16 +106,21 @@ the smoke a smoke.
   capacity for any of its six launches. One local debug point (`wworst`,
   `--no-write`, 2027-01-02) has written and reduced the current trace; it is
   not evidence.
-- **Pilot and grid: owed.** Not yet run; neither fits a builder step.
+- **Pilot and grid remain outstanding.** The estimate below exceeds a
+  three-hour builder step.
 
 ## Running it — in this order
 
-The cost is stated first because it decides everything else. A locked loop at
-the 100 ps ceiling has measured **~225 s/µs** on the fleet
-(`sim/supply-sensitivity/testbench-dyn`'s 40 µs holds: 8893–9070 s), and the
-cold start is cheaper only while the VCO is slow. 225 s/µs × 101 µs is
-**~6.3 h per point** (`--timeout 43200`), and at the layer's 8-instance ceiling
-the 78-point grid is ten rounds of that, **~2.6 days of wall clock**. Run from the repository root.
+For planning, [DR-046](../../spec/decision-records/DR-046-closed-loop-reference-drive-campaign-declared-smoke-passes-grid-owed.md#context)
+uses two historical `supply-sensitivity` transients on Darwin arm64,
+ngspice-46 and open_pdks `c6d73a3`. Each ran for 55.5 µs at the 100 ps ceiling.
+Analysis times of 8893.2 and 9070.19 s give 160–163 s/µs, or **4.50–4.59 h
+per 101 µs point** by linear extrapolation. Ten rounds at eight instances
+would take **about 1.9 days** before queueing and transfer overhead. The
+12-hour `--timeout 43200` is a per-job limit. Measure the actual fleet rate
+in the pilot before budgeting the grid.
+
+Run from the repository root.
 
 ```sh
 # 0. the arithmetic, off any simulator
@@ -126,8 +136,8 @@ python3 sim/run_corners.py reference-input-closed-loop/testbench-smoke \
     --backend batch --batch-apply -j 6 --timeout 1800 --batch-wait-for-capacity 600 \
     --subset-reason "the #499 pilot precondition at one corner; not a lock result"
 
-# 3. the six-point pilot (~6.3 h wall with the two submissions side by side,
-#    twice that in sequence; needs a step budget that spans it)
+# 3. the six-point pilot (estimated 4.50-4.59 h with both submissions in
+#    parallel, twice that in sequence, before overhead)
 python3 sim/run_corners.py reference-input-closed-loop \
     --backend batch --batch-apply -j 6 --timeout 43200 --batch-wait-for-capacity 600 \
     --corners ff --temps -40 --supply 3.63 --supply-tol 0 --axis op=b6ldt11 \
@@ -141,7 +151,7 @@ python3 sim/run_corners.py reference-input-closed-loop \
 #    ref_drive_trace.csv size per point. A measured electrical miss is a
 #    valid result; an infrastructure or measurement failure is a stop.
 
-# 4. the grid -- 78 jobs, ~2.6 days at 8 in flight
+# 4. the grid -- 78 jobs, estimated ~1.9 days at 8 in flight before overhead
 python3 sim/run_corners.py reference-input-closed-loop \
     --backend batch --batch-apply -j 8 --timeout 43200 --batch-wait-for-capacity 600
 ```

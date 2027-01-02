@@ -368,7 +368,7 @@ REARGUED = {
     # time against row 9's criterion, the settled FB and CLK timing per drive
     # and the 65 drive/control shifts: no jitter number and no spur number,
     # so the ideal-reference premise the jitter and spur rows rest on is
-    # untouched. DR-046 re-argues it in those words and owns the campaign.
+    # untouched. DR-046 records the conclusion and cites DR-019 Amendment A5.
     "reference-input-closed-loop": (
         "spec/decision-records/"
         "DR-046-closed-loop-reference-drive-campaign-declared-smoke-passes-grid-owed.md"

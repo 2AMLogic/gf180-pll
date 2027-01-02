@@ -27,17 +27,22 @@ clamps the cold start at 0.9 V, drives `REF` ideally, and scores against the
 `LOCK` flag rather than row 9's criterion. `sim/supply-sensitivity`'s `rlk`
 profile reads the Lock criterion off a per-cycle phase trace, but from a warm
 start after a supply step, at 12.5 MHz / N = 8, and with the ideal reference.
-The ideal-reference premise every jitter and spur record rests on is exactly
-what the six drives violate.
+Varying the REF waveform requires revisiting the ideal-reference premise.
+As [DR-019 Amendment A5](DR-019-reference-input-contract-owner-and-source-quality-exclusion.md#amendment-a5--the-closed-loop-deck-that-answers-this-records-own-open-question-fired-rule-5-and-it-is-re-argued-the-same-way-issue-499-dr-046)
+explains, this campaign measures deterministic lock time and settled timing
+offsets. It reports neither jitter nor spur, so the source-quality exclusion
+and the ideal-reference premise of both budgets remain unchanged.
 
-Two practical facts forced the shape of the decision. First, the cost: a
-locked loop at the mandatory 100 ps internal-timestep ceiling has measured
-~225 s/µs on the batch fleet (`sim/supply-sensitivity/testbench-dyn`'s 40 µs
-holds took 8893–9070 s), and row 9's bound needs a 101 µs window, so each
-point is hours and the 78-point grid is days of wall clock at the layer's
-8-instance ceiling. A builder step of three hours cannot host the pilot, let
-alone the grid. Second, a prior builder pass at this issue (#499, sweep
-`step-builder-499-1798825133`) was killed at 2097 s with exit 137 and no PR.
+The 101 µs fleet runtime is unmeasured. For planning, the
+[supply-sensitivity record](../../sim/supply-sensitivity/records/20260901-155456-46b92f8.md)
+used Darwin arm64, ngspice-46 and open_pdks `c6d73a3`. Its
+[`ff` log](../../sim/supply-sensitivity/corners/20260901-155456-46b92f8/dynx_ff_125c_3.30v.log)
+and [`ss` log](../../sim/supply-sensitivity/corners/20260901-155456-46b92f8/dynx_ss_-40c_3.30v.log)
+report 8893.2 s and 9070.19 s of analysis time respectively. Both transients
+ran to `tstop` = 55.5 µs with a 100 ps ceiling. The 40.08 µs value marks
+probe `p8`. Dividing by 55.5 µs gives **160–163 s/µs**. The two decks used
+12.5 MHz REF and N = 8, so their rates provide only a rough estimate for this
+cold start on the current fleet.
 
 ## Decision
 
@@ -106,12 +111,13 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    - **Guard**: the DN-branch floor 3e-4 × VDD (`sim/README.md`) is applied on
      top: an apparent lock below the floor is `REJECTED`, an apparent failure
      to acquire below it is `SUSPECT`, a missing guard value is `ERROR`. A
-     trace is invalid — never a number — if it does not span the run, has a
-     non-numeric or short row, a non-finite value, non-monotone time, an
-     internal step above the ceiling (allowing only the rounding of the two
-     printed timestamps; the zero origin is exact), or an ideal REF edge
-     missing from `tmid + k·T`, or displaced off it by more than the last
-     printed digit of the trace's timestamps, anywhere in the run. A
+     trace must start at zero and end at `tstop` within half the last printed
+     digit. Each row must contain three finite (time, voltage) pairs with
+     identical REF, FB and CLK timestamps. Time must increase strictly,
+     with no step above the ceiling after accounting for the rounding of
+     its two timestamps. Every ideal REF edge must occur at `tmid + k·T`
+     to the last printed digit. A crossing due exactly at `tstop` may fall
+     either side of the threshold after rounding. A
      trace too short to host a full window starting before 100 µs carries no
      lock verdict in either direction.
    - **Stimulus**: a point is an `ERROR` unless the measured REF meets the
@@ -120,6 +126,10 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
      with. The six drives sit on those limits, so the only allowance is the
      rounding of a six-digit `.measure` value and the simulator's breakpoint
      resolution: 0.1 ps and 10 µV.
+   - **Point reporting**. The 101 µs manifest requires `verdict_code` ≥ 4
+     for a PASS in both the Markdown point row and `raw_measures.csv`.
+     `lock_by_point` distinguishes a measured miss from a rejected,
+     suspect or invalid result. The smoke checks only stimulus and trace.
 
 4. **The 65 drive/control comparisons are always 65 rows**, enumerated from
    the manifest's own grid so an absent point is listed, never dropped:
@@ -162,15 +172,17 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
    predates Decision 3's CLK timing, divider and contract checks and the
    `v(clk)` trace column they need, so **the
    smoke is owed again, on the current manifest, before the pilot**; a re-run
-   on 2027-01-01 found no fleet capacity. The grid and
-   the six-point pilot are **owed**, and the pilot requires a step budget that
-   spans its ~6.3 h. One observation from the smoke, not a result: at 1.5 µs
-   every drive sits at `Vctrl` ≈ 0.116 V with `UP` asserted 92 % of the time
-   while `FB` leads `REF` by 8.6 → 14.1 ns, i.e. the loop is slewing *up*
-   with the feedback already ahead of the reference — the low-`Vctrl`
-   acquisition regime below the 0.9 V window edge, where DR-025 located the
-   pump's residual charge. The 101 µs run is what shows how acquisition
-   proceeds from there.
+   on 2027-01-01 found no fleet capacity. The six-point pilot and grid are
+   **owed**. Use the pilot's measured runtimes to budget the grid.
+
+   At 1.5 µs every drive ends near `Vctrl` = 0.116 V. Mean `UP` voltage
+   (`up_lvl`) over the last 10 % of the smoke is about 3.03 V. Assuming
+   rail-to-rail switching with negligible transition time, 3.03 V / 3.30 V
+   implies roughly 92 % high time. The smoke did not measure duty from
+   threshold crossings. The two late probes put `FB` ahead of `REF` by about
+   8.6 and 14.1 ns. `Vctrl` is still below the 0.9 V control-window edge, where
+   DR-025 located the pump's residual charge. The 101 µs run will show how
+   acquisition proceeds from there.
 
 ## Alternatives considered
 
@@ -194,18 +206,20 @@ alone the grid. Second, a prior builder pass at this issue (#499, sweep
 - The Reference input row and the Lock time row gain a campaign that can
   discharge their closed-loop obligation; until the grid runs, both stay
   exactly as DR-045 left them. Nothing in this record moves a measured number.
-- The cost finding is itself a result: #499's "budget 78 jobs" is right in
-  jobs and ~2.6 days in wall clock (225 s/µs × 101 µs = 6.3 h per point, ten
-  rounds at 8 instances). A builder step cannot run the pilot; the
-  pilot and grid need a dispatch whose budget spans hours, and the smoke is
-  the gate that makes that spend safe.
-- `sim/tests/test_reference_input_closed_loop.py` (88 tests) pins the
+- Linear extrapolation of the historical analysis times gives
+  **4.50–4.59 h per point** (8893.2–9070.19 s × 101 / 55.5). At that rate
+  even a fully parallel pilot would exceed a three-hour builder step. The
+  78-point grid would take about **1.9 days** at eight instances (ten rounds),
+  before queueing and transfer overhead. The pilot must establish the actual
+  rate on the current fleet.
+- `sim/tests/test_reference_input_closed_loop.py` pins the
   arithmetic off any simulator, including the cases the issue names: 19 vs 20
   cycles, interrupted windows, equality at each inclusive limit, a start
   exactly at 100 µs, wrapping, invalid traces, and the 78 / 13 / 65 counts —
   and FB at twice REF, a wrong divider ratio, CLK moving under a steady FB,
-  displaced REF edges, illegal and mislabelled drives, and a loop that locks
-  and then leaves.
+  displaced REF edges, inconsistent time columns, a missing final sample,
+  illegal and mislabelled drives, and a loop that locks and then leaves.
+  It also checks the rendered CSV and Markdown point verdicts.
 - The three open-loop checks DR-045 retained under #499 (near-pair charge
   convergence, REF-voltage perturbation, the unfloored duty recheck) are not
   touched and remain owed.

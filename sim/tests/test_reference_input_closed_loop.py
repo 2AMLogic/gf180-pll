@@ -17,6 +17,7 @@ No PDK, no ngspice.
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import sys
@@ -27,8 +28,9 @@ from pathlib import Path
 SIM_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_DIR))
 
-from harness import cli, testbench  # noqa: E402
-from harness.derived import PointView, RawFile, RunView, load_module  # noqa: E402
+from harness import cli, raw_measures, report, runner, testbench  # noqa: E402
+from harness.derived import PointView, RawFile, RunView, derive_point_measures, load_module  # noqa: E402
+from harness.pdk import Pdk  # noqa: E402
 
 CAMPAIGN = SIM_DIR / "reference-input-closed-loop"
 DERIVE = load_module(CAMPAIGN / "testbench" / "derive.py")
@@ -429,9 +431,25 @@ class TestTraceValidity(unittest.TestCase):
     def test_a_step_above_the_ceiling_is_invalid(self):
         self.assertIsNone(self.parse(tstop=1e-6, dt=150e-12)[0])
 
-    def rows(self, times):
+    def rows(self, times, *, tstop=None):
         self.path.write_text("".join(f"{t} 0 {t} 0 {t} 0\n" for t in times))
-        return DERIVE.parse_trace(self.path, tstop=float(times[-1]), tmax=100e-12)[-1]["reason"]
+        if tstop is None:
+            tstop = float(times[-1])
+        return DERIVE.parse_trace(self.path, tstop=tstop, tmax=100e-12)[-1]["reason"]
+
+    def test_endpoint_allows_only_rounding_of_the_last_timestamp(self):
+        times = ["0.0000000000e+00", "8.0000000000e-11", "1.5000000000e-10"]
+        # The last printed digit is 1e-20 s. Only half of it can be rounding.
+        for sign in (-1, 1):
+            self.assertIsNone(self.rows(times, tstop=1.5e-10 + sign * 4e-21))
+            self.assertIn("tstop", self.rows(times, tstop=1.5e-10 + sign * 6e-21))
+            self.assertIn("tstop", self.rows(times, tstop=1.5e-10 + sign * 51e-12))
+
+    def test_the_trace_has_exactly_three_time_value_pairs(self):
+        for width in (4, 7, 8):
+            self.path.write_text(" ".join(["0"] * width) + "\n")
+            stats = DERIVE.parse_trace(self.path, tstop=0, tmax=100e-12)[-1]
+            self.assertIn("columns", stats["reason"])
 
     def test_a_step_four_percent_over_the_ceiling_is_invalid(self):
         reason = self.rows(["0.0000000000e+00", "1.0000000000e-10", "2.0400000000e-10"])
@@ -719,6 +737,87 @@ class TestFullWindowEndToEnd(SyntheticPoint, unittest.TestCase):
         self.assertEqual(rows["wideal"]["trace_reason"], "")
         self.assertEqual(rows["wedge"]["trace_reason"], "line 2 is not numeric")
         self.assertEqual(rows["wd30"]["trace_reason"], "no trace file")
+
+    def assert_invalid_trace(self, point, reason):
+        point.measurements.update(DERIVE.derive_point(point))
+        self.assertEqual(point.measurements["trace_valid"], 0.0)
+        self.assertEqual(point.measurements["verdict_code"], 0.0)
+        self.assertNotIn("lock_pass", point.measurements)
+        self.assertNotIn("phi_late_ns", point.measurements)
+        row, = self.table("lock_by_point", point)
+        self.assertEqual(row["verdict"], "ERROR")
+        self.assertIn(reason, row["trace_reason"])
+
+    def test_a_single_misaligned_fb_or_clk_timestamp_invalidates_the_trace(self):
+        for column in (2, 4):
+            with self.subTest(column=column):
+                point = self._point(phi=0.0)
+                path = point.raw(DERIVE.TRACE).path
+                rows = path.read_text().splitlines()
+                fields = rows[200].split()
+                fields[column] = "2.2000000000e-08"  # REF is at 20 ns
+                rows[200] = " ".join(fields)
+                path.write_text("\n".join(rows) + "\n")
+                self.assert_invalid_trace(point, "line 201 REF, FB and CLK timestamps differ")
+
+    def test_missing_only_the_final_smoke_sample_is_invalid(self):
+        # A REF crossing right at tstop is optional. Its time sample is required.
+        point = self._point(tstop=1.5e-6, params={"tstop": "1.5u"}, drop_last=1)
+        self.assert_invalid_trace(point, "trace ends at")
+
+
+class TestRecordedVerdicts(SyntheticPoint, unittest.TestCase):
+    def render(self, tb, view):
+        """Run a one-point subset through both record writers."""
+        point = next(p for p in tb.declared_grid() if p.corner_id == view.corner_id)
+        measures = {**view.measurements, **derive_point_measures(tb.derived, view)}
+        result = runner.PointResult(point=point, status="ok", measurements=measures,
+                                    raw_files=view.raw_files)
+        tables = cli.build_derived_tables(tb, [result], [], [point])
+        root = view.raw(DERIVE.TRACE).path.parent
+        record = report.build_record(
+            tb=tb, pdk=Pdk(root, "gf180mcuD", "test"), points=[point], results=[result],
+            ngspice="synthetic", repo_root=SIM_DIR, git={"commit": "fixture", "dirty": False},
+            record_id="fixture", started_utc="2027-01-01T00:00:00+00:00", wall_seconds=0,
+            derived_tables=tables,
+        )
+        markdown = report.render_record(record, tb.experiment)
+        row, = (line for line in markdown.splitlines() if line.startswith(f"  | `{point.corner_id}` |"))
+        with raw_measures.write_raw_measures_csv(tb, [result], root).open(newline="") as handle:
+            raw, = csv.DictReader(handle)
+        self.assertEqual(row.split("|")[-2].strip(), raw["verdict"])
+        return raw, record["status"], tables
+
+    def test_only_a_resolved_lock_passes_the_full_manifest_point_checks(self):
+        tb = testbench.load(CAMPAIGN / "testbench")
+        tb.params["tmax"] = "1n"  # same synthetic grid as TestFullWindowEndToEnd
+        for phi, dn, ratio, word, overall in (
+            (2e-9, 0.04, 4, "FAIL", "fail"),
+            (2e-9, 0.0001, 4, "SUSPECT", "error"),
+            (0.0, 0.0001, 4, "REJECTED", "fail"),
+            (0.0, 0.04, 5, "ERROR", "error"),
+            (0.0, 0.04, 4, "PASS", "pass"),
+        ):
+            with self.subTest(word=word):
+                view = self._point(tstop=101e-6, dt=1e-9, edge=2e-9, params=tb.params,
+                                   phi=phi, clk_div=ratio)
+                view.measurements["dn_lvl"] = dn
+                raw, status, tables = self.render(tb, view)
+                locks = tables[0]
+                self.assertEqual(locks.rows[0][locks.columns.index("verdict")], word)
+                self.assertEqual(status, overall)
+                if word == "PASS":
+                    self.assertEqual(raw["verdict"], "PASS")
+                else:
+                    self.assertIn("FAIL — verdict_code", raw["verdict"])
+
+    def test_smoke_passes_on_stimulus_and_trace_alone(self):
+        tb = testbench.load(CAMPAIGN / "testbench-smoke")
+        view = self._point(tstop=1.5e-6, params=tb.params)
+        raw, status, tables = self.render(tb, view)
+        self.assertEqual(set(tb.checks), {"stim_ok", "trace_valid"})
+        self.assertEqual((raw["verdict_code"], raw["verdict"], status), ("0.0", "PASS", "pass"))
+        self.assertFalse(tables)
 
 
 def split_id(pid):

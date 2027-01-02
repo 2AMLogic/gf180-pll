@@ -7,8 +7,8 @@ function, so the regression tests can hand them a synthetic trace:
 
 ``parse_trace``      one pass over ``wrdata``'s (t, ref, t, fb, t, clk) rows.
                      Rejects, as an INVALID TRACE rather than a number: a
-                     non-numeric or short row, a non-finite value, non-monotone
-                     time, a trace that does not span 0 .. ``tstop``, or an
+                     malformed row, a non-finite value, mismatched timestamps,
+                     non-monotone time, a trace that does not span 0 .. ``tstop``, or an
                      internal step above the 100 ps ceiling (sim/README.md).
                      The only slack on the ceiling is the rounding of the two
                      printed timestamps.
@@ -158,7 +158,6 @@ def parse_trace(path: Path, *, tstop: float, tmax: float, tstart: float = 0.0):
              "reason": None}
     prev_t = prev_token = None
     over = None  # the first step above the ceiling: (line, step)
-    width = None
     with path.open() as handle:
         for lineno, line in enumerate(handle, start=1):
             parts = line.split()
@@ -170,18 +169,19 @@ def parse_trace(path: Path, *, tstop: float, tmax: float, tstart: float = 0.0):
                 return reject(f"line {lineno} is not numeric")
             if not all(map(isfinite, values)):
                 return reject(f"line {lineno} is not finite")
-            if width is None:
-                width = len(values)
-            if len(values) != width or width < 6:
-                return reject(f"line {lineno} has {len(values)} columns")
-            t, ref, fb, clk = values[0], values[1], values[3], values[5]
+            if len(values) != 6:
+                return reject(f"line {lineno} has {len(values)} columns, expected 6")
+            t, ref, t_fb, fb, t_clk, clk = values
+            # wrdata repeats the same time scale for every vector in this plot.
+            if t_fb != t or t_clk != t:
+                return reject(f"line {lineno} REF, FB and CLK timestamps differ")
             if prev_t is not None:
                 if not t > prev_t:
                     return reject(f"line {lineno} time not increasing")
                 if over is None and t - prev_t > tmax:
                     # Each printed timestamp is off by at most half its last digit.
-                    rounding = 0.5 * (timestamp_ulp(prev_token) + timestamp_ulp(parts[0]))
-                    if t - prev_t > tmax + rounding + 4 * sys.float_info.epsilon * t:
+                    step_slack = 0.5 * (timestamp_ulp(prev_token) + timestamp_ulp(parts[0]))
+                    if t - prev_t > tmax + step_slack + 4 * sys.float_info.epsilon * t:
                         over = (lineno, t - prev_t)
             stats["n_rows"] += 1
             t_out.append(t)
@@ -198,8 +198,9 @@ def parse_trace(path: Path, *, tstop: float, tmax: float, tstart: float = 0.0):
     stats["dt_int_mean"] = (t_out[-1] - t_out[0]) / (len(t_out) - 1) if len(t_out) > 1 else 0.0
     if t_out[0] != tstart:
         return reject(f"trace starts at {t_out[0]:.3g} s, not {tstart:.3g} s")
-    if t_out[-1] < tstop - tmax:
-        return reject(f"trace ends at {t_out[-1]:.6g} s before tstop {tstop:.6g} s")
+    # Only the printed endpoint is rounded. Even a partial step can hide a lost row.
+    if abs(t_out[-1] - tstop) > 0.5 * stats["t_digit"] + rounding(tstop):
+        return reject(f"trace ends at {prev_token} s, expected tstop {tstop:.12g} s")
     if over is not None:
         return reject(f"line {over[0]} internal step {over[1]:.4g} s exceeds the {tmax:.3g} s ceiling")
     return t_out, ref_out, fb_out, clk_out, stats

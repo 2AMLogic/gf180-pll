@@ -104,8 +104,10 @@ This page says what comes next and why. It does not restate status: the machine 
    #499 owns the closed-loop lock and phase decision under legal reference drives.
    `sim/reference-input-closed-loop` (DR-046, proposed) declares the 78-point cold-start
    grid and its 1.5 µs fleet smoke passed 6 of 6 points from a clean tree (the first attempt
-   lost one launch to fleet capacity and is superseded). A full point is ~6.3 h at the 100 ps ceiling, so the pilot and the grid need a
-   dispatch budget that spans them; neither has run.
+   lost one launch to fleet capacity and is superseded). Repeat the smoke on the
+   current deck before the six-point pilot. DR-046 extrapolates 4.50–4.59 h per
+   101 µs point from historical supply-sensitivity runs. Use the pilot to measure
+   current fleet runtime before scheduling the grid.
 4. **Stop label adds re-running CI (#1015).** PR #1033 was open and held as of `82990262`.
 
 ## Next
