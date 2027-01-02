@@ -1143,7 +1143,7 @@ def _run_reserved(
             "jobs": jobs,
             "omp": omp_pin,
             **backend.describe(),
-            **({"adopted": backend.adopted} if getattr(backend, "adopted", None) else {}),
+            **({"adopted": backend.adopted} if args.batch_ledger else {}),
         },
         abort_reason=abort_reason,
         env_provenance_lines=env_provenance_lines,
