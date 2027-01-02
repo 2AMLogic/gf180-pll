@@ -421,8 +421,8 @@ python3 sim/run_corners.py <experiment> --backend batch --batch-ledger jobs.json
 A ledger line is a claim and proves nothing. A job is accepted only when its
 `job.json` (apart from the timeout) and every input it was given — deck, DUT,
 fragment, init file — are byte-identical to what this run would upload, it ended
-`done`, and its instance reports the PDK revision resolved here. Otherwise the
-point's message says which check failed. Everything after collection is the
+`done`, and its instance reports the PDK revision resolved here. A job still
+running is waited for. Otherwise the point's message says which check failed. Everything after collection is the
 ordinary path: the same parser, reduction and checks. The record lists each
 collected job with its own run time and instance type.
 

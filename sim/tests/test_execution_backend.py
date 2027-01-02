@@ -907,6 +907,14 @@ class JobLedgerTests(SubmissionTests):
         del self.store.stored[job_id]
         self.assertIn("NoSuchKey", self._refused())
 
+    def test_a_job_that_never_started_is_refused_without_waiting_for_it(self):
+        job_id = self._store_job()
+        self.store.stored[job_id]["status"] = {}
+        backend = self._ledgered()
+        backend._await = lambda *a: self.fail("must not poll a job with no status")
+        got = backend.run_deck(self.deck, self.rundir, 60, None)
+        self.assertIn("never have started", got.detail)
+
     def test_the_newest_usable_entry_wins(self):
         older = self._store_job(log="m_vout = 1\n")
         self._store_job(state="interrupted")

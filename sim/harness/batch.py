@@ -1103,14 +1103,24 @@ class BatchBackend:
     ) -> tuple[DeckRun | None, list[str]]:
         """Collect this deck from a job the ledger names, or say why not.
 
-        A job still running is waited for. One that did not end ``done`` is
-        refused, so the point can be run again; its outputs are not evidence.
+        A job still running is waited for. One that never reported a status, or
+        did not end ``done``, is refused, so the point can be run again.
         """
         refusals: list[str] = []
         for job_id in self.ledger.jobs_for(deck_path.stem):
             plan = self.plan_deck(deck_path, timeout_s)
             plan.job_id, plan.job_uri = job_id, self.config.job_uri(job_id)
             why = self._mismatch(plan, job_id, rundir)
+            if not why:
+                # An instance writes a status as soon as it boots. Without one
+                # the launch never took, and waiting out the full budget for
+                # it would hold the grid for nothing.
+                try:
+                    started = bool(self._status(plan))
+                except StageTimeout:
+                    started = False
+                if not started:
+                    why = "it has no readable status, so it may never have started"
             if not why:
                 run, status = self._await(plan, rundir, timeout_s, time.monotonic())
                 state = str(status.get("state") or "unknown")
