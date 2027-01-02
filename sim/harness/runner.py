@@ -948,6 +948,22 @@ def _run_phase(
     if phase.raw_files:
         rundir = workdir / f"{run_id}.d"
         rundir.mkdir(parents=True, exist_ok=True)
+        # A resumed point runs in the directory its interrupted attempt used.
+        # Only this attempt's files may reach the reduction or the record.
+        try:
+            for spec in phase.raw_files:
+                for stale in (rundir / spec.name, log_dir / f"{run_id}-{spec.name}"):
+                    if stale.exists():
+                        stale.unlink()
+        except OSError as exc:
+            return _PhaseOutcome(
+                run=PhaseRun(
+                    name=phase.name, status="error", deck=deck_path.name,
+                    log=log_path.name,
+                    message=f"an earlier attempt's raw file could not be removed: {exc}",
+                ),
+                raw_missing=[spec.name for spec in phase.raw_files],
+            )
 
     # An empty/absent `omp_env` must leave the child's environment BIT-FOR-BIT
     # ambient -- passing `env=dict(os.environ)` instead of `env=None` is not
@@ -955,6 +971,8 @@ def _run_phase(
     # committed evidence record was taken through. The local backend applies
     # exactly that rule; an off-host backend documents why it ignores the pin.
     backend = backend if backend is not None else LocalBackend()
+    if hasattr(backend, "declare_outputs"):
+        backend.declare_outputs(run_id, [spec.name for spec in phase.raw_files])
 
     try:
         deck_run = backend.run_deck(deck_path, rundir, timeout_s, omp_env or None)

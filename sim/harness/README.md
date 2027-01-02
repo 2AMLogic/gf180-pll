@@ -423,8 +423,13 @@ The batch backend checks the newest entry first. The job specification
 must match byte for byte. The job must end `done`, report the local PDK
 revision and supply a nonblank `ngspice.log`. Each download attempt gets a
 clean directory. Only the accepted job supplies files to the parser and
-reduction. If a check fails, the backend tries older entries. The record
+reduction. If a check fails, the backend tries older entries. A job that lacks
+one of the manifest's `raw_files` is collected only when no listed job has them
+all, and the record then reports the file as missing. The record
 lists each collected job with its own run time and instance type.
+
+Before a point runs, on any backend, the harness deletes the `raw_files` an
+earlier attempt left for it, so a `--resume` cannot grade an old waveform.
 
 A booting job may have no status yet. The backend polls until a terminal
 state or the usual polling deadline. It makes up to three attempts to read
@@ -433,6 +438,16 @@ job qualifies, the point fails with its job ID and the failed stage.
 **Even with `--batch-apply`, the backend submits no replacement in this case.**
 Check that job before resubmitting. Raw transport diagnostics stay in local
 debug logging.
+
+A launch refused for capacity gets a second line for the same job with
+`"outcome": "refused"`. That job never ran, so a later run skips it and may
+launch the point again. A launch that timed out or failed any other way gets no
+such line and stays protected, because it may have submitted.
+
+Runs on one host may share a ledger file. Each launch is reserved in it under a
+lock. If another run has added a job for that point meanwhile, this run
+collects that job instead of launching its own. Copies of a ledger on different
+hosts do not protect each other.
 
 **Relocating the deck.** A composed deck names this host's absolute paths in
 its `.include`/`.lib` cards, which do not exist on a job instance. The batch

@@ -1068,6 +1068,167 @@ class JobLedgerTests(SubmissionTests):
         backend.run_deck(self.deck, self.rundir, 60, None)
         self.assertEqual(seen, [[backend.jobs[0].job_id]])
 
+    def test_an_older_complete_job_wins_over_a_newer_one_without_the_trace(self):
+        older = self._store_job(log="older\n", **{"trace.csv": "0 1\n"})
+        newer = self._store_job(log="newer\n", **{"other.dat": "x"})
+        newest = self._store_job(log="newest\n")
+        for stored, want in ((3, older), (2, newest)):
+            with self.subTest(want=want):
+                if stored == 2:
+                    self.store.stored[older]["status"]["state"] = "failed"
+                    (self.rundir / "trace.csv").unlink()
+                backend = self._ledgered(apply=True)
+                backend.declare_outputs(self.deck.stem, ["trace.csv"])
+                got = backend.run_deck(self.deck, self.rundir, 60, None)
+                self.assertEqual(backend.adopted[self.deck.stem]["job_id"], want)
+                self.assertFalse(got.execution_failed)
+                self.assertEqual((self.rundir / "trace.csv").exists(), want == older)
+                self.assertFalse((self.rundir / "other.dat").exists())
+        self.assertNotIn(newer, backend.adopted[self.deck.stem].values())
+        # The deck ran to completion without the file; running it again is not owed.
+        self.assertEqual(self.store.launched(), [])
+
+    def test_a_capacity_refusal_is_recorded_and_the_point_launches_later(self):
+        full = _CeilingRefusingTransport([], refusals=10**6)
+        backend = self._backend(full)
+        backend.ledger = batch.JobLedger(self.ledger_path)
+        backend.capacity_wait_s = 0
+        backend.poll_interval_s = 1
+        with self.assertRaises(execution.CapacityRefused):
+            backend.run_deck(self.deck, self.rundir, 60, None)
+        refused = backend.jobs[0].job_id
+        self.assertTrue(batch.JobLedger(self.ledger_path).refused(refused))
+
+        self.assertIn("names none", self._refused())  # collect-only: nothing to poll
+        self.store.calls.clear()
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0"}
+        reopened = self._ledgered(apply=True)
+        self.assertEqual(reopened.run_deck(self.deck, self.rundir, 60, None).output, "ran\n")
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertFalse(any(refused in arg for call in self.store.calls for arg in call))
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem),
+            [reopened.jobs[0].job_id],
+        )
+
+    def test_an_ambiguous_launch_is_not_recorded_as_refused(self):
+        for failure in (
+            subprocess.TimeoutExpired(["launch"], 1),
+            subprocess.CompletedProcess([], 1, "", "error: connection reset"),
+        ):
+            with self.subTest(failure=failure):
+                self.ledger_path.unlink(missing_ok=True)
+
+                def transport(argv, **kwargs):
+                    if argv[0] == "aws":
+                        return subprocess.CompletedProcess(argv, 0, "", "")
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+
+                backend = self._backend(transport)
+                backend.ledger = batch.JobLedger(self.ledger_path)
+                try:
+                    backend.run_deck(self.deck, self.rundir, 60, None)
+                except execution.BackendError:
+                    pass
+                self.assertEqual(
+                    batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem),
+                    [backend.jobs[0].job_id],
+                )
+
+    def test_a_second_reader_collects_the_job_the_first_one_launched(self):
+        first, second = self._ledgered(apply=True), self._ledgered(apply=True)
+        self.store.outputs = {batch.LOG_NAME: "ran\n", batch.RC_NAME: "0"}
+        first.run_deck(self.deck, self.rundir, 60, None)
+        self.store.put(first.jobs[0], log="ran\n")
+        got = second.run_deck(self.deck, self.root / "second", 60, None)
+        self.assertEqual(got.output, "ran\n")
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertEqual(second.adopted[self.deck.stem]["job_id"], first.jobs[0].job_id)
+
+    def _race(self, launch):
+        """Two readers reach the upload together; ``launch`` serves the script."""
+        together = threading.Barrier(2, timeout=10)
+        uploads = []
+
+        def transport(argv, **kwargs):
+            if argv[0] != "aws":
+                return launch(argv)
+            if "cp" in argv and not argv[argv.index("cp") + 1].startswith("s3://"):
+                uploads.append(argv)
+                if len(uploads) <= 2:
+                    together.wait()
+            return self.store(argv, **kwargs)
+
+        backends = [self._ledgered(apply=True) for _ in range(2)]
+        results = [None, None]
+
+        def go(i):
+            backends[i]._run = transport
+            backends[i].poll_interval_s = 0.01
+            backends[i].capacity_wait_s = 0
+            try:
+                results[i] = backends[i].run_deck(
+                    self.deck, self.root / f"run{i}", 60, None
+                )
+            except execution.CapacityRefused as exc:
+                results[i] = exc
+
+        threads = [threading.Thread(target=go, args=(i,)) for i in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+            self.assertFalse(thread.is_alive())
+        return backends, results
+
+    def test_overlapping_runs_launch_a_point_once(self):
+        launches = []
+
+        def launch(argv):
+            job_id = argv[argv.index("--job") + 1]
+            launches.append(job_id)
+            plan = self._backend(self.store).plan_deck(self.deck, 60)
+            plan.job_id = job_id
+            self.store.put(plan, log="ran\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        backends, results = self._race(launch)
+        self.assertEqual(len(launches), 1)
+        self.assertEqual([r.output for r in results], ["ran\n", "ran\n"])
+        self.assertEqual(sorted(len(b.jobs) for b in backends), [0, 1])
+        self.assertEqual(sorted(len(b.adopted) for b in backends), [0, 1])
+        self.assertEqual(
+            batch.JobLedger(self.ledger_path).jobs_for(self.deck.stem), launches
+        )
+
+    def test_a_waiting_run_launches_once_the_others_launch_is_refused(self):
+        launches = []
+
+        def launch(argv):
+            job_id = argv[argv.index("--job") + 1]
+            launches.append(job_id)
+            plan = self._backend(self.store).plan_deck(self.deck, 60)
+            plan.job_id = job_id
+            self.store.put(plan, log="ran\n")
+            if len(launches) == 1:
+                # Uploaded, so its inputs read back, but it never has a status.
+                self.store.stored[job_id]["status"] = {}
+                time.sleep(0.1)
+                return subprocess.CompletedProcess(
+                    argv, 1, "", _CeilingRefusingTransport.REFUSAL
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        _, results = self._race(launch)
+        self.assertEqual(len(launches), 2)
+        self.assertEqual(
+            sorted(type(r).__name__ for r in results), ["CapacityRefused", "DeckRun"]
+        )
+        ledger = batch.JobLedger(self.ledger_path)
+        self.assertEqual(ledger.jobs_for(self.deck.stem), [launches[1]])
+
     def test_a_malformed_ledger_is_refused_before_anything_runs(self):
         for line in ("nonsense", "[]", '{"run_id": "a"}', '{"run_id": "a", "job_id": "../b"}',
                      '{"run_id": "a", "job_id": null}', '{"run_id": "a", "job_id": 42}'):
@@ -1084,6 +1245,93 @@ class JobLedgerTests(SubmissionTests):
         for part in ("1 deck(s)", "`rev1`", "`ss_27c`: job `job-1`, 1468 s", "not reported"):
             self.assertIn(part, text)
         self.assertEqual(report._execution_ledger_lines({}), [])
+
+
+class ResumedPointTests(ManifestFixture):
+    """#499: a point re-run in an interrupted attempt's directories is graded on
+    the selected job's files, never on what that attempt left there."""
+
+    def setUp(self):
+        super().setUp()
+        self.pdk = fake_pdk(self.root / "pdk")
+        self.write({"raw_files": {"trace.csv": {"retain": True}, "wave.dat": {}}})
+        self.tb = testbench.load(self.tb_dir)
+        self.point, = corners.build_sweep_grid(
+            corners.resolve_corners(["typical"]), [27.0], [3.3]
+        )
+        self.run_id = self.point.corner_id
+        self.work, self.logs = self.root / "work", self.root / "logs"
+        self.store = _StoredJobs()
+        self.ledger_path = self.root / "jobs.jsonl"
+
+    def _resume(self):
+        """Leave a complete earlier attempt behind, then run the point again."""
+        rundir = self.work / f"{self.run_id}.d"
+        rundir.mkdir(parents=True, exist_ok=True)
+        self.logs.mkdir(exist_ok=True)
+        for path in (rundir / "trace.csv", rundir / "wave.dat",
+                     self.logs / f"{self.run_id}-trace.csv"):
+            path.write_text("stale")
+        backend = batch.BatchBackend(
+            pdk_variant_dir=self.pdk.path, pdk_variant=self.pdk.variant,
+            config=_config(self.root), apply=True, runner=self.store, poll_interval_s=0,
+            ledger=batch.JobLedger(self.ledger_path), pdk_version=self.pdk.version,
+        )
+        return backend, runner.run_point(
+            self.tb, self.pdk, self.point, self.work, timeout_s=60,
+            log_dir=self.logs, backend=backend,
+        )
+
+    def _assert_no_trace(self, result):
+        self.assertEqual(result.measurements, {"vout": 1.65})
+        self.assertEqual(sorted(result.raw_files_missing), ["trace.csv", "wave.dat"])
+        self.assertFalse((self.logs / f"{self.run_id}-trace.csv").exists())
+
+    def test_a_fresh_job_without_a_trace_has_no_trace(self):
+        self.store.outputs = {batch.LOG_NAME: "m_vout = 1.65\n", batch.RC_NAME: "0"}
+        backend, result = self._resume()
+        self.assertEqual(len(self.store.launched()), 1)
+        self.assertEqual(backend.adopted, {})
+        self._assert_no_trace(result)
+
+    def test_a_collected_job_without_a_trace_has_no_trace(self):
+        self.test_a_fresh_job_without_a_trace_has_no_trace()
+        backend, result = self._collect_stored()
+        self.assertEqual(list(backend.adopted), [self.run_id])
+        self._assert_no_trace(result)
+
+    def test_the_manifests_raw_files_decide_which_job_is_complete(self):
+        self.test_a_fresh_job_without_a_trace_has_no_trace()
+        backend, result = self._collect_stored(**{"trace.csv": "new", "wave.dat": "new"})
+        self.assertEqual(result.raw_files_missing, [])
+        self.assertEqual(result.raw_files["trace.csv"].text(), "new")
+        self.assertEqual((self.logs / f"{self.run_id}-trace.csv").read_text(), "new")
+
+    def _collect_stored(self, **older_outputs):
+        """Resume against a ledger whose newest job has a log and no trace."""
+        self.ledger_path.unlink()
+        self.store.calls.clear()
+        deck = self.work / f"{self.run_id}.spice"
+        ledger = batch.JobLedger(self.ledger_path)
+        shaper = batch.BatchBackend(
+            pdk_variant_dir=self.pdk.path, pdk_variant=self.pdk.variant,
+            config=_config(self.root),
+        )
+        for outputs in ([older_outputs] if older_outputs else []) + [{}]:
+            plan = shaper.plan_deck(deck, 60)
+            self.store.put(plan, pdk=self.pdk.version, **outputs)
+            ledger.append(self.run_id, plan.job_id)
+        got = self._resume()
+        self.assertEqual(self.store.launched(), [])
+        return got
+
+    def test_a_stale_file_that_cannot_be_removed_stops_the_point(self):
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
+            _, result = self._resume()
+        self.assertEqual(result.status, "error")
+        self.assertIn("read-only", result.message)
+        self.assertEqual(result.raw_files, {})
+        self.assertEqual(self.store.calls, [])
 
 
 # ===========================================================================
